@@ -223,6 +223,63 @@ test('credential storage refuses plaintext fallback and writes only protected by
   assert.equal(store.exists(), false);
 });
 
+test('credential replacement trims copied keys without assuming a prefix, length, or alphabet', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'y4-copied-key-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const store = new CredentialStore(join(folder, 'gemini.credential'), {
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(Buffer.from(value, 'utf8').map((byte) => byte ^ 0xff)),
+    decryptString: (bytes) => Buffer.from(bytes.map((byte) => byte ^ 0xff)).toString('utf8'),
+  });
+  const long = 'synthetic.' + 'x'.repeat(300) + '+/=';
+  for (const candidate of ['test+', long]) {
+    store.replace(` \t\n${candidate}\r\n\u00a0`);
+    assert.equal(store.read(), candidate);
+  }
+  let reset = false;
+  for (const [candidate, reason] of [[' \n ', /Paste your/], ['test\nfixture', /contains whitespace/],
+    ['test\0fixture', /control characters/], ['test\u200bfixture', /cannot be sent/]] as const) {
+    assert.throws(() => store.replace(candidate, () => { reset = true; }), reason);
+  }
+  assert.equal(reset, false);
+  assert.equal(store.read(), long);
+});
+
+test('Test Connection sends the normalized encrypted key to the official SDK after free confirmation', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'y4-connection-key-'));
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; rmSync(folder, { recursive: true, force: true }); });
+  const candidate = 'synthetic.' + 'x'.repeat(300) + '+/=';
+  const protectedValue = Buffer.from('protected fixture');
+  const store = new CredentialStore(join(folder, 'gemini.credential'), {
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    isEncryptionAvailable: () => true,
+    encryptString: (plain) => { assert.equal(plain, candidate); return protectedValue; },
+    decryptString: (stored) => { assert.deepEqual(stored, protectedValue); return candidate; },
+  });
+  store.replace(`\n ${candidate} \r\n`);
+  const db = new StudioDatabase(':memory:');
+  const ai = new AiService(db, store, googleProvider);
+  t.after(() => { ai.close(); db.close(); });
+  let calls = 0;
+  globalThis.fetch = async (input, init) => {
+    calls++;
+    const endpoint = new URL(String(input));
+    assert.equal(endpoint.origin, 'https://generativelanguage.googleapis.com');
+    assert.equal(endpoint.pathname, '/v1/models');
+    assert.equal(new Headers(init?.headers).get('x-goog-api-key'), candidate);
+    return Response.json({ models: [] });
+  };
+  await assert.rejects(ai.testConnection(), /no paid billing/);
+  assert.equal(calls, 0);
+  ai.configure({ ...config, model: '' });
+  const status = await ai.testConnection();
+  assert.equal(calls, 1);
+  assert.equal(status.keyStored, true);
+  assert.equal(JSON.stringify(status).includes(candidate), false);
+});
+
 test('upgrades a Phase 1 SQLite database without replacing projects or settings', (t) => {
   const folder = mkdtempSync(join(tmpdir(), 'y4-old-db-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));

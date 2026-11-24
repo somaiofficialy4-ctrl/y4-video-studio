@@ -64,7 +64,10 @@ export function providerFailure(error: unknown): { message: string; cooldown?: n
     }
     return { message: 'Gemini rate-limited this request or exhausted a quota. Check Google AI Studio before retrying.', cooldown: 60_000 };
   }
-  if (status === 401 || status === 403 || /API_KEY_INVALID|API key not valid/i.test(detail)) {
+  if (/API_KEY_INVALID|API key not valid|API_KEY_EXPIRED/i.test(detail) || status === 401) {
+    return { message: 'Gemini rejected access with this API key. Copy an active key from Google AI Studio and use Replace Key.' };
+  }
+  if (status === 403) {
     return { message: 'Gemini rejected access. Check the API key, Gemini API access, and project permissions.' };
   }
   if (status === 404) return { message: 'Gemini could not find the selected model. Refresh models in Settings.' };

@@ -18,7 +18,7 @@ Use **Create Video** to enter a title, category, and notes. Select a saved proje
 ## Configure Gemini
 
 1. Create or select a Gemini Developer API project with no paid billing in Google AI Studio.
-2. In **Settings → Gemini**, choose **Add Key**. Enter the key in the masked native dialog. Use **Replace Key** or **Remove Key** to manage the saved key. Replacing a key requires confirming the new project's billing status and reselecting a model.
+2. In **Settings → Gemini**, choose **Add Key**. Type the key in the masked native dialog or use **Paste key**. The studio trims surrounding whitespace and stores the key securely. Use **Replace Key** or **Remove Key** to manage the saved key. Replacing a key requires confirming the new project's billing status and reselecting a model.
 3. Confirm the project has no paid billing and save Gemini settings. Choose **Test Connection** to authenticate and discover available models. The test reads the model catalog without generating content.
 4. Select a model and save. **AI Assistant** can create a general conversation or link one to a saved project.
 

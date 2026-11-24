@@ -9,6 +9,21 @@ export interface KeyBackend {
   decryptString(value: Buffer): string;
 }
 
+function normalizeKey(value: string): string {
+  const key = value.trim();
+  if (!key) throw new Error('Paste your Gemini API key from Google AI Studio.');
+  if (/[\s\p{Cc}]/u.test(key)) {
+    throw new Error('The Gemini API key contains whitespace or control characters. Copy the key again from Google AI Studio.');
+  }
+  try {
+    // Validate header transport only. Gemini decides whether the credential is valid.
+    new Headers({ 'x-goog-api-key': key });
+  } catch {
+    throw new Error('The Gemini API key contains characters that cannot be sent to Google. Copy the key again from Google AI Studio.');
+  }
+  return key;
+}
+
 export class CredentialStore {
   constructor(private readonly path: string, private readonly backend: KeyBackend) {}
 
@@ -23,13 +38,14 @@ export class CredentialStore {
   }
   exists(): boolean { return existsSync(this.path); }
 
-  replace(value: string): void {
+  replace(value: string, beforeReplace?: () => void): void {
     this.requireSecure();
-    if (!/^[A-Za-z0-9_-]{20,256}$/.test(value)) throw new Error('Enter a valid Gemini API key.');
+    const key = normalizeKey(value);
     const temporary = this.path + '.tmp';
     try {
-      const encrypted = this.backend.encryptString(value);
+      const encrypted = this.backend.encryptString(key);
       writeFileSync(temporary, encrypted, { mode: 0o600, flag: 'wx' });
+      beforeReplace?.();
       renameSync(temporary, this.path);
     } catch {
       throw new Error('Could not store the key securely. Check your desktop keyring.');
@@ -59,10 +75,11 @@ export class CredentialStore {
 
 // Fixed native GTK dialog. The secret travels over a private stdout pipe to main.
 const prompt = `
+import json
 import sys
 import gi
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk
+from gi.repository import Gdk, Gtk
 dialog = Gtk.Dialog(title="Y4 Video Studio — Gemini API key", modal=True)
 dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
 dialog.add_button("Save key", Gtk.ResponseType.OK)
@@ -70,7 +87,6 @@ dialog.set_default_response(Gtk.ResponseType.OK)
 dialog.set_keep_above(True)
 entry = Gtk.Entry()
 entry.set_visibility(False)
-entry.set_max_length(256)
 entry.set_activates_default(True)
 entry.set_placeholder_text("Gemini API key")
 entry.set_margin_start(18)
@@ -78,19 +94,44 @@ entry.set_margin_end(18)
 entry.set_margin_top(18)
 entry.set_margin_bottom(18)
 dialog.get_content_area().add(entry)
+error = Gtk.Label()
+error.set_line_wrap(True)
+dialog.get_content_area().add(error)
+
+def paste(widget):
+    widget.stop_emission_by_name("paste-clipboard")
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+    # Trim before GTK can truncate a multiline paste at its first newline.
+    text = (clipboard.wait_for_text() or "").strip()
+    if not text:
+        error.set_text("The clipboard has no API key to paste.")
+    elif any(character.isspace() for character in text):
+        error.set_text("The copied text contains whitespace inside the key. Copy the key again from Google AI Studio.")
+    else:
+        widget.set_text(text)
+        widget.set_position(-1)
+        error.set_text("")
+
+entry.connect("paste-clipboard", paste)
+paste_button = Gtk.Button(label="Paste key")
+paste_button.connect("clicked", lambda *_: entry.emit("paste-clipboard"))
+dialog.get_content_area().add(paste_button)
 dialog.show_all()
 entry.grab_focus()
 if dialog.run() == Gtk.ResponseType.OK:
-    sys.stdout.write(entry.get_text().strip())
+    sys.stdout.write(json.dumps(entry.get_text()))
 dialog.destroy()
 `;
 
 export async function promptForKey(): Promise<string | null> {
   try {
     const { stdout } = await promisify(execFile)('/usr/bin/python3', ['-I', '-c', prompt], {
-      timeout: 180_000, maxBuffer: 4096,
+      timeout: 180_000,
     });
-    return stdout || null;
+    if (!stdout) return null;
+    const value: unknown = JSON.parse(stdout);
+    if (typeof value !== 'string') throw new Error();
+    return value;
   } catch {
     throw new Error('The secure key dialog could not open. Check the graphical session and GTK 3 Python bindings.');
   }

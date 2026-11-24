@@ -49,10 +49,7 @@ export function registerAi(db: StudioDatabase, path: string,
     try {
       const value = await promptForKey();
       service.assertIdle();
-      if (value) {
-        data.resetCredential();
-        key.replace(value);
-      }
+      if (value !== null) key.replace(value, () => data.resetCredential());
       return service.status();
     } finally {
       keyDialogOpen = false;

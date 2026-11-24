@@ -56,6 +56,7 @@ export function GeminiSettings() {
     {notice && <p className="success" role="status">{notice}</p>}
     {!draft || !status ? !error && <p className="muted">Loading Gemini settings…</p> : <>
       <p className="key-status">{status.keyStored ? 'API key ••••••••' : 'No API key saved'}</p>
+      {status.keyStored && !status.confirmedFree && <p className="muted">Confirm the project has no paid billing, then save Gemini settings to enable Test Connection.</p>}
       {!status.secureStorage && <p className="error">Secure storage is unavailable. Unlock or configure Secret Service or KWallet and restart the studio to save a key.</p>}
       <div className="actions">
         <button className="secondary" disabled={busy || !status.secureStorage} onClick={() => {
@@ -74,7 +75,7 @@ export function GeminiSettings() {
           void run(async () => {
             const next = await api.testConnection();
             show(next);
-            setNotice(next.models.length ? 'Gemini catalog reached. Select a model and save your settings.' : 'Gemini catalog reached. No reviewed free-tier models were available for this key.');
+            setNotice(next.models.length ? 'Gemini accepted the API key. Select a model and save your settings.' : 'Gemini accepted the API key. No reviewed free-tier models were available for this project.');
           });
         }}>Test Connection</button>
       </div>
