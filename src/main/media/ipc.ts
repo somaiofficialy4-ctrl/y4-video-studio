@@ -1,0 +1,63 @@
+import { dialog } from 'electron';
+import { basename } from 'node:path';
+import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { mediaChannels, orientations } from '../../media-contracts.ts';
+import { projectId, record } from '../validation.ts';
+import { bounded } from '../research/actions.ts';
+import { publicUrl } from '../research/public-web.ts';
+import type { MediaService } from './service.ts';
+
+export function registerMedia(media: MediaService, handle: (channel: string, action: (value: unknown) => unknown) => void) {
+  handle(mediaChannels.state, (id) => media.state(projectId(id)));
+  handle(mediaChannels.plan, (id) => media.plan(projectId(id)));
+  handle(mediaChannels.discover, (id) => media.discover(projectId(id)));
+  handle(mediaChannels.importVideo, async (value) => {
+    const input = record(value);
+    const project = projectId(input.project);
+    const source = input.source ? publicUrl(bounded(input.source, 2048, 'source URL')).href : null;
+    const permission = bounded(input.permission, 800, 'permission', true);
+    const title = bounded(input.title, 200, 'title', true);
+    const files = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Moving video', extensions: ['mp4', 'mov', 'webm', 'mkv'] }] });
+    if (files.canceled || !files.filePaths[0]) return null;
+    return media.importVideo(project, files.filePaths[0], title || basename(files.filePaths[0]).slice(0, 200), source, permission);
+  });
+  handle(mediaChannels.download, (value) => {
+    const input = record(value);
+    const candidate = input.candidateId ? bounded(input.candidateId, 64, 'candidate ID') : null;
+    return media.download(projectId(input.project), candidate,
+      candidate ? null : bounded(input.url, 2048, 'direct video URL'),
+      candidate ? '' : bounded(input.title, 200, 'title'),
+      candidate ? '' : bounded(input.permission, 800, 'reuse permission'));
+  });
+  handle(mediaChannels.record, (value) => {
+    const input = record(value);
+    const orientation = orientations.find((item) => item === input.orientation);
+    if (!orientation || input.captureAllowed !== true) throw new Error('Confirm permission to capture and choose an orientation.');
+    return media.record(projectId(input.project), publicUrl(bounded(input.url, 2048, 'public URL')).href,
+      orientation, bounded(input.permission, 800, 'reuse permission', true), bounded(input.demo, 100, 'public tab label', true));
+  });
+  handle(mediaChannels.review, (value) => {
+    const input = record(value);
+    if (typeof input.approve !== 'boolean') throw new Error('Choose a review decision.');
+    return media.review(projectId(input.project), projectId(input.id), input.approve, bounded(input.permission, 800, 'permission', true));
+  });
+}
+
+export function previewResponse(media: MediaService, request: Request): Response {
+  try {
+    const url = new URL(request.url);
+    if (url.hostname !== 'preview' || url.search || url.hash || request.method !== 'GET') return new Response(null, { status: 404 });
+    const { path, size } = media.preview(url.pathname.slice(1));
+    const range = request.headers.get('range');
+    const match = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null;
+    const start = match ? Number(match[1]) : 0;
+    const end = match?.[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    if ((range && !match) || start > end || start >= size) return new Response(null, { status: 416 });
+    const headers: Record<string, string> = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
+      'Content-Length': String(end - start + 1), 'Cache-Control': 'no-store' };
+    if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+    return new Response(Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream<Uint8Array>,
+      { status: range ? 206 : 200, headers });
+  } catch { return new Response(null, { status: 404 }); }
+}

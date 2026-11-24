@@ -6,7 +6,7 @@ await Promise.all([
   build({
     entryPoints: { main: 'src/main/index.ts', preload: 'src/preload.ts' },
     outdir: 'dist', outExtension: { '.js': '.cjs' }, bundle: true,
-    platform: 'node', target: 'node24', external: ['electron'],
+    platform: 'node', target: 'node24', external: ['electron', 'playwright-core'],
   }),
   build({
     entryPoints: { renderer: 'src/renderer/index.tsx' },

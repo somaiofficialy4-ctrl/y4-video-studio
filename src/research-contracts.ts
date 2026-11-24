@@ -83,6 +83,7 @@ export type ProposedAction =
   | { name: 'create_project'; brief: Brief }
   | { name: 'draft_script'; instruction: string; section: Section | null; researchId?: string }
   | { name: 'generate_voice'; projectId: string; scriptRevision: number; rate: number; forceReview: boolean }
+  | { name: 'plan_footage'; projectId: string }
   | { name: 'view_research'; researchId: string };
 
 export interface ActionInfo {

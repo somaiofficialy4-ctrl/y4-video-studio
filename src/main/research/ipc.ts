@@ -9,11 +9,12 @@ import { analysisSources, evidenceText, hasCurrentAnalysis } from '../../researc
 import type { PublicWeb } from './public-web.ts';
 import { topicTerms } from '../../research-relevance.ts';
 import type { VoiceService } from '../voice/service.ts';
+import type { MediaService } from '../media/service.ts';
 
 type Handler = (channel: string, action: (input: unknown) => unknown) => void;
 
 export function registerResearch(db: StudioDatabase, ai: AiService, handle: Handler, web?: Pick<PublicWeb, 'get'>,
-  voice?: VoiceService): void {
+  voice?: VoiceService, media?: MediaService): void {
   const research = new ResearchEngine(db, web);
   const scripts = new ScriptEngine(db, research.data, ai);
   const running = new Set<number>();
@@ -100,6 +101,14 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
       const { proposal } = action;
       switch (proposal.name) {
         case 'view_research': throw new Error('Viewing a saved report requires no action.');
+        case 'plan_footage': {
+          if (!media || conversation.projectId !== proposal.projectId) throw new Error('The footage proposal is unavailable.');
+          const state = media.plan(proposal.projectId);
+          const missing = state.scenes.filter((scene) => !scene.landscape || !scene.portrait).length;
+          const result = `Planned ${state.scenes.length} scenes. ${missing} still need one or both footage orientations.`;
+          research.data.finishAction(message, result);
+          return { result, project: db.open(proposal.projectId) };
+        }
         case 'generate_voice': {
           if (!voice || conversation.projectId !== proposal.projectId) throw new Error('This voice proposal is unavailable for the current project.');
           const result = 'Voiceover ready for review in Voice Studio.';

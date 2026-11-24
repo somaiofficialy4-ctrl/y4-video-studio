@@ -107,9 +107,9 @@ export function GeminiSettings() {
   </section>;
 }
 
-export function Assistant({ projects, openSettings, onProject, openResearch, openScript, openVoice }: {
+export function Assistant({ projects, openSettings, onProject, openResearch, openScript, openVoice, openMedia }: {
   projects: Project[]; openSettings: () => void; onProject: (project: Project) => void;
-  openResearch: (id: string) => void; openScript: (id: string) => void; openVoice: (id: string) => void;
+  openResearch: (id: string) => void; openScript: (id: string) => void; openVoice: (id: string) => void; openMedia: (id: string) => void;
 }) {
   const [list, setList] = useState<Conversation[] | null>(null);
   const [selected, setSelected] = useState('');
@@ -234,7 +234,8 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
             <p>{entry.action.proposal.name === 'research' ? 'Research public sources'
               : entry.action.proposal.name === 'create_project' ? 'Create local project'
                 : entry.action.proposal.name === 'view_research' ? 'Saved research'
-                  : entry.action.proposal.name === 'generate_voice' ? 'Generate Muuse Neural voiceover' : 'Generate a Somali script draft'}</p>
+                  : entry.action.proposal.name === 'generate_voice' ? 'Generate Muuse Neural voiceover'
+                    : entry.action.proposal.name === 'plan_footage' ? 'Plan footage for approved narration' : 'Generate a Somali script draft'}</p>
             <p className="muted">{entry.action.proposal.name === 'research'
               ? [entry.action.proposal.query, ...entry.action.proposal.urls].filter(Boolean).join(' · ')
               : entry.action.proposal.name === 'create_project' ? entry.action.proposal.brief.title
@@ -261,6 +262,10 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
                 const action = entry.action?.proposal;
                 if (action?.name === 'generate_voice') openVoice(action.projectId);
               }}>Open Voice Studio</button>}
+              {entry.action.proposal.name === 'plan_footage' && <button className="secondary" onClick={() => {
+                const action = entry.action?.proposal;
+                if (action?.name === 'plan_footage') openMedia(action.projectId);
+              }}>Open Media Library</button>}
             </> : entry.action.proposal.name !== 'view_research' && <button className="secondary"
               disabled={busy || generating || (entry.action.proposal.name === 'draft_script' && !connected)}
               onClick={() => void run(async () => {
@@ -281,7 +286,8 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
             })}>{entry.action.proposal.name === 'draft_script'
               ? entry.action.targetProject || project ? 'Approve draft generation'
                 : entry.action.research?.projectTitle ? 'Use report project and generate draft' : 'Create project and generate draft'
-              : entry.action.proposal.name === 'generate_voice' ? 'Approve voice generation' : 'Run action'}</button>}
+              : entry.action.proposal.name === 'generate_voice' ? 'Approve voice generation'
+                : entry.action.proposal.name === 'plan_footage' ? 'Approve footage planning' : 'Run action'}</button>}
           </div>}
           {entry.role === 'assistant' && entry.text && entry.state !== 'pending' && <button className="secondary"
             onClick={() => void run(async () => { await api.copy(entry.text); setNotice('Response copied.'); })}>Copy</button>}
@@ -320,7 +326,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
               })}>Retry</button>}
         </div>
       </form>}
-      <p className="muted assistant-note">Ask for research, a project, a Somali script, or a voiceover for an approved script. Review and run each proposed action.</p>
+      <p className="muted assistant-note">Ask for research, a Somali script, a voiceover, or a footage plan. Review and run each proposed action.</p>
     </section>
   </div>;
 }

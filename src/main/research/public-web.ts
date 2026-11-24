@@ -149,6 +149,10 @@ export class PublicWeb {
     }
   }
 
+  async assertAllowed(value: string): Promise<void> {
+    await this.checkRobots(publicUrl(value), AbortSignal.timeout(6000));
+  }
+
   async get(value: string, timeoutMs = 12_000): Promise<Document> {
     try {
       const response = await this.fetch(value, AbortSignal.timeout(timeoutMs), true);

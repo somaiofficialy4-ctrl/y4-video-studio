@@ -1,3 +1,5 @@
+import { mediaChannels } from './media-contracts.ts';
+import type { MediaApi } from './media-contracts.ts';
 import { voiceChannels } from './voice-contracts.ts';
 import type { VoiceApi } from './voice-contracts.ts';
 import { researchChannels } from './research-contracts.ts';
@@ -74,3 +76,14 @@ const voice: VoiceApi = {
   saveAudio: (input) => ipcRenderer.invoke(voiceChannels.saveAudio, input),
 };
 contextBridge.exposeInMainWorld('studioVoice', voice);
+
+const media: MediaApi = {
+  state: (id) => ipcRenderer.invoke(mediaChannels.state, id),
+  plan: (id) => ipcRenderer.invoke(mediaChannels.plan, id),
+  discover: (id) => ipcRenderer.invoke(mediaChannels.discover, id),
+  importVideo: (input) => ipcRenderer.invoke(mediaChannels.importVideo, input),
+  download: (input) => ipcRenderer.invoke(mediaChannels.download, input),
+  record: (input) => ipcRenderer.invoke(mediaChannels.record, input),
+  review: (input) => ipcRenderer.invoke(mediaChannels.review, input),
+};
+contextBridge.exposeInMainWorld('studioMedia', media);

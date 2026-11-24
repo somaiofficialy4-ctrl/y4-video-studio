@@ -141,3 +141,4 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .voice-actions { display: grid; gap: 10px; margin-top: 12px; }
 .voice-player { width: 100%; max-width: 630px; }
 .voice-rate { accent-color: var(--sky); }
+.media-preview { display: block; width: min(100%, 700px); max-height: 58vh; background: #080f19; margin: 10px 0; }

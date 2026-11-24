@@ -118,6 +118,13 @@ export class AiService {
     }
     const prompt = text ?? history.findLast(({ role }) => role === 'user')?.text;
     if (!prompt) throw new Error('Enter a message.');
+    if (/\b(?:footage|scene plan|storyboard|muuqaal(?:lo|ka|lada)?)\b/i.test(prompt) &&
+      /\b(?:plan|find|match|prepare|qorshee|raadi|diyaari)\b/i.test(prompt)) {
+      const project = conversation.projectId;
+      this.localReply(id, text, prompt, project ? 'Review the proposed footage plan for this project.' :
+        'Link this conversation to the project before planning footage.', project ? { name: 'plan_footage', projectId: project } : undefined);
+      return;
+    }
     const voiceIntent = /\b(?:voiceover|voice-over|voice over|narration audio|tts|cod\w*|duub\w*)\b/i.test(prompt) &&
       /\b(?:generate|regenerate|create|make|synthesize|record|samee\w*|diyaari\w*|duub\w*|soo saar)\b/i.test(prompt);
     if (voiceIntent) {

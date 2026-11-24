@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrateAi } from './ai-schema.ts';
 import { migrateResearch } from './research/schema.ts';
 import { migrateVoice } from './voice/schema.ts';
+import { migrateMedia } from './media/schema.ts';
 import type { Brief, Project, Settings } from '../contracts.ts';
 
 export class StudioDatabase {
@@ -29,7 +30,7 @@ export class StudioDatabase {
           PRAGMA user_version = 1;
           COMMIT;
         `);
-      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
       if (version === 0 || version === 1) migrateAi(this.db);
@@ -40,7 +41,7 @@ export class StudioDatabase {
         PRAGMA user_version = 4;
         COMMIT;
       `);
-      if (version !== 5 && version !== 6) this.db.exec(`
+      if (version !== 5 && version !== 6 && version !== 7) this.db.exec(`
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS project_research (
           project TEXT NOT NULL REFERENCES projects(id), report TEXT NOT NULL REFERENCES research_reports(id),
@@ -53,7 +54,8 @@ export class StudioDatabase {
         PRAGMA user_version = 5;
         COMMIT;
       `);
-      if (version !== 6) migrateVoice(this.db);
+      if (version !== 6 && version !== 7) migrateVoice(this.db);
+      if (version !== 7) migrateMedia(this.db);
     } catch (error) {
       this.db.close();
       throw error;

@@ -1,6 +1,6 @@
 # Y4 Video Studio
 
-Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, API usage reporting, public-source research, trending topics, a Somali script editor, and Voice Studio.
+Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, API usage reporting, public-source research, trending topics, a Somali script editor, and Voice Studio and Media Library.
 
 ## Run on Kali Linux x86_64
 
@@ -66,6 +66,23 @@ An existing `edge-tts` executable on PATH also works. Voice Studio requires FFmp
 The dictionary includes editable starting spellings for da’da, GTA VI, AI, API, ESRB, PEGI, and Y4. These are text substitutions, so listen for the intended pronunciation. Edge TTS no longer supports custom SSML. The library is open source, while synthesis uses Microsoft’s online Edge Read Aloud service. Microsoft’s published guidance does not confirm rights to redistribute or monetize third-party Edge TTS output. Confirm your rights before publishing. [Edge TTS documentation](https://github.com/rany2/edge-tts) · [Microsoft licensing clarification](https://learn.microsoft.com/en-us/answers/questions/6073502/commercial-licensing-clarification-edge-read-aloud)
 
 Audio and voice review metadata remain local. The app uses one synthesis job at a time. It normalizes WAV and MP3 with FFmpeg, measures the WAV using FFprobe, and cleans interrupted staging files. Voice Studio handles full approved narration. Scene-specific timing and synchronization require a scene timeline in a later phase.
+
+## Footage and Media Library
+
+Voice approval unlocks **Plan scenes** in Media Library and Storyboard. The plan divides the measured voice duration using narration sections and word counts. Segment boundaries are estimates. The studio looks for relevant, approved, long-enough moving clips separately for landscape and portrait and lists any gaps. “Plan footage” in a project-linked assistant chat creates an approval action. Planning, matching, recording, and discovery use zero Gemini calls.
+
+- **Discover open footage** searches the documented public Wikimedia Commons Action API for relevant videos with supported license metadata. Review attribution and any share-alike requirements. A matching item still needs approval. [MediaWiki image information API](https://www.mediawiki.org/wiki/API:Imageinfo) · [Wikimedia API usage guidelines](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_API_Usage_Guidelines/en)
+- **Import video** copies local MP4, MOV, MKV, or WebM without changing the original. **Authorized direct download** accepts a public video file and a note documenting permission to download and reuse it. Streaming watch pages, manifests, signed URLs, cross-origin redirects for direct files, DRM, and logged-in sources are outside this workflow.
+- **Record a public website** records real scrolling video with sandboxed Chrome and Playwright. Choose landscape or portrait and confirm capture permission. An optional exact tab label can demonstrate a visible public tab. Credential-free requests honor robots rules, pin public addresses, and block private networks, sign-in paths, and cross-origin navigation. Enter separate reuse permission before approving a recording. Public visibility alone supplies no reuse rights.
+- The library keeps source and rights notes and a muted H.264 preview. FFprobe validates dimensions and duration. FFmpeg uses one encoding thread and samples the first eight seconds for motion. Clips must be 1–120 seconds and at most 4096 pixels per side. Local imports are limited to 200 MB and downloads to 50 MB.
+
+The recorder uses system Google Chrome plus Playwright’s small recorder encoder. After npm installation, run:
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=0 node node_modules/playwright-core/cli.js install ffmpeg
+```
+
+The studio supports clips and draft scene plans in this phase. Composition, final cropping, and frame-accurate editing remain in the motion and timeline phases.
 
 ## Verification
 

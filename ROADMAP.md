@@ -4,7 +4,7 @@
 2. **Gemini and persistent memory (complete)** — Streaming Somali and English chat, native key entry and encrypted credentials, bounded project and memory context, a validated read-only project context interface, and Strict Free Mode limits and tracking. Provider-driven production tools belong to the phases that implement their actions.
 3. **Research and Somali scripts (complete)** — Public RSS and link research, community signals and recent-news suggestions, cited notes, Gemini action proposals, script editing and version history, and explicit approval.
 4. **Muuse voice engine (complete)** — Edge TTS, pronunciation preferences, local voice assets, preview, duration measurement, regeneration and explicit approval. Scene-level synchronization belongs to the timeline phase.
-5. **Footage acquisition** — Authorized discovery, downloads and recordings, local import, metadata and provenance, and AI-assisted selection.
+5. **Footage acquisition (complete)** — Approved-narration scene planning, public footage discovery, authorized direct downloads and Playwright recording, local import, matched landscape and portrait clips, provenance, and approval.
 6. **Motion graphics** — Remotion compositions, aspect-ratio layouts, branded outro, real footage treatments, and FFmpeg integration.
 7. **Hybrid timeline** — Scene-level editing, synchronization, targeted regeneration, undo, redo, and version history.
 8. **Approval and preview** — Checkpoints, persisted workflow, pause/resume/cancel controls, production modes, and low-resolution preview.

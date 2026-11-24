@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,9 @@ import { registerResearch } from './research/ipc.ts';
 import { registerVoice } from './voice/ipc.ts';
 import { VoiceService } from './voice/service.ts';
 import { edgeAudio } from './voice/audio.ts';
+import { MediaService } from './media/service.ts';
+import { registerMedia, previewResponse } from './media/ipc.ts';
+import { capturePage } from './media/record.ts';
 import type { AiService } from './ai-service.ts';
 import { StudioDatabase } from './database.ts';
 import { inspectSystem } from './health.ts';
@@ -19,11 +22,13 @@ const smoke = process.argv.includes('--y4-smoke');
 const smokeDirectory = smoke ? mkdtempSync(join(tmpdir(), 'y4-smoke-')) : null;
 if (smokeDirectory) app.setPath('userData', smokeDirectory);
 app.disableHardwareAcceleration();
+protocol.registerSchemesAsPrivileged([{ scheme: 'y4-media', privileges: { standard: true, secure: true, stream: true } }]);
 
 let window: BrowserWindow | null = null;
 let database: StudioDatabase | undefined;
 let ai: AiService | undefined;
 let voice: VoiceService | undefined;
+let media: MediaService | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
 
@@ -49,13 +54,16 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     },
   } : audio);
   registerVoice(voice, handle);
+  media = new MediaService(db, join(dataPath, 'media'), (url, orientation, folder, demo) =>
+    capturePage(url, orientation, folder, demo, app.getAppPath()));
+  registerMedia(media, handle);
   registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
     url,
     type: 'application/rss+xml',
     body: '<rss><channel><item><title>AI desktop feed fixture</title><link>https://github.blog/fixture</link>' +
       '<description>Example publisher excerpt for testing local research.</description>' +
       '<pubDate>' + new Date().toUTCString() + '</pubDate></item></channel></rss>',
-  }) } : undefined, voice);
+  }) } : undefined, voice, media);
   handle(channels.list, () => db.list());
   handle(channels.open, (id) => db.open(validate.projectId(id)));
   handle(channels.create, (input) => db.create(validate.brief(input)));
@@ -74,6 +82,7 @@ async function launch(): Promise<void> {
   registerHandlers(database, dataPath);
 
   const desktopSession = session.fromPartition('y4-local');
+  desktopSession.protocol.handle('y4-media', (request) => media ? previewResponse(media, request) : new Response(null, { status: 404 }));
   desktopSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   desktopSession.setPermissionCheckHandler(() => false);
   desktopSession.on('will-download', (event) => event.preventDefault());
@@ -186,6 +195,42 @@ async function launch(): Promise<void> {
       })()
     `);
     console.log(result);
+    const fixtureProject = database.list().find(({ title }) => title === 'AI desktop feed fixture');
+    if (!fixtureProject || !media || !smokeDirectory) throw new Error('Media smoke project was not created.');
+    const clip = process.env.Y4_MEDIA_SMOKE_CLIP ?? join(smokeDirectory, 'video-fixture.mp4');
+    if (!process.env.Y4_MEDIA_SMOKE_CLIP) {
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:duration=2',
+        '-c:v', 'libx264', '-threads', '1', clip], { timeout: 9000 });
+    }
+    const sample = await media.importVideo(fixtureProject.id, clip, 'Media playback fixture', null, '');
+    const playback = await window.webContents.executeJavaScript(`
+      (async () => {
+        async function waitFor(test) {
+          for (let i = 0; i < 140; i++) {
+            const value = test();
+            if (value) return value;
+            await new Promise(resolve => setTimeout(resolve, 30));
+          }
+          throw new Error('Media playback interface did not become ready');
+        }
+        const button = (title) => [...document.querySelectorAll('button')].find(node => node.textContent === title);
+        button('Media Library').click();
+        (await waitFor(() => button('Plan scenes') && !button('Plan scenes').disabled && button('Plan scenes'))).click();
+        await waitFor(() => document.body.textContent.includes('Missing approved moving footage'));
+        const select = await waitFor(() => [...document.querySelectorAll('select')].find(node => [...node.options].some(option => option.value === '${sample.id}')));
+        select.value = '${sample.id}'; select.dispatchEvent(new Event('change', { bubbles: true }));
+        const video = await waitFor(() => document.querySelector('video'));
+        video.muted = true;
+        await video.play();
+        await waitFor(() => video.currentTime > 0.15);
+        video.pause();
+        video.currentTime = 0.55;
+        await waitFor(() => !video.seeking && Math.abs(video.currentTime - 0.55) < 0.05);
+        if (!button('Approve clip').disabled || !document.body.textContent.includes('Reuse rights unverified')) throw new Error('Media rights gate was bypassed');
+        return 'Phase 5 verified scene planning, missing footage, video playback and seek, and reuse-rights gating';
+      })()
+    `);
+    console.log(playback);
     app.quit();
   }
 }
