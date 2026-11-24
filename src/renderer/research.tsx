@@ -138,6 +138,10 @@ export function ResearchPage({ projects, initialProject }: { projects: Project[]
         return <article className="research-row" key={report.id}>
         <h3>{report.query}</h3>
         <p className="muted">{date(report.created)} · {report.sources.length} source links</p>
+        <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+          await window.studioAi.copy(report.id);
+          setNotice('Research ID copied.');
+        })}>Copy research ID</button>
         {!!report.sources.length && <p className="muted">{evidence.length} eligible source excerpts for Gemini analysis. Other saved links remain available for review.</p>}
         {report.notes.map((note, index) => <p className="muted" key={index}>{note}</p>)}
         {report.diagnostics?.length ? <details><summary>Retrieval diagnostics ({report.diagnostics.length})</summary>

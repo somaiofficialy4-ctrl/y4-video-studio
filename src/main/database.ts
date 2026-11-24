@@ -28,15 +28,28 @@ export class StudioDatabase {
           PRAGMA user_version = 1;
           COMMIT;
         `);
-      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4) {
+      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
       if (version === 0 || version === 1) migrateAi(this.db);
       if (version === 0 || version === 1 || version === 2) migrateResearch(this.db);
-      if (version !== 4) this.db.exec(`
+      if (version === 0 || version === 1 || version === 2 || version === 3) this.db.exec(`
         BEGIN IMMEDIATE;
         ALTER TABLE ai_usage ADD COLUMN diagnostic TEXT;
         PRAGMA user_version = 4;
+        COMMIT;
+      `);
+      if (version !== 5) this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS project_research (
+          project TEXT NOT NULL REFERENCES projects(id), report TEXT NOT NULL REFERENCES research_reports(id),
+          PRIMARY KEY(project, report)
+        ) STRICT;
+        CREATE TABLE IF NOT EXISTS action_projects (
+          message INTEGER PRIMARY KEY REFERENCES production_actions(message),
+          project TEXT NOT NULL REFERENCES projects(id)
+        ) STRICT;
+        PRAGMA user_version = 5;
         COMMIT;
       `);
     } catch (error) {

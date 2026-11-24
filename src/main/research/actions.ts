@@ -45,13 +45,14 @@ export const functions: FunctionDeclaration[] = [
     parametersJsonSchema: { type: 'object', properties: {
       title: { type: 'string' }, category: categorySchema, notes: { type: 'string' },
     }, required: ['title', 'category', 'notes'] } },
-  { name: 'draft_script', description: 'Propose drafting or editing Somali narration for the linked project. Never implies approval.',
+  { name: 'draft_script', description: 'Propose Somali narration. Use the ID of an applicable saved report when the user refers to research; it can be used before a project is linked. Never implies approval.',
     parametersJsonSchema: { type: 'object', properties: {
-      instruction: { type: 'string' }, section: { type: 'string', enum: sections },
+      instruction: { type: 'string' }, section: { type: 'string', enum: sections }, researchId: { type: 'string' },
     }, required: ['instruction'] } },
 ];
 
-export function proposal(name: unknown, args: unknown, userText: string, scope: string | null): ProposedAction {
+export function proposal(name: unknown, args: unknown, userText: string, scope: string | null,
+  savedIds: ReadonlySet<string> = new Set()): ProposedAction {
   const argsObject = record(args);
   switch (name) {
     case 'research': {
@@ -64,8 +65,11 @@ export function proposal(name: unknown, args: unknown, userText: string, scope: 
     }
     case 'create_project': return { name, brief: brief(argsObject) };
     case 'draft_script': {
-      if (!scope) throw new Error('Link the conversation to a project before drafting a script.');
-      return { name, instruction: bounded(argsObject.instruction, 1500, 'script instruction'), section: section(argsObject.section) };
+      const researchId = argsObject.researchId === undefined ? undefined : projectId(argsObject.researchId);
+      if (researchId && !savedIds.has(researchId)) throw new Error('Choose a saved report available in the conversation.');
+      if (!scope && !researchId) throw new Error('Link the conversation to a project before drafting a script.');
+      return { name, instruction: bounded(argsObject.instruction, 1500, 'script instruction'),
+        section: section(argsObject.section), researchId };
     }
     default: throw new Error('Unsupported assistant action.');
   }

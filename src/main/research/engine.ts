@@ -13,7 +13,15 @@ const hour = 3_600_000;
 const day = hour * 24;
 const tidy = (text: string) => topicTerms(text).join(' ');
 const idFor = (url: string) => createHash('sha256').update(url).digest('hex').slice(0, 24);
-const distinctSources = (sources: Source[]) => [...new Map(sources.map((source) => [source.url, source])).values()];
+function distinctSources(sources: Source[]): Source[] {
+  const unique = new Map<string, Source>();
+  for (const source of sources) {
+    const previous = unique.get(source.url);
+    // A community repost must not replace the publisher's evidence for the same URL.
+    if (!previous || (!previous.excerpt && source.excerpt)) unique.set(source.url, source);
+  }
+  return [...unique.values()];
+}
 export class ResearchEngine {
   readonly data: ResearchData;
   private pendingTopics?: Promise<Topics>;

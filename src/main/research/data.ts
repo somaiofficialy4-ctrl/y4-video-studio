@@ -26,9 +26,36 @@ export class ResearchData {
   reports(project: string | null, conversation: string | null = null): ResearchReport[] {
     const rows = conversation
       ? this.db.prepare(`SELECT payload FROM research_reports WHERE conversation=? OR (project IS NOT NULL AND project=?)
-        ORDER BY created DESC, id LIMIT 30`).all(conversation, project)
-      : this.db.prepare('SELECT payload FROM research_reports WHERE project IS ? ORDER BY created DESC, id LIMIT 30').all(project);
+        OR id IN (SELECT report FROM project_research WHERE project=?)
+        ORDER BY created DESC, id LIMIT 30`).all(conversation, project, project)
+      : this.db.prepare(`SELECT payload FROM research_reports WHERE project IS ?
+        OR id IN (SELECT report FROM project_research WHERE project=?)
+        ORDER BY CASE WHEN id IN (SELECT report FROM project_research WHERE project=?) THEN 0 ELSE 1 END,
+          created DESC, id LIMIT 30`).all(project, project, project);
     return rows.map((row) => read<ResearchReport>(row)!);
+  }
+
+  // Restrict cross-project lookup once a conversation is linked. General reports remain reusable.
+  candidates(project: string | null, words: string[] = []): ResearchReport[] {
+    const rows = this.db.prepare(`SELECT payload FROM research_reports
+      WHERE (? IS NULL OR project IS NULL OR project=? OR id IN (SELECT report FROM project_research WHERE project=?))
+        AND (?='[]' OR EXISTS (SELECT 1 FROM json_each(?) WHERE instr(lower(json_extract(payload,'$.query')),value)>0))
+      ORDER BY CASE WHEN project=? THEN 0 ELSE 1 END, created DESC, id LIMIT 100`)
+      .all(project, project, project, JSON.stringify(words), JSON.stringify(words), project);
+    return rows.map((row) => read<ResearchReport>(row)!);
+  }
+
+  available(id: string, project: string | null): ResearchReport {
+    const row = this.db.prepare(`SELECT payload FROM research_reports WHERE id=?
+      AND (? IS NULL OR project IS NULL OR project=? OR id IN (SELECT report FROM project_research WHERE project=?))`)
+      .get(id, project, project, project);
+    const report = read<ResearchReport>(row);
+    if (!report) throw new Error('That saved report is unavailable in this conversation.');
+    return report;
+  }
+
+  link(project: string, id: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO project_research(project, report) VALUES (?,?)').run(project, id);
   }
 
   report(id: string): ResearchReport {
@@ -82,11 +109,13 @@ export class ResearchData {
   }
 
   action(message: number, conversation: string): ActionInfo | undefined {
-    const row = this.db.prepare(`SELECT a.payload, a.result FROM production_actions a
-      JOIN chat_messages m ON m.id=a.message WHERE a.message=? AND m.conversation=? AND m.state='complete'`)
+    const row = this.db.prepare(`SELECT a.payload, a.result, p.project FROM production_actions a
+      JOIN chat_messages m ON m.id=a.message LEFT JOIN action_projects p ON p.message=a.message
+      WHERE a.message=? AND m.conversation=? AND m.state='complete'`)
       .get(message, conversation);
     const proposal = read<ProposedAction>(row);
-    return proposal ? { proposal, result: typeof row?.result === 'string' ? row.result : null } : undefined;
+    return proposal ? { proposal, result: typeof row?.result === 'string' ? row.result : null,
+      targetProject: typeof row?.project === 'string' ? row.project : undefined } : undefined;
   }
 
   addAction(message: number, proposal: ProposedAction): void {
@@ -94,7 +123,13 @@ export class ResearchData {
   }
 
   finishAction(message: number, result: string): void {
-    this.db.prepare('UPDATE production_actions SET result=? WHERE message=?').run(result, message);
+    if (!this.db.prepare('UPDATE production_actions SET result=? WHERE message=?').run(result, message).changes) {
+      throw new Error('The assistant action could not be saved.');
+    }
+  }
+
+  setActionProject(message: number, project: string): void {
+    this.db.prepare('INSERT INTO action_projects VALUES (?,?)').run(message, project);
   }
 }
 

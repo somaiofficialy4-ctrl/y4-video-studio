@@ -83,13 +83,13 @@ async function launch(): Promise<void> {
     const result = await window.webContents.executeJavaScript(`
       (async () => {
         if (typeof require !== 'undefined') throw new Error('Node exposed in renderer');
-        async function waitFor(read) {
+        async function waitFor(read, label = 'Expected interface state') {
           for (let attempt = 0; attempt < 100; attempt++) {
             const result = read();
             if (result) return result;
             await new Promise(resolve => setTimeout(resolve, 25));
           }
-          throw new Error('Expected interface state did not appear');
+          throw new Error(label + ' did not appear');
         }
         function button(label) {
           return [...document.querySelectorAll('button')].find(button => button.textContent === label);
@@ -118,7 +118,7 @@ async function launch(): Promise<void> {
         await waitFor(() => button('New conversation'));
         button('New conversation').click();
         await waitFor(() => document.querySelector('.composer textarea'));
-        if (!document.querySelector('.composer textarea').disabled) throw new Error('Disconnected generation enabled');
+        if (!button('Send').disabled) throw new Error('Empty conversation send enabled');
         button('AI Memory').click();
         await waitFor(() => button('Approve'));
         button('Approve').click();
@@ -138,6 +138,13 @@ async function launch(): Promise<void> {
         await waitFor(() => button('Research project'));
         button('Research project').click();
         await waitFor(() => document.body.textContent.includes('Source links and excerpts from the selected news topic'));
+        button('AI Assistant').click();
+        const composer = await waitFor(() => document.querySelector('.composer textarea'), 'Saved research composer');
+        edit(composer, 'Show saved research AI desktop feed fixture');
+        (await waitFor(() => button('Send')?.disabled === false && button('Send'), 'Enabled research send button')).click();
+        await waitFor(() => document.querySelector('.assistant-action details summary')?.textContent?.includes('AI desktop feed fixture'),
+          'Saved research result');
+        if (!document.body.textContent.includes('1 cited source')) throw new Error('Saved research citations were not rendered');
         button('Script Editor').click();
         await waitFor(() => button('Save draft'));
         const narrative = [...document.querySelectorAll('.script-section textarea')];

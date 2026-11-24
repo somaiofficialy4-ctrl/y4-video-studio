@@ -7,6 +7,7 @@ import { ResearchEngine } from './engine.ts';
 import { ScriptEngine } from './scripts.ts';
 import { analysisSources, evidenceText, hasCurrentAnalysis } from '../../research-relevance.ts';
 import type { PublicWeb } from './public-web.ts';
+import { topicTerms } from '../../research-relevance.ts';
 
 type Handler = (channel: string, action: (input: unknown) => unknown) => void;
 
@@ -90,19 +91,21 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
     const message = revision(input.messageId);
     const action = research.data.action(message, conversation.id);
     if (!action) throw new Error('This conversation has no matching action.');
-    if (action.result) return { result: action.result };
+    if (action.result) return { result: action.result, project: action.targetProject ? db.open(action.targetProject) : undefined };
     if (running.has(message)) throw new Error('This action is already running.');
     running.add(message);
     try {
       const { proposal } = action;
       switch (proposal.name) {
+        case 'view_research': throw new Error('Viewing a saved report requires no action.');
         case 'create_project': {
           db.db.exec('BEGIN IMMEDIATE');
           try {
             const project = db.create(proposal.brief);
             if (!conversation.projectId) {
               db.db.prepare('UPDATE conversations SET projectId=? WHERE id=?').run(project.id, conversation.id);
-              db.db.prepare('UPDATE research_reports SET project=? WHERE conversation=? AND project IS NULL').run(project.id, conversation.id);
+              db.db.prepare(`INSERT OR IGNORE INTO project_research(project,report)
+                SELECT ?,id FROM research_reports WHERE conversation=? AND project IS NULL`).run(project.id, conversation.id);
             }
             const result = `Created project “${project.title}”.`;
             research.data.finishAction(message, result);
@@ -122,12 +125,34 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
           return { result };
         }
         case 'draft_script': {
-          if (!conversation.projectId) throw new Error('Link the conversation to a project before drafting.');
-          const current = scripts.state(conversation.projectId).versions[0]?.revision ?? 0;
-          const version = await scripts.generate(conversation.projectId, current, proposal.instruction, proposal.section);
-          const result = `Saved draft version ${version.revision}. Review it in Script Editor.`;
-          research.data.finishAction(message, result);
-          return { result };
+          const saved = proposal.researchId ? research.data.available(proposal.researchId, conversation.projectId) : undefined;
+          if (saved && !analysisSources(saved).length) throw new Error('This saved report has no eligible evidence to draft from.');
+          if (!conversation.projectId && !saved) throw new Error('Link the conversation to a project before drafting.');
+          let target = action.targetProject;
+          if (!target) {
+            db.db.exec('BEGIN IMMEDIATE');
+            try {
+              const owner = saved ? research.data.scope(saved.id).project : null;
+              const existing = conversation.projectId ?? owner;
+              const project = existing ? db.open(existing) : db.create({ title: saved!.query.slice(0, 120),
+                category: topicTerms(saved!.query).some((term) => ['ai', 'gemini', 'chatgpt', 'llm'].includes(term)) ? 'AI' : 'Technology',
+                notes: '' });
+              target = project.id;
+              if (saved) research.data.link(target, saved.id);
+              if (!conversation.projectId) db.db.prepare('UPDATE conversations SET projectId=? WHERE id=?').run(target, conversation.id);
+              research.data.setActionProject(message, target);
+              db.db.exec('COMMIT');
+            } catch (error) {
+              db.db.exec('ROLLBACK');
+              throw error;
+            }
+          }
+          const draftResult = (version: number) => `Saved draft version ${version}. Review and approve it in Script Editor.`;
+          const current = scripts.state(target).versions[0]?.revision ?? 0;
+          const version = await scripts.generate(target, current, proposal.instruction, proposal.section, undefined, {
+            researchId: saved?.id, finish: (version) => research.data.finishAction(message, draftResult(version.revision)),
+          });
+          return { result: draftResult(version.revision), project: db.open(target) };
         }
       }
     } finally {
