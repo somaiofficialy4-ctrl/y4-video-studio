@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { FormEvent } from 'react';
 import { categories, modes } from '../contracts.ts';
 import type { Brief, Health, Project, Settings, StudioApi } from '../contracts.ts';
+import { Assistant, GeminiSettings, MemoryPage, UsagePage } from './ai.tsx';
 import './studio.css';
 
 declare global {
@@ -17,7 +18,7 @@ const navigation = {
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
-const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings']);
+const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -124,7 +125,10 @@ function App() {
           setActive(saved);
         }} />
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
-      {page === 'Settings' && <StudioSettings />}
+      {page === 'Settings' && <><StudioSettings /><GeminiSettings /></>}
+      {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')} />}
+      {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
+      {page === 'API Usage' && <UsagePage />}
       {page === 'System Health' && <SystemHealth />}
       {!available.has(page) && <section className="card panel"><h2>Planned feature</h2>
         <p className="muted">{page} will become available in a later phase.</p></section>}

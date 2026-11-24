@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { migrateAi } from './ai-schema.ts';
 import type { Brief, Project, Settings } from '../contracts.ts';
 
 export class StudioDatabase {
-  private readonly db: DatabaseSync;
+  readonly db: DatabaseSync;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     try {
-      this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL;');
+      this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
       if (version === 0) {
         this.db.exec(`
@@ -26,9 +27,10 @@ export class StudioDatabase {
           PRAGMA user_version = 1;
           COMMIT;
         `);
-      } else if (version !== 1) {
+      } else if (version !== 1 && version !== 2) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
+      if (version !== 2) migrateAi(this.db);
     } catch (error) {
       this.db.close();
       throw error;

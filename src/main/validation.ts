@@ -1,7 +1,7 @@
 import { categories, modes } from '../contracts.ts';
 import type { Brief, Settings } from '../contracts.ts';
 
-function record(value: unknown): Record<string, unknown> {
+export function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Expected a request object.');
   }

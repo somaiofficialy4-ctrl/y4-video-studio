@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../contracts.ts';
+import { registerAi } from './ai-ipc.ts';
+import type { AiService } from './ai-service.ts';
 import { StudioDatabase } from './database.ts';
 import { inspectSystem } from './health.ts';
 import * as validate from './validation.ts';
@@ -15,6 +17,7 @@ app.disableHardwareAcceleration();
 
 let window: BrowserWindow | null = null;
 let database: StudioDatabase | undefined;
+let ai: AiService | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
 
@@ -29,6 +32,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
       return action(value);
     });
   }
+  ai = registerAi(db, dataPath, handle);
   handle(channels.list, () => db.list());
   handle(channels.open, (id) => db.open(validate.projectId(id)));
   handle(channels.create, (input) => db.create(validate.brief(input)));
@@ -102,7 +106,25 @@ async function launch(): Promise<void> {
         const health = await window.studio.health();
         if ((await window.studio.list()).length !== 1 ||
             settings.mode !== 'Approval' || !health.logicalCpus) throw new Error('IPC verification failed');
-        return 'Dashboard, navigation, project creation, listing, reopening, saving, settings and health verified';
+        button('AI Assistant').click();
+        await waitFor(() => button('New conversation'));
+        button('New conversation').click();
+        await waitFor(() => document.querySelector('.composer textarea'));
+        if (!document.querySelector('.composer textarea').disabled) throw new Error('Disconnected generation enabled');
+        button('AI Memory').click();
+        await waitFor(() => button('Approve'));
+        button('Approve').click();
+        await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Approved memory saved.');
+        button('API Usage').click();
+        await waitFor(() => document.body.textContent.includes('No requests recorded.'));
+        button('Settings').click();
+        await waitFor(() => button('Test Connection'));
+        const aiStatus = await window.studioAi.geminiStatus();
+        if (aiStatus.keyStored || aiStatus.confirmedFree || !button('Test Connection').disabled ||
+            Object.keys(window.studioAi).some(name => /readkey|getkey|exportkey/i.test(name))) {
+          throw new Error('Gemini safety defaults failed');
+        }
+        return 'Phase 1 project workflow and Phase 2 assistant, memory, usage, and disconnected Gemini settings verified';
       })()
     `);
     console.log(result);
@@ -111,7 +133,7 @@ async function launch(): Promise<void> {
 }
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { database?.close(); });
+app.on('will-quit', () => { ai?.close(); database?.close(); });
 process.once('exit', () => {
   if (smokeDirectory) rmSync(smokeDirectory, { recursive: true, force: true });
 });

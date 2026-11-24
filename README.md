@@ -1,8 +1,8 @@
 # Y4 Video Studio
 
-Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. Phase 1 includes a dashboard, a project brief editor, a saved-project list, settings, and system diagnostics.
+Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, and API usage reporting.
 
-## Run Phase 1 on Kali Linux x86_64
+## Run on Kali Linux x86_64
 
 Use Node.js 24, npm 11 or newer, and a graphical desktop session. From the repository root:
 
@@ -15,6 +15,25 @@ Electron requires access to its Linux binary download on first installation or l
 
 Use **Create Video** to enter a title, category, and notes. Select a saved project from Dashboard or Projects, edit its brief, and choose **Save project**. Changes persist after a successful save. **System Health** reports local hardware, disk space, and dependency versions. Production mode and render concurrency are stored preferences for later phases.
 
+## Configure Gemini
+
+1. Create or select a Gemini Developer API project with no paid billing in Google AI Studio.
+2. In **Settings → Gemini**, choose **Add Key**. Enter the key in the masked native dialog. Use **Replace Key** or **Remove Key** to manage the saved key. Replacing a key requires confirming the new project's billing status and reselecting a model.
+3. Confirm the project has no paid billing and save Gemini settings. Choose **Test Connection** to authenticate and discover available models. The test reads the model catalog without generating content.
+4. Select a model and save. **AI Assistant** can create a general conversation or link one to a saved project.
+
+Key entry uses the system Python GTK 3 bindings (`/usr/bin/python3`, PyGObject and GTK 3). Key encryption uses Electron safeStorage with an unlocked Secret Service or KWallet backend. If secure storage is unavailable, the app refuses to save or use the key. The protected file is separate from SQLite, and the renderer receives only key presence and backend availability.
+
+Chats and approved preferences are stored locally in SQLite. Sending a message transmits its bounded recent context, applicable project brief and production mode, and up to five approved relevant memories to Google. AI Memory seeds nine editable production preferences for review. Review Google's data-use terms before sharing sensitive material. Link analysis, uploads, research, and production actions are scheduled separately. Markdown is rendered without raw HTML, external images, or active links.
+
+## Strict Free Mode
+
+Strict Free Mode is always enabled. The Gemini model catalog does not expose billing or quota balances. The no-billing confirmation is a user attestation. The app intersects the live model catalog with the free standard text models reviewed against Google’s pricing documentation. The reviewed list may need updating as Google changes eligibility. Project eligibility and access may differ by region and account.
+
+The app defaults to 20 requests per UTC day and 3 per rolling minute, with configurable local caps. Both chat and catalog checks count. Identical chat requests within the same context can reuse a successful response from the 24-hour local cache. A single in-flight request prevents concurrent duplicates. No paid fallback, SDK retries, or automatic continuations are enabled. Rate-limit or quota responses pause further provider requests locally. Stopped or failed replies retain recovered text and may be retried manually. Stopping the local stream does not guarantee cancellation on Google’s server.
+
+**API Usage** shows local request counts and provider-reported token counts when returned. Its totals cover this app’s requests only. Google AI Studio is the source for account quotas. [Google Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing.md) · [Google Gemini API rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
+
 ## Verification
 
 ```sh
@@ -25,7 +44,7 @@ npm run build
 npm run smoke
 ```
 
-The desktop smoke test needs a graphical display. It launches the packaged frontend in Electron and uses an isolated temporary SQLite database.
+The desktop smoke test needs a graphical display. It launches the packaged frontend in Electron and uses an isolated temporary SQLite database. Phase 2 tests use mocked provider responses and do not require a real key.
 
 ## Architecture
 

@@ -1,7 +1,7 @@
 # Development roadmap
 
-1. **Desktop foundation** — Secure Electron shell, responsive navigation, dashboard, project brief editor, local SQLite projects and settings, hardware detection, tests, production build, and desktop launch.
-2. **Gemini and persistent memory** — Somali and English assistant, protected credentials, validated tools, local conversations and preferences, and Strict Free Mode controls and tracking.
+1. **Desktop foundation (complete)** — Secure Electron shell, responsive navigation, dashboard, project brief editor, local SQLite projects and settings, hardware detection, tests, production build, and desktop launch.
+2. **Gemini and persistent memory (complete)** — Streaming Somali and English chat, native key entry and encrypted credentials, bounded project and memory context, a validated read-only project context interface, and Strict Free Mode limits and tracking. Provider-driven production tools belong to the phases that implement their actions.
 3. **Research and Somali scripts** — Sourced trends, claim tracking, custom topics, script drafting and editing, and script approval.
 4. **Muuse voice engine** — Edge TTS, pronunciation preferences, voice preview, duration measurement, synchronization, and scene-level retries.
 5. **Footage acquisition** — Authorized discovery, downloads and recordings, local import, metadata and provenance, and AI-assisted selection.

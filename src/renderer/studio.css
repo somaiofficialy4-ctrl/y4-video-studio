@@ -93,3 +93,38 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .summary { grid-template-columns: 1fr; }
   .project-list button { align-items: flex-start; flex-direction: column; gap: 4px; }
 }
+
+.ai-panel { margin-top: 16px; }
+.key-status { margin: 14px 0 8px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.check { display: flex; align-items: center; gap: 8px; }
+.check input { width: auto; margin: 0; accent-color: var(--sky); }
+.ai-stack { display: grid; gap: 16px; }
+.assistant-layout { display: grid; grid-template-columns: minmax(190px, 225px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.conversation-sidebar form { display: grid; gap: 10px; margin: 14px 0; }
+.conversation-sidebar button[aria-current] { background: #172b3e; border-radius: 8px; }
+.conversation-sidebar .project-list { max-height: 46vh; overflow: auto; }
+.chat-panel { min-width: 0; }
+.connection-note { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 12px; }
+.connection-note button { margin-top: 8px; }
+.chat-messages { min-height: 180px; max-height: max(200px, calc(100vh - 370px)); overflow-y: auto; overflow-x: hidden; padding: 4px 8px 10px 3px; }
+.chat-message { padding: 12px 14px; background: #101724; border: 1px solid var(--line); border-radius: 10px; margin: 0 0 9px; overflow-wrap: anywhere; }
+.chat-message.user { margin-left: 10%; background: #172b3e; }
+.chat-message h3 { color: #afe6ff; margin-bottom: 6px; }
+.chat-message p + p { margin-top: 8px; }
+.chat-message pre { overflow-x: auto; background: #0b111a; padding: 10px; border-radius: 6px; }
+.chat-message .secondary, .composer .actions { margin-top: 8px; }
+.history-button { margin-bottom: 8px; }
+.user-text { white-space: pre-wrap; }
+.assistant-note { font-size: 12px; margin-top: 12px; }
+.memory-row { padding: 14px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.memory-row .actions { margin-top: 7px; }
+.memory-filter { max-width: 220px; }
+.usage-table { overflow-x: auto; }
+.usage-table table { width: 100%; border-collapse: collapse; margin-top: 8px; text-align: left; font-size: 13px; }
+.usage-table td, .usage-table th { padding: 8px; border-bottom: 1px solid var(--line); }
+.usage-table small { display: block; color: var(--muted); min-width: 120px; }
+@media (max-width: 940px) {
+  .assistant-layout { grid-template-columns: minmax(0, 1fr); }
+  .conversation-sidebar .project-list { max-height: 150px; }
+}
