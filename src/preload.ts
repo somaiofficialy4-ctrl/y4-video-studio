@@ -80,7 +80,8 @@ contextBridge.exposeInMainWorld('studioVoice', voice);
 const media: MediaApi = {
   state: (id) => ipcRenderer.invoke(mediaChannels.state, id),
   plan: (id) => ipcRenderer.invoke(mediaChannels.plan, id),
-  discover: (id) => ipcRenderer.invoke(mediaChannels.discover, id),
+  discover: (project, scene) => ipcRenderer.invoke(mediaChannels.discover, { project, scene }),
+  progress: (id) => ipcRenderer.invoke(mediaChannels.progress, id),
   importVideo: (input) => ipcRenderer.invoke(mediaChannels.importVideo, input),
   download: (input) => ipcRenderer.invoke(mediaChannels.download, input),
   record: (input) => ipcRenderer.invoke(mediaChannels.record, input),

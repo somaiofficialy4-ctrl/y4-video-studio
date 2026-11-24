@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import type { MediaApi, MediaAsset, MediaCandidate, MediaState, Orientation } from '../media-contracts.ts';
+import type { MediaApi, MediaAsset, MediaCandidate, MediaProgress, MediaState, Orientation } from '../media-contracts.ts';
 import { narrationLimit } from '../voice-contracts.ts';
 
 declare global { interface Window { studioMedia: MediaApi } }
@@ -18,6 +18,8 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<MediaProgress | null>(null);
+  const [searchScene, setSearchScene] = useState('');
   const [selected, setSelected] = useState('');
   const [tab, setTab] = useState<'local' | 'download' | 'record'>('local');
   const [title, setTitle] = useState('');
@@ -35,11 +37,20 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     return () => { live = false; };
   }, [project]);
 
+  useEffect(() => {
+    if (!busy || !project) return;
+    let live = true;
+    const timer = window.setInterval(() => {
+      void media.progress(project).then((next) => { if (live) setProgress(next); }).catch(() => {});
+    }, 350);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [busy, project]);
+
   async function run(work: () => Promise<void>): Promise<void> {
     setBusy(true); setNotice(''); setError('');
     try { await work(); }
     catch (failure) { setError(errorText(failure)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setProgress(null); }
   }
   async function saved(asset: MediaAsset | null) {
     if (!asset) return;
@@ -52,19 +63,21 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
   return <div className="ai-stack">
     <section className="card panel">
       <label>Project<select value={project} disabled={busy} onChange={(event) => {
-        setProject(event.target.value); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
+        setProject(event.target.value); setSearchScene(''); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
       }}>
         <option value="">Select a project</option>
         {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
       </select></label>
-      {busy && <p className="muted" role="status">Working on media…</p>}
+      {busy && <p className="muted" role="status"> {progress?.message ?? 'Working on media…'}
+        {!!progress?.received && ` ${(progress.received / 1048576).toFixed(1)} MiB`}
+        {!!progress?.total && ` of ${(progress.total / 1048576).toFixed(1)} MiB`}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="success" role="status">{notice}</p>}
     </section>
     {state && <section className="card panel">
       <div className="panel-heading"><h2>Scene footage</h2>
         <button className="primary" disabled={!state.ready || busy}
-          onClick={() => void run(async () => setState(await media.plan(project)))}>Plan scenes</button></div>
+          onClick={() => void run(async () => { setState(await media.plan(project)); setSearchScene(''); setItems([]); })}>Plan scenes</button></div>
       {state.voiceDuration != null && <p className="muted">Estimated segment boundaries use {state.voiceDuration.toFixed(2)} seconds of approved narration.</p>}
       {state.voiceDuration !== null && state.voiceDuration > narrationLimit &&
         <p className="error">Narration exceeds the {narrationLimit}-second footage budget. Shorten the script and approve a new take.</p>}
@@ -79,8 +92,16 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     {!!project && !storyboard && <section className="card panel form">
       <div className="panel-heading"><h2>Acquire moving footage</h2>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => {
-          const next = await media.discover(project); setItems(next.items); setNotice(next.note);
+          const next = await media.discover(project, searchScene === '' ? undefined : Number(searchScene)); setItems(next.items); setNotice(next.note);
         })}>Discover open footage</button></div>
+      {!!state?.scenes.length && <label>Search footage for<select value={searchScene} disabled={busy} onChange={(event) => {
+        setSearchScene(event.target.value); setItems([]); setNotice('');
+      }}>
+        <option value="">Whole project</option>
+        {state.scenes.map(({ index, start, end }) => <option key={index} value={index}>
+          Scene {index + 1} · {start.toFixed(1)}–{end.toFixed(1)} s
+        </option>)}
+      </select></label>}
       {items.map((item) => <article className="research-row" key={item.id}>
         <h3>{item.title}</h3><p>{item.license} · {item.attribution}</p><p className="source-url">{item.page}</p>
         <button className="secondary" disabled={busy} onClick={() => void run(async () =>

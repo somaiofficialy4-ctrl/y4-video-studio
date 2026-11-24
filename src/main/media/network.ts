@@ -1,11 +1,21 @@
+import { HttpRateLimit } from '../http-rate-limit.ts';
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { isIPv4 } from 'node:net';
 import { PublicWeb, publicAddress, publicUrl } from '../research/public-web.ts';
 
-export const web = new PublicWeb();
+const contact = process.env.Y4_WIKIMEDIA_CONTACT?.trim();
+const generalAgent = 'Y4VideoStudio/0.1.0 (public media acquisition)';
+const wikimediaAgent = 'Y4VideoStudio/0.1.0 (public media acquisition' +
+  (contact && /^(?:https:\/\/[^\s()]+|[^\s@()]+@[^\s@()]+)$/.test(contact) && /^[\x21-\x7e]+$/.test(contact)
+    ? '; ' + contact : '') + ')';
+export const web = PublicWeb.forAgent(generalAgent);
+const wikimediaWeb = PublicWeb.forAgent(wikimediaAgent);
+export const isWikimedia = (url: URL) => url.hostname === 'commons.wikimedia.org' || url.hostname === 'upload.wikimedia.org';
+export const mediaRobots = (url: URL) => (isWikimedia(url) ? wikimediaWeb : web).assertAllowed(url.href);
 export async function publicResponse(value: string, maxBytes: number, allow: (url: URL) => boolean,
-  acceptType: (type: string) => boolean = () => true) {
+  acceptType: (type: string) => boolean = () => true,
+  progress?: (received: number, total: number | null) => void) {
   let url = publicUrl(value);
   const signal = AbortSignal.timeout(20_000);
   for (let attempts = 0; attempts < 5; attempts++) {
@@ -17,7 +27,7 @@ export async function publicResponse(value: string, maxBytes: number, allow: (ur
     const response = await new Promise<{ status: number; bytes: Buffer; type: string; redirect?: string; csp?: string }>((resolve, reject) => {
       const req = request(url, { agent: false, family: 4, signal,
         lookup: (_name, _options, callback) => callback(null, addresses[0], 4),
-        headers: { 'User-Agent': 'Y4VideoStudio/1.0 (public media preview)', 'Accept-Encoding': 'identity' },
+        headers: { 'User-Agent': isWikimedia(url) ? wikimediaAgent : generalAgent, 'Accept-Encoding': 'identity' },
       }, (res) => {
         const status = res.statusCode ?? 0;
         const type = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
@@ -29,15 +39,19 @@ export async function publicResponse(value: string, maxBytes: number, allow: (ur
         if (status !== 200 || !acceptType(type) || Number(res.headers['content-length']) > maxBytes ||
             (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity')) {
           res.destroy();
-          reject(new Error(status !== 200 ? `The public server returned HTTP ${status}.` : 'Unsupported media type, encoding, or file size.'));
+          reject(status === 429 ? new HttpRateLimit(res.headers['retry-after']) :
+            new Error(status !== 200 ? `The public server returned HTTP ${status}.` : 'Unsupported media type, encoding, or file size.'));
           return;
         }
+        const length = Number(res.headers['content-length']);
+        const total = length > 0 ? length : null;
+        progress?.(0, total);
         let size = 0;
         const chunks: Buffer[] = [];
         res.on('error', reject);
         res.on('data', (chunk: Buffer) => {
           size += chunk.length;
-          if (size <= maxBytes) chunks.push(chunk);
+          if (size <= maxBytes) { chunks.push(chunk); progress?.(size, total); }
           else { res.destroy(); reject(new Error('The download exceeded its size limit.')); }
         });
         const csp = res.headers['content-security-policy'];
@@ -50,7 +64,7 @@ export async function publicResponse(value: string, maxBytes: number, allow: (ur
     url = publicUrl(new URL(response.redirect, url).href);
     // Validate robots on each redirected path as well.
     if (!allow(url)) throw new Error('The redirect leaves the permitted media origins.');
-    await web.assertAllowed(url.href);
+    await mediaRobots(url);
   }
   throw new Error('The public URL exceeded the redirect limit.');
 }

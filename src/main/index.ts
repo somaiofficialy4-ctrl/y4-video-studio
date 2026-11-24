@@ -54,8 +54,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     },
   } : audio);
   registerVoice(voice, handle);
-  media = new MediaService(db, join(dataPath, 'media'), (url, orientation, folder, demo) =>
-    capturePage(url, orientation, folder, demo, app.getAppPath()));
+  media = new MediaService(db, join(dataPath, 'media'), capturePage);
   registerMedia(media, handle);
   registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
     url,

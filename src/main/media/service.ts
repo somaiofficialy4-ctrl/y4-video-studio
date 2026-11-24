@@ -7,12 +7,14 @@ import { publicUrl } from '../research/public-web.ts';
 import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
 import { approvedVersion } from '../voice/service.ts';
-import type { MediaAsset, MediaCandidate, MediaScene, MediaState, Orientation } from '../../media-contracts.ts';
+import type { MediaAsset, MediaCandidate, MediaProgress, MediaScene, MediaState, Orientation } from '../../media-contracts.ts';
 import { matchScenes, planScenes } from './plan.ts';
 import { prepareVideo } from './video.ts';
-import { publicResponse, web } from './network.ts';
-import { findCommons } from './discovery.ts';
+import { isWikimedia, mediaRobots, publicResponse } from './network.ts';
+import { commonsTerms, findCommons } from './discovery.ts';
+import { requestWithCooldown } from './throttle.ts';
 
+type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license'>;
 type Recorder = (url: string, orientation: Orientation, folder: string, demo: string) => Promise<{ path: string; title: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
@@ -21,10 +23,15 @@ const supportedExtensions = ['.mp4', '.mov', '.webm', '.mkv'];
 
 export class MediaService {
   private busy = false;
+  private commonsBusy = false;
+  private transfer: { project: string; progress: MediaProgress } | null = null;
   private readonly cache: ResearchData;
   private readonly searches = new Map<string, Promise<{ items: MediaCandidate[]; note: string }>>();
   constructor(private readonly db: StudioDatabase, private readonly root: string, private readonly recorder: Recorder,
-    private readonly processor = prepareVideo) { this.cache = new ResearchData(db.db); }
+    private readonly processor = prepareVideo,
+    private readonly network = { search: findCommons, robots: mediaRobots, response: publicResponse }) {
+    this.cache = new ResearchData(db.db);
+  }
 
   private approved(project: string) {
     const script = approvedVersion(this.db, project);
@@ -53,26 +60,51 @@ export class MediaService {
       DO UPDATE SET voice=excluded.voice,payload=excluded.payload`).run(project, approved.voice, JSON.stringify(scenes));
     return this.state(project);
   }
-  discover(project: string) {
+  private discoveryKeys(project: string) {
     const { title } = this.db.open(project);
+    const scenes = this.state(project).scenes;
     const report = this.cache.reports(project).find(({ query }) => query && query !== 'Public links');
-    const topic = report?.query ?? title;
-    const key = 'commons-video:' + topic;
-    const cached = this.cache.cached<{ items: MediaCandidate[]; note: string }>(key);
+    const topic = commonsTerms(title).length ? title : report?.query ?? title;
+    const key = (narration = '') => 'commons-video:v2:' +
+      createHash('sha256').update(JSON.stringify([project, topic, narration])).digest('hex');
+    return { topic, scenes, key };
+  }
+  private async providerRequest<T>(url: URL, request: () => Promise<T>, waiting?: (until: number) => void) {
+    const commons = isWikimedia(url);
+    if (commons && this.commonsBusy) throw new Error('A Wikimedia request is already running. Try again when it finishes.');
+    const key = 'media-throttle:' + (commons ? 'wikimedia' : url.origin);
+    if (commons) this.commonsBusy = true;
+    try {
+      return await requestWithCooldown(request, {
+        read: () => this.cache.cached<number>(key)?.value ?? 0,
+        save: (until) => this.cache.cache(key, until, Date.now()),
+        waiting,
+      });
+    } finally {
+      if (commons) this.commonsBusy = false;
+    }
+  }
+  discover(project: string, scene?: number) {
+    const { topic, scenes, key } = this.discoveryKeys(project);
+    const narration = scene === undefined ? '' : scenes.find(({ index }) => index === scene)?.narration;
+    if (narration === undefined) throw new Error('Plan scenes before requesting footage for this scene.');
+    const cacheKey = key(narration);
+    const cached = this.cache.cached<{ items: MediaCandidate[]; note: string }>(cacheKey);
     if (cached && Date.now() - cached.created < 86_400_000) return Promise.resolve(cached.value);
-    const pending = this.searches.get(key);
+    const pending = this.searches.get(cacheKey);
     if (pending) return pending;
-    if (this.searches.size) return Promise.resolve({ items: [], note: 'A public media search is already running. Try again when it finishes.' });
-    const lookup = findCommons(topic).then((items) => {
+    const lookup = this.providerRequest(new URL('https://commons.wikimedia.org'), () => this.network.search(topic, narration)).then((items) => {
       const note = items.length ? 'Review the Commons file page and attribution before approving.' :
         'No relevant openly licensed video results were found. Record an authorized page or import moving footage.';
       const result = { items, note };
-      this.cache.cache(key, result, Date.now());
+      this.cache.cache(cacheKey, result, Date.now());
       return result;
-    }, () => ({ items: [], note: 'The public Commons video index is unavailable. Import or record authorized moving footage.' }))
-      .finally(() => this.searches.delete(key));
-    this.searches.set(key, lookup);
+    }).finally(() => this.searches.delete(cacheKey));
+    this.searches.set(cacheKey, lookup);
     return lookup;
+  }
+  progress(project: string) {
+    return this.transfer?.project === project ? this.transfer.progress : null;
   }
   importVideo(project: string, selected: string, title: string, source: string | null, permission: string) {
     const extension = extname(selected).toLowerCase();
@@ -89,9 +121,11 @@ export class MediaService {
   async download(project: string, candidateId: string | null, url: string | null, title: string, permission: string) {
     let clip: MediaCandidate | undefined;
     if (candidateId) {
-      const projectTitle = this.db.open(project).title;
-      const topic = this.cache.reports(project).find(({ query }) => query && query !== 'Public links')?.query ?? projectTitle;
-      clip = this.cache.cached<{ items: MediaCandidate[] }>('commons-video:' + topic)?.value.items.find(({ id }) => id === candidateId);
+      const { key, scenes } = this.discoveryKeys(project);
+      clip = ['', ...scenes.map(({ narration }) => narration)].flatMap((narration) => {
+        const hit = this.cache.cached<{ items: MediaCandidate[] }>(key(narration));
+        return hit && Date.now() - hit.created < 86_400_000 ? hit.value.items : [];
+      }).find(({ id }) => id === candidateId);
       if (!clip) throw new Error('Run video discovery before selecting a Commons result.');
     }
     const target = publicUrl(clip?.download ?? url ?? '');
@@ -100,15 +134,49 @@ export class MediaService {
     }
     if (/\.(?:m3u8|mpd)$/i.test(target.pathname)) throw new Error('Streaming manifests are unsupported.');
     const origin = target.origin;
-    return this.acquire(project, { title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download',
-      rights: clip ? 'open-license' : 'user-authorized', license: clip ? `${clip.license} · ${clip.attribution}` : permission },
-    async (folder) => {
-      await web.assertAllowed(target.href);
-      const response = await publicResponse(target.href, maxDownload, (next) => next.origin === origin, (type) => accepted.test(type));
-      const path = join(folder, 'source.video');
-      await writeFile(path, response.bytes, { mode: 0o600, flag: 'wx' });
-      return path;
-    });
+    if (this.busy) throw new Error('Wait for the current recording or media import to finish.');
+    const meta = { title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download' as const,
+      rights: clip ? 'open-license' as const : 'user-authorized' as const,
+      license: clip ? `${clip.license} · ${clip.attribution}` : permission };
+    const cacheKey = 'media-file:' + createHash('sha256').update(JSON.stringify([project, target.href, meta])).digest('hex');
+    const cached = this.cache.cached<string>(cacheKey);
+    if (cached) {
+      try {
+        const asset = this.asset(cached.value);
+        this.preview(asset.id);
+        if (asset.project === project && this.sameDownload(asset, meta) &&
+            lstatSync(join(this.root, asset.id, 'source.video')).isFile()) return asset;
+      } catch { /* A missing clip can be downloaded again. */ }
+    }
+    const update = (message: string, received = 0, total: number | null = null) => {
+      this.transfer = { project, progress: { message, received, total } };
+    };
+    update('Checking download permissions…');
+    try {
+      const asset = await this.acquire(project, meta, async (folder) => {
+        const response = await this.providerRequest(target, async () => {
+          update('Checking download permissions…');
+          await this.network.robots(target);
+          update('Connecting to the video provider…');
+          return this.network.response(target.href, maxDownload, (next) => next.origin === origin, (type) => accepted.test(type),
+            (received, total) => update('Downloading video…', received, total));
+        }, (until) => update(`HTTP 429. Retrying after ${new Date(until).toISOString()} (UTC)…`));
+        update('Validating and preparing the video preview…');
+        const path = join(folder, 'source.video');
+        await writeFile(path, response.bytes, { mode: 0o600, flag: 'wx' });
+        return path;
+      });
+      this.cache.cache(cacheKey, asset.id, Date.now());
+      return asset;
+    } catch (error) {
+      if (error instanceof Error && /^(?:TimeoutError|AbortError)$/.test(error.name)) {
+        throw new Error('The video download timed out. Try again later.');
+      }
+      if (error instanceof Error && 'code' in error && /^(?:ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH)$/.test(String(error.code))) {
+        throw new Error('The video provider could not be reached. Check the connection and try again.');
+      }
+      throw error;
+    } finally { this.transfer = null; }
   }
   record(project: string, url: string, orientation: Orientation, permission: string, demo: string) {
     url = publicUrl(url).href;
@@ -146,7 +214,10 @@ export class MediaService {
     if (typeof row?.payload !== 'string') throw new Error('Clip was not found.');
     return JSON.parse(row.payload) as MediaAsset;
   }
-  private async acquire(project: string, meta: Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license'>,
+  private sameDownload(asset: MediaAsset, meta: MediaOrigin): boolean {
+    return asset.kind === 'download' && asset.source === meta.source && asset.rights === meta.rights && asset.license === meta.license;
+  }
+  private async acquire(project: string, meta: MediaOrigin,
     stage: (folder: string, meta: Pick<MediaAsset, 'title'>) => Promise<string>) {
     this.db.open(project);
     if (this.busy) throw new Error('Wait for the current recording or media import to finish.');
@@ -164,9 +235,17 @@ export class MediaService {
       }
       const hash = createHash('sha256');
       for await (const data of createReadStream(source)) hash.update(data);
-      const digest = hash.digest('hex');
-      const duplicate = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? AND hash=?').get(project, digest);
-      if (typeof duplicate?.payload === 'string') return JSON.parse(duplicate.payload) as MediaAsset;
+      let digest = hash.digest('hex');
+      const lookup = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? AND hash=?');
+      const duplicate = lookup.get(project, digest);
+      if (typeof duplicate?.payload === 'string') {
+        const existing = JSON.parse(duplicate.payload) as MediaAsset;
+        if (meta.kind !== 'download' || this.sameDownload(existing, meta)) return existing;
+        // Identical bytes can have distinct provenance. Keep both review records.
+        digest = createHash('sha256').update(JSON.stringify([digest, meta.source, meta.rights, meta.license])).digest('hex');
+        const authorized = lookup.get(project, digest);
+        if (typeof authorized?.payload === 'string') return JSON.parse(authorized.payload) as MediaAsset;
+      }
       const metadata = await this.processor(source, join(folder, 'preview.mp4'));
       const id = randomUUID();
       const asset: MediaAsset = { ...meta, ...metadata, project, id, status: 'pending' };

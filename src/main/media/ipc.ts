@@ -11,7 +11,15 @@ import type { MediaService } from './service.ts';
 export function registerMedia(media: MediaService, handle: (channel: string, action: (value: unknown) => unknown) => void) {
   handle(mediaChannels.state, (id) => media.state(projectId(id)));
   handle(mediaChannels.plan, (id) => media.plan(projectId(id)));
-  handle(mediaChannels.discover, (id) => media.discover(projectId(id)));
+  handle(mediaChannels.discover, (value) => {
+    const input = record(value);
+    const scene = input.scene;
+    if (scene !== undefined && (typeof scene !== 'number' || !Number.isSafeInteger(scene) || scene < 0)) {
+      throw new Error('Choose a valid scene.');
+    }
+    return media.discover(projectId(input.project), scene);
+  });
+  handle(mediaChannels.progress, (id) => media.progress(projectId(id)));
   handle(mediaChannels.importVideo, async (value) => {
     const input = record(value);
     const project = projectId(input.project);

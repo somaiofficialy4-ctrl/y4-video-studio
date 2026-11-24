@@ -2,6 +2,7 @@ import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
+import { HttpRateLimit } from '../http-rate-limit.ts';
 import robotsParser from 'robots-parser';
 
 const agent = 'Y4VideoStudio';
@@ -40,6 +41,7 @@ export function publicUrl(value: string): URL {
 export interface WebResponse {
   status: number;
   location?: string;
+  retryAfter?: string;
   type: string;
   body: string;
 }
@@ -53,18 +55,18 @@ const downloadLimit = 1_500_000;
 const decoders = new Map([['br', brotliDecompressSync], ['gzip', gunzipSync], ['deflate', inflateSync]]);
 const defaultResolve: ResolvePublic = async (host) => (await lookup(host, { all: true, family: 4 }))
   .map(({ address }) => address);
-const defaultRequest: RequestPublic = (url, address, signal) => new Promise((resolve, reject) => {
+const requestWithAgent = (userAgent: string): RequestPublic => (url, address, signal) => new Promise((resolve, reject) => {
   const req = request(url, {
     agent: false, family: 4, signal,
     lookup: (_host, _options, callback) => callback(null, address, 4),
-    headers: { 'User-Agent': agent + '/1.0', Accept: 'text/html, application/rss+xml, application/atom+xml, text/plain, application/json, application/xml', 'Accept-Encoding': 'gzip, br, deflate' },
+    headers: { 'User-Agent': userAgent, Accept: 'text/html, application/rss+xml, application/atom+xml, text/plain, application/json, application/xml', 'Accept-Encoding': 'gzip, br, deflate' },
   }, (response) => {
     const status = response.statusCode ?? 0;
     const type = (response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     const location = response.headers.location;
     if (status !== 200) {
       response.destroy();
-      resolve({ status, location, type, body: '' });
+      resolve({ status, location, type, body: '', retryAfter: response.headers['retry-after'] });
       return;
     }
     if (!supported.test(type)) {
@@ -105,7 +107,8 @@ const defaultRequest: RequestPublic = (url, address, signal) => new Promise((res
 
 export class PublicWeb {
   private readonly robots = new Map<string, { until: number; rules: ReturnType<typeof robotsParser> | null }>();
-  constructor(private readonly resolve: ResolvePublic = defaultResolve, private readonly request: RequestPublic = defaultRequest) {}
+  constructor(private readonly resolve: ResolvePublic = defaultResolve, private readonly request: RequestPublic = requestWithAgent(agent + '/1.0'),
+    private readonly robotsAgent = agent, private readonly sameOriginRobots = false) {}
 
   private async hop(url: URL, signal: AbortSignal): Promise<WebResponse> {
     const addresses = isIPv4(url.hostname) ? [url.hostname] : await this.resolve(url.hostname);
@@ -116,14 +119,16 @@ export class PublicWeb {
     return this.request(url, addresses[0], signal);
   }
 
-  private async fetch(value: string, signal: AbortSignal, obeyRobots: boolean): Promise<Document & { status: number }> {
+  private async fetch(value: string, signal: AbortSignal, obeyRobots: boolean): Promise<Document & { status: number; retryAfter?: string }> {
     let url = publicUrl(value);
+    const origin = url.origin;
     for (let redirects = 0; redirects <= 4; redirects++) {
       if (obeyRobots) await this.checkRobots(url, signal);
       const response = await this.hop(url, signal);
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         if (!response.location) throw new Error('The website sent an incomplete redirect.');
         url = publicUrl(new URL(response.location, url).href);
+        if (this.sameOriginRobots && url.origin !== origin) throw new Error('The robots.txt redirect leaves the permitted origin.');
       } else return { ...response, url: url.href };
     }
     throw new Error('The website exceeded the redirect limit.');
@@ -134,6 +139,7 @@ export class PublicWeb {
     if (!cached || cached.until <= Date.now()) {
       const robotsUrl = new URL('/robots.txt', url).href;
       const response = await this.fetch(robotsUrl, signal, false);
+      if (response.status === 429) throw new HttpRateLimit(response.retryAfter);
       if (response.status !== 200 && response.status !== 404 && response.status !== 410) {
         throw new Error('The site restricts access or its robots.txt could not be read.');
       }
@@ -144,9 +150,13 @@ export class PublicWeb {
       if (this.robots.size >= 100) this.robots.delete(this.robots.keys().next().value!);
       this.robots.set(url.origin, cached);
     }
-    if (cached.rules?.isAllowed(url.href, agent) === false) {
+    if (cached.rules?.isAllowed(url.href, this.robotsAgent) === false) {
       throw new Error('This path is disallowed by the site’s robots.txt.');
     }
+  }
+
+  static forAgent(userAgent: string): PublicWeb {
+    return new PublicWeb(defaultResolve, requestWithAgent(userAgent), userAgent.split('/')[0], true);
   }
 
   async assertAllowed(value: string): Promise<void> {
