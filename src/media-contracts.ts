@@ -8,14 +8,24 @@ export interface MediaProviderStatus {
 }
 export type FootageProvider = typeof footageProviders[number];
 export type Rights = 'unverified' | 'user-authorized' | 'open-license' | 'provider-license';
+export type FootageKind = 'product-demo' | 'product-related' | 'stock';
+export interface MediaSearchAttempt {
+  provider: FootageProvider; query: string; tier: 'exact' | 'broader' | 'manual';
+  status: 'searched' | 'cached' | 'unavailable'; received: number; accepted: number;
+  rejected: Record<string, number>; rejectedClips?: { title: string; reason: string }[]; message?: string;
+}
+export interface MediaDiscovery {
+  items: MediaCandidate[]; note: string; diagnostics: MediaSearchAttempt[];
+}
 export interface MediaAsset {
   id: string; project: string; title: string; source: string | null;
   kind: 'local' | 'download' | 'recording'; rights: Rights; license: string; provider?: FootageProvider;
+  footageKind?: FootageKind; sceneTargets?: string[];
   status: 'pending' | 'approved' | 'rejected'; duration: number; width: number; height: number; codec: string;
 }
 export interface MediaCandidate {
   id: string; title: string; page: string; download: string; license: string; attribution: string;
-  provider?: FootageProvider; width?: number; height?: number; duration?: number;
+  provider?: FootageProvider; footageKind?: FootageKind; description?: string; width?: number; height?: number; duration?: number;
 }
 export interface MediaScene { index: number; start: number; end: number; narration: string; landscape: string | null; portrait: string | null }
 export interface MediaState {
@@ -25,7 +35,7 @@ export interface MediaProgress { message: string; received: number; total: numbe
 export interface MediaApi {
   state(project: string): Promise<MediaState>;
   plan(project: string): Promise<MediaState>;
-  discover(project: string, scene?: number): Promise<{ items: MediaCandidate[]; note: string }>;
+  discover(project: string, scene?: number, keywords?: string): Promise<MediaDiscovery>;
   providers(): Promise<MediaProviderStatus[]>;
   saveProviderKey(provider: StockProvider, replace: boolean): Promise<MediaProviderStatus>;
   removeProviderKey(provider: StockProvider): Promise<MediaProviderStatus>;
@@ -33,7 +43,7 @@ export interface MediaApi {
   providerLink(provider: FootageProvider): Promise<void>;
   progress(project: string): Promise<MediaProgress | null>;
   importVideo(input: { project: string; title: string; source: string | null; permission: string }): Promise<MediaAsset | null>;
-  download(input: { project: string; candidateId?: string; scene?: number; url?: string; title?: string; permission?: string }): Promise<MediaAsset>;
+  download(input: { project: string; candidateId?: string; scene?: number; keywords?: string; url?: string; title?: string; permission?: string }): Promise<MediaAsset>;
   record(input: { project: string; url: string; orientation: Orientation; permission: string; captureAllowed: boolean; demo: string }): Promise<MediaAsset>;
   review(input: { project: string; id: string; approve: boolean; permission: string }): Promise<MediaAsset>;
 }

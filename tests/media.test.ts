@@ -18,9 +18,12 @@ import { muuse } from '../src/voice-contracts.ts';
 import { HttpRateLimit, retryTime } from '../src/main/http-rate-limit.ts';
 import { requestWithCooldown } from '../src/main/media/throttle.ts';
 import { capturePage } from '../src/main/media/record.ts';
-import { findStock, readStock, stockQuery } from '../src/main/media/stock.ts';
+import { findStock, readStock } from '../src/main/media/stock.ts';
 import { MediaProviderCredentials } from '../src/main/media/provider-credentials.ts';
 import { publicResponse } from '../src/main/media/network.ts';
+import { footageQueries } from '../src/main/media/search-terms.ts';
+import { rankFootage } from '../src/main/media/search-results.ts';
+import { matchScenes, sceneKey } from '../src/main/media/plan.ts';
 
 test('scene plan tracks measured approved narration, rights, dimensions, and missing clips', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'y4-media-test-'));
@@ -229,7 +232,7 @@ test('stock discovery validates provider hosts, licenses and scene metadata befo
   const [pexels] = readStock('Pexels', JSON.stringify({ videos: [good,
     { ...good, url: 'https://www.pexels.com/video/forest-road-45/' },
     { ...good, url: 'https://elsewhere.org/video/forest-waterfall-46/' },
-  ] }), stockQuery('Forest', 'Waxaan aragnaa Waterfall.'));
+  ] }), 'forest waterfall');
   assert.equal(pexels?.license, 'Pexels License');
   assert.equal(pexels?.attribution, 'Creator on Pexels');
   assert.equal(pexels?.download, 'https://videos.pexels.com/video.mp4');
@@ -406,4 +409,69 @@ test('Pixabay key enables connection check and search; a validated download awai
   if (live) t.diagnostic('Live Pixabay CDN download verified with FFprobe: ' + stdout.trim());
   keys.remove('Pixabay');
   await assert.rejects(media.testProvider('Pixabay'), /Configure/);
+});
+
+test('Somali scenes generate ordered exact and English visual searches, with a manual override', () => {
+  assert.deepEqual(footageQueries('Google Gemini AI', 'Codka iyo sawirrada Gemini').map(({ text, kind }) => [text, kind]), [
+    ['Google Gemini', 'exact'], ['image generation', 'broader'], ['microphone recording', 'broader'],
+  ]);
+  assert.deepEqual(footageQueries('Sida loo sameeyo', 'La wadaag asxaabta', '', 'Gaming').map(({ text }) => text),
+    ['video gaming', 'game controller']);
+  assert.deepEqual(footageQueries('Gemini', 'Telefoonka', 'smartphone app').map(({ text, kind }) => [text, kind]),
+    [['smartphone app', 'manual']]);
+});
+
+test('search keeps product evidence distinct from generic stock and skips throttled providers', async (t) => {
+  const db = new StudioDatabase(':memory:');
+  t.after(() => db.close());
+  const project = db.create({ title: 'Google Gemini AI', category: 'AI', notes: '' });
+  const base = { page: 'https://pixabay.com/videos/id-125/', download: 'https://cdn.pixabay.com/sample.mp4',
+    license: 'Pixabay Content License', attribution: 'Creator on Pixabay', provider: 'Pixabay' as const };
+  const calls: string[] = [];
+  const media = new MediaService(db, tmpdir(), async () => { throw new Error('Unexpected recording'); }, undefined, {
+    search: async (query) => { calls.push('Commons:' + query); throw new HttpRateLimit('120'); },
+    enabled: (provider) => provider === 'Pixabay',
+    stock: async (_provider, query) => {
+      calls.push('Pixabay:' + query);
+      const comparison = { ...base, id: 'mention', title: 'Google Gemini AI logo' };
+      const unrelated = { ...base, id: 'stars', title: 'Gemini constellation' };
+      const stock = { ...base, id: 'stock', title: 'Artificial intelligence computer background' };
+      return { items: query === 'Google Gemini' ? [comparison, unrelated, stock] : [stock] };
+    },
+    robots: async () => { throw new Error('Unexpected robots request'); },
+    response: async () => { throw new Error('Unexpected download request'); },
+  });
+  const result = await media.discover(project.id);
+  assert.deepEqual(calls, ['Commons:Google Gemini', 'Pixabay:Google Gemini', 'Pixabay:artificial intelligence']);
+  assert.deepEqual(result.items.map(({ footageKind }) => footageKind), ['product-related', 'stock']);
+  assert.equal(result.diagnostics[1].rejected['Exact product absent from metadata'], 2);
+  assert.ok(result.diagnostics[1].rejectedClips?.some(({ title }) => title === 'Gemini constellation'));
+  assert.match(result.diagnostics[0].message ?? '', /HTTP 429/);
+  assert.equal((await media.discover(project.id)).diagnostics[1].status, 'cached');
+  assert.equal(calls.length, 3);
+  const manual = await media.discover(project.id, undefined, 'computer background');
+  assert.equal(manual.items[0]?.footageKind, 'stock');
+  assert.equal(manual.diagnostics.at(-1)?.tier, 'manual');
+  assert.equal(calls.at(-1), 'Pixabay:computer background');
+  const demo = rankFootage({ items: [{ ...base, id: 'demo', title: 'Google Gemini screen recording tutorial' }],
+    received: 1, rejected: {} }, { text: 'Google Gemini', kind: 'exact', product: 'Google Gemini' }, 0);
+  assert.equal(demo.items[0]?.footageKind, 'product-demo');
+});
+
+test('a selected-scene stock clip needs approval and does not match another scene on generic project terms', () => {
+  const scenes = [
+    { index: 0, start: 0, end: 2, narration: 'Waxaan idin tusaynaa hordhaca.', landscape: null, portrait: null },
+    { index: 1, start: 2, end: 4, narration: 'La wadaag asxaabta.', landscape: null, portrait: null },
+  ];
+  const asset = { id: 'stock', project: 'fixture', title: 'Artificial intelligence abstract background',
+    source: 'https://pixabay.com/videos/id-125/', kind: 'download' as const, rights: 'provider-license' as const,
+    license: 'Pixabay Content License', footageKind: 'stock' as const, status: 'pending' as const,
+    width: 1280, height: 720, duration: 3, codec: 'h264', sceneTargets: [sceneKey(scenes[1])] };
+  assert.equal(matchScenes(scenes, [asset], 'Artificial intelligence')[1].landscape, null);
+  const assigned = matchScenes(scenes, [{ ...asset, status: 'approved' }], 'Artificial intelligence');
+  assert.equal(assigned[1].landscape, asset.id);
+  assert.equal(assigned[1].portrait, null);
+  assert.equal(matchScenes(scenes, [{ ...asset, status: 'approved', duration: 1 }], 'Artificial intelligence')[1].landscape, null);
+  assert.equal(matchScenes(scenes, [{ ...asset, status: 'approved' }], 'Artificial intelligence')[0].landscape, null,
+    'Generic footage does not fill an unrelated scene');
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import type { MediaApi, MediaAsset, MediaCandidate, MediaProgress, MediaState, Orientation } from '../media-contracts.ts';
+import type { MediaApi, MediaAsset, MediaCandidate, MediaProgress, MediaSearchAttempt, FootageKind, MediaState, Orientation } from '../media-contracts.ts';
 import { narrationLimit } from '../voice-contracts.ts';
 
 declare global { interface Window { studioMedia: MediaApi } }
@@ -9,11 +9,19 @@ const errorText = (error: unknown) => error instanceof Error
   ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
   : 'The media operation failed.';
 
+const footageLabel: Record<FootageKind, string> = {
+  'product-demo': 'Possible product demonstration · verify the clip',
+  'product-related': 'Product mentioned · demonstration unverified',
+  stock: 'Generic stock footage',
+};
+
 export function MediaPage({ projects, initialProject, storyboard = false }: {
   projects: Project[]; initialProject: string; storyboard?: boolean;
 }) {
   const [project, setProject] = useState(initialProject || projects[0]?.id || '');
   const [state, setState] = useState<MediaState | null>(null);
+  const [keywords, setKeywords] = useState('');
+  const [diagnostics, setDiagnostics] = useState<MediaSearchAttempt[]>([]);
   const [items, setItems] = useState<MediaCandidate[]>([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -68,7 +76,7 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
   return <div className="ai-stack">
     <section className="card panel">
       <label>Project<select value={project} disabled={busy} onChange={(event) => {
-        setProject(event.target.value); setSearchScene(''); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
+        setProject(event.target.value); setSearchScene(''); setKeywords(''); setDiagnostics([]); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
       }}>
         <option value="">Select a project</option>
         {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
@@ -82,7 +90,7 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     {state && <section className="card panel">
       <div className="panel-heading"><h2>Scene footage</h2>
         <button className="primary" disabled={!state.ready || busy}
-          onClick={() => void run(async () => { setState(await media.plan(project)); setSearchScene(''); setItems([]); })}>Plan scenes</button></div>
+          onClick={() => void run(async () => { setState(await media.plan(project)); setSearchScene(''); setItems([]); setDiagnostics([]); })}>Plan scenes</button></div>
       {state.voiceDuration != null && <p className="muted">Estimated segment boundaries use {state.voiceDuration.toFixed(2)} seconds of approved narration.</p>}
       {state.voiceDuration !== null && state.voiceDuration > narrationLimit &&
         <p className="error">Narration exceeds the {narrationLimit}-second footage budget. Shorten the script and approve a new take.</p>}
@@ -97,22 +105,36 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     {!!project && !storyboard && <section className="card panel form">
       <div className="panel-heading"><h2>Acquire moving footage</h2>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => {
-          const next = await media.discover(project, scene); setItems(next.items); setNotice(next.note);
+          const next = await media.discover(project, scene, keywords.trim());
+          setItems(next.items); setDiagnostics(next.diagnostics); setNotice(next.note);
         })}>Discover footage</button></div>
       {!!state?.scenes.length && <label>Search footage for<select value={searchScene} disabled={busy} onChange={(event) => {
-        setSearchScene(event.target.value); setItems([]); setNotice('');
+        setSearchScene(event.target.value); setItems([]); setDiagnostics([]); setNotice('');
       }}>
         <option value="">Whole project</option>
         {state.scenes.map(({ index, start, end }) => <option key={index} value={index}>
           Scene {index + 1} · {start.toFixed(1)}–{end.toFixed(1)} s
         </option>)}
       </select></label>}
+      <label>Manual English keywords (optional)<input value={keywords} maxLength={100} disabled={busy}
+        placeholder="e.g. smartphone app tutorial" onChange={(event) => {
+          setKeywords(event.target.value); setItems([]); setDiagnostics([]); setNotice('');
+        }} /></label>
+      {!!diagnostics.length && <details>
+        <summary>Search diagnostics ({diagnostics.length})</summary>
+        {diagnostics.map((attempt, index) => <div className="research-row" key={index}>
+          <p>{attempt.provider} · “{attempt.query}” · {attempt.tier} · {attempt.status}</p>
+          <p>{attempt.message ?? `${attempt.received} received, ${attempt.accepted} suitable`}</p>
+          {Object.entries(attempt.rejected).map(([reason, count]) => <p className="muted" key={reason}>{count} · {reason}</p>)}
+          {attempt.rejectedClips?.map(({ title, reason }, index) => <p className="muted" key={index}>{title} · {reason}</p>)}
+        </div>)}
+      </details>}
       {providers.map((provider) => <button key={provider} className="secondary" disabled={busy}
         onClick={() => void run(() => media.providerLink(provider))}>Footage provided by {provider}</button>)}
       {items.map((item) => <article className="research-row" key={item.id}>
-        <h3>{item.title}</h3><p>{item.license} · {item.attribution}</p><p className="source-url">{item.page}</p>
+        <h3>{item.title}</h3>{item.footageKind && <p>{footageLabel[item.footageKind]}</p>}<p>{item.license} · {item.attribution}</p><p className="source-url">{item.page}</p>
         <button className="secondary" disabled={busy} onClick={() => void run(async () =>
-          saved(await media.download({ project, candidateId: item.id, scene }), item))}>Download for review</button>
+          saved(await media.download({ project, candidateId: item.id, scene, keywords: keywords.trim() }), item))}>Download for review</button>
       </article>)}
       <fieldset disabled={busy}>
         <label>Acquisition type<select value={tab} onChange={(event) => {
@@ -151,6 +173,7 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
       {clip && <article className="research-row">
         <h3>{clip.title}</h3><p>{clip.kind} · {clip.duration.toFixed(2)} seconds · {clip.width} × {clip.height} · {clip.codec}</p>
         <p>{clip.status} · {clip.rights === 'unverified' ? 'Reuse rights unverified' : clip.license}</p>
+        {clip.footageKind && <p>{footageLabel[clip.footageKind]}</p>}
         {clip.source && <p className="source-url">{clip.source}</p>}
         {savedProvider && <button className="secondary" disabled={busy}
           onClick={() => void run(() => media.providerLink(savedProvider))}>Footage provided by {savedProvider}</button>}

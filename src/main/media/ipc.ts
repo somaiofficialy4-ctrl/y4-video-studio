@@ -17,6 +17,10 @@ function stockProvider(input: unknown) {
   return provider;
 }
 
+function searchKeywords(value: unknown) {
+  return value === undefined ? '' : bounded(value, 100, 'search keywords', true).trim();
+}
+
 function sceneIndex(scene: unknown): number | undefined {
   if (scene === undefined) return undefined;
   if (typeof scene !== 'number' || !Number.isSafeInteger(scene) || scene < 0) throw new Error('Choose a valid scene.');
@@ -59,7 +63,7 @@ export function registerMedia(media: MediaService, keys: MediaProviderCredential
   handle(mediaChannels.plan, (id) => media.plan(projectId(id)));
   handle(mediaChannels.discover, (value) => {
     const input = record(value);
-    return media.discover(projectId(input.project), sceneIndex(input.scene));
+    return media.discover(projectId(input.project), sceneIndex(input.scene), searchKeywords(input.keywords));
   });
   handle(mediaChannels.providerLink, (value) => {
     const provider = footageProviders.find((name) => name === value);
@@ -83,7 +87,7 @@ export function registerMedia(media: MediaService, keys: MediaProviderCredential
     return media.download(projectId(input.project), candidate,
       candidate ? null : bounded(input.url, 2048, 'direct video URL'),
       candidate ? '' : bounded(input.title, 200, 'title'),
-      candidate ? '' : bounded(input.permission, 800, 'reuse permission'), sceneIndex(input.scene));
+      candidate ? '' : bounded(input.permission, 800, 'reuse permission'), sceneIndex(input.scene), searchKeywords(input.keywords));
   });
   handle(mediaChannels.record, (value) => {
     const input = record(value);

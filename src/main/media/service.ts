@@ -5,22 +5,23 @@ import { dirname, extname, join, resolve } from 'node:path';
 import type { StudioDatabase } from '../database.ts';
 import { publicUrl } from '../research/public-web.ts';
 import { ResearchData } from '../research/data.ts';
-import { topicTerms } from '../../research-relevance.ts';
 import { projectId } from '../validation.ts';
 import { approvedVersion } from '../voice/service.ts';
-import { stockProviders, type StockProvider } from '../../media-contracts.ts';
+import { stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
 import type { FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaScene, MediaState, Orientation } from '../../media-contracts.ts';
-import { matchScenes, planScenes } from './plan.ts';
+import { matchScenes, planScenes, sceneKey } from './plan.ts';
 import { prepareVideo } from './video.ts';
 import { hostname, MediaHttpError, mediaRobots, publicResponse, type StockQuota } from './network.ts';
 import { commonsTerms, findCommons } from './discovery.ts';
 import { ProviderCooldown, requestWithCooldown, type Cooldown } from './throttle.ts';
-import { findStock, mediaProvider, stockQuery, type StockSearch } from './stock.ts';
+import { findStock, mediaProvider, type StockSearch } from './stock.ts';
+import { footageQueries, type FootageQuery } from './search-terms.ts';
+import { rankFootage, type ProviderResults } from './search-results.ts';
 import type { MediaProviderCredentials } from './provider-credentials.ts';
 
 const commons = 'Wikimedia Commons';
 const cacheLifetime = 86_400_000;
-type DiscoveryContext = { topic: string; narration: string; duration: number; cacheKey: string };
+type DiscoveryContext = { queries: FootageQuery[]; duration: number; cacheKey: string; sceneTarget?: string };
 type Progress = (message: string, received?: number, total?: number | null) => void;
 const stockLicense = (provider?: FootageProvider) => provider === 'Pexels' || provider === 'Pixabay';
 function connectionError(error: unknown): boolean {
@@ -34,7 +35,7 @@ function mayFallback(error: unknown): boolean {
 const describe = (error: unknown) => connectionError(error) ? 'The connection failed or timed out.' :
   error instanceof Error ? error.message : 'The operation failed.';
 
-type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider'>;
+type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind'>;
 type Recorder = (url: string, orientation: Orientation, folder: string, demo: string) => Promise<{ path: string; title: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
@@ -46,11 +47,11 @@ export class MediaService {
   private readonly activeProviders = new Set<string>();
   private transfer: { project: string; progress: MediaProgress } | null = null;
   private readonly cache: ResearchData;
-  private readonly searches = new Map<string, Promise<{ items: MediaCandidate[]; note: string }>>();
+  private readonly searches = new Map<string, Promise<MediaDiscovery>>();
   constructor(private readonly db: StudioDatabase, private readonly root: string, private readonly recorder: Recorder,
     private readonly processor = prepareVideo,
     private readonly network: {
-      search: typeof findCommons; robots: typeof mediaRobots; response: typeof publicResponse;
+      search: (query: string, exact?: boolean) => Promise<ProviderResults | MediaCandidate[]>; robots: typeof mediaRobots; response: typeof publicResponse;
       stock?: StockSearch; enabled?: (provider: StockProvider) => boolean;
     } = { search: findCommons, robots: mediaRobots, response: publicResponse },
     private readonly keys?: MediaProviderCredentials) {
@@ -85,20 +86,21 @@ export class MediaService {
     return this.state(project);
   }
   private discoveryKeys(project: string) {
-    const { title } = this.db.open(project);
+    const { title, category } = this.db.open(project);
     const scenes = this.state(project).scenes;
     const report = this.cache.reports(project).find(({ query }) => query && query !== 'Public links');
     const topic = commonsTerms(title).length ? title : report?.query ?? title;
     const key = (narration = '') => 'commons-video:v2:' +
       createHash('sha256').update(JSON.stringify([project, topic, narration])).digest('hex');
-    return { topic, scenes, key };
+    return { topic, scenes, key, category };
   }
-  private context(project: string, scene?: number): DiscoveryContext {
-    const { topic, scenes, key } = this.discoveryKeys(project);
+  private context(project: string, scene?: number, keywords = ''): DiscoveryContext {
+    const { topic, scenes, key, category } = this.discoveryKeys(project);
     const selected = scene === undefined ? undefined : scenes.find(({ index }) => index === scene);
     if (scene !== undefined && !selected) throw new Error('Plan scenes before requesting footage for this scene.');
     const narration = selected?.narration ?? '';
-    return { topic, narration, duration: selected ? selected.end - selected.start : 0, cacheKey: key(narration) };
+    return { queries: footageQueries(topic, narration, keywords, category), duration: selected ? selected.end - selected.start : 0,
+      cacheKey: keywords ? key(narration + '\0' + keywords) : key(narration), sceneTarget: selected ? sceneKey(selected) : undefined };
   }
   assertProviderIdle(provider: string) {
     if (this.activeProviders.has(provider)) throw new Error(`${provider} already has a request in progress.`);
@@ -122,18 +124,7 @@ export class MediaService {
     const hit = this.cache.cached<{ items: MediaCandidate[] }>(key);
     return hit && Date.now() - hit.created < cacheLifetime ? hit.value.items : undefined;
   }
-  private async stockSearch(provider: StockProvider, context: DiscoveryContext) {
-    const query = stockQuery(context.topic, context.narration);
-    if (!query) return [];
-    const key = 'stock-video:' + createHash('sha256').update(JSON.stringify([provider, query])).digest('hex');
-    const items = this.cachedCandidates(key) ?? (await this.requestStock(provider, query)).items;
-    if (!this.cachedCandidates(key)) this.cache.cache(key, { items }, Date.now());
-    const sceneTerms = new Set(topicTerms(context.narration));
-    const score = (title: string) => topicTerms(title).filter((term) => sceneTerms.has(term)).length;
-    return items.filter(({ duration }) => duration !== undefined && duration + 0.15 >= context.duration)
-      .sort((a, b) => score(b.title) - score(a.title));
-  }
-  private requestStock(provider: StockProvider, query: string, verify = false) {
+  private requestStock(provider: StockProvider, query: string, verify = false, retry = !verify) {
     return this.providerRequest(provider, async () => {
       const quotaKey = 'media-quota:' + provider;
       const previous = this.cache.cached<StockQuota>(quotaKey)?.value;
@@ -150,7 +141,7 @@ export class MediaService {
         : await findStock(provider, query, this.keys?.read(provider) ?? '', previous?.resetAt, verify);
       if (result.quota) this.cache.cache(quotaKey, result.quota, Date.now());
       return result;
-    }, undefined, !verify);
+    }, undefined, retry);
   }
   async testProvider(provider: StockProvider) {
     if (!this.providerEnabled(provider)) throw new Error(`Configure an available ${provider} API key in Settings.`);
@@ -179,41 +170,73 @@ export class MediaService {
   private enabledStock() {
     return stockProviders.filter((provider) => this.providerEnabled(provider));
   }
-  private async commonsSearch(context: DiscoveryContext) {
-    const cacheKey = 'commons-search:' + context.cacheKey;
-    let items = this.cachedCandidates(cacheKey);
-    if (!items) {
-      items = await this.providerRequest(commons, () => this.network.search(context.topic, context.narration));
-      this.cache.cache(cacheKey, { items }, Date.now());
+  private async searchProvider(provider: FootageProvider, query: FootageQuery, duration: number) {
+    const cacheKey = (provider === commons ? 'commons-search:' : 'stock-video:') + 'v2:' +
+      createHash('sha256').update(JSON.stringify([provider, query.text.toLowerCase(), provider === commons && query.kind === 'exact'])).digest('hex');
+    const hit = this.cache.cached<ProviderResults>(cacheKey);
+    const cached = Boolean(hit && Date.now() - hit.created < cacheLifetime);
+    let raw = cached ? hit?.value : undefined;
+    if (!raw) {
+      const response = provider === commons
+        ? await this.providerRequest(commons, () => this.network.search(query.text, query.kind === 'exact'), undefined, false)
+        : await this.requestStock(provider, query.text, false, false);
+      raw = Array.isArray(response) ? { items: response, received: response.length, rejected: {} }
+        : { items: response.items, received: response.received ?? response.items.length, rejected: response.rejected ?? {} };
+      this.cache.cache(cacheKey, raw, Date.now());
     }
-    return items.filter(({ duration }) => duration === undefined || duration + 0.15 >= context.duration);
+    const result = rankFootage(raw, query, duration);
+    return {
+      items: result.items,
+      attempt: { provider, query: query.text, tier: query.kind, status: cached ? 'cached' : 'searched',
+        received: result.received, accepted: result.items.length, rejected: result.rejected, rejectedClips: result.rejectedClips } satisfies MediaSearchAttempt,
+    };
   }
-  private async discoverFootage(context: DiscoveryContext) {
-    const messages: string[] = [];
-    const previouslyShown = this.cachedCandidates(context.cacheKey) ?? [];
-    let items: MediaCandidate[] = [];
-    try { items = await this.commonsSearch(context); }
-    catch (error) { messages.push(`${commons}: ${describe(error)}`); }
-    for (const provider of this.enabledStock()) {
-      if (items.length) break;
-      try { items = await this.stockSearch(provider, context); }
-      catch (error) {
-        const authFailure = error instanceof MediaHttpError && [401, 403].includes(error.status);
-        messages.push(`${provider}: ${describe(error)}${authFailure ? ' Check the configured API key and permissions.' : ''}`);
+  private async searchFootage(context: DiscoveryContext, providers: readonly FootageProvider[],
+    accept: (item: MediaCandidate) => boolean = () => true, progress?: Progress) {
+    const diagnostics: MediaSearchAttempt[] = [];
+    const unavailable = new Set<FootageProvider>();
+    const items = new Map<string, MediaCandidate>();
+    // Search exact terms across providers before sending broader searches.
+    for (const query of context.queries) {
+      let suitable = false;
+      for (const provider of providers) {
+        if (unavailable.has(provider)) continue;
+        progress?.(`Searching ${provider} for “${query.text}”…`);
+        try {
+          const result = await this.searchProvider(provider, query, context.duration);
+          diagnostics.push(result.attempt);
+          for (const item of result.items.filter(accept)) {
+            if (!items.has(item.id) || item.footageKind === 'product-demo') items.set(item.id, item);
+            suitable ||= query.kind !== 'exact' || item.footageKind === 'product-demo';
+          }
+          if (suitable) break;
+        } catch (error) {
+          unavailable.add(provider);
+          const auth = error instanceof MediaHttpError && [400, 401, 403].includes(error.status);
+          diagnostics.push({ provider, query: query.text, tier: query.kind, status: 'unavailable',
+            received: 0, accepted: 0, rejected: {}, message: describe(error) + (auth ? ' Check the configured API key and permissions.' : '') });
+        }
       }
+      if (suitable) break;
     }
-    if (items.length) {
-      const combined = new Map([...previouslyShown, ...items].map((item) => [item.id, item]));
-      this.cache.cache(context.cacheKey, { items: [...combined.values()].slice(-24) }, Date.now());
-      messages.push(`Review the ${items[0].provider ?? commons} source and reuse terms before approving.`);
-    } else {
-      messages.push('No relevant authorized footage is available from the configured providers.');
-      if (!this.enabledStock().length) messages.push('Configure a free Pexels or Pixabay API key to enable fallback.');
-    }
-    return { items, note: messages.join(' ') };
+    const priority = (item: MediaCandidate) => item.footageKind === 'product-demo' ? 2 : item.footageKind === 'product-related' ? 1 : 0;
+    return { items: [...items.values()].sort((a, b) => priority(b) - priority(a)).slice(0, 12), diagnostics };
   }
-  discover(project: string, scene?: number) {
-    const context = this.context(project, scene);
+  private async discoverFootage(context: DiscoveryContext): Promise<MediaDiscovery> {
+    const result = await this.searchFootage(context, [commons, ...this.enabledStock()]);
+    if (result.items.length) {
+      const combined = new Map([...(this.cachedCandidates(context.cacheKey) ?? []), ...result.items].map((item) => [item.id, item]));
+      this.cache.cache(context.cacheKey, { items: [...combined.values()].slice(-24) }, Date.now());
+    }
+    const unavailable = result.diagnostics.filter(({ status }) => status === 'unavailable')
+      .map(({ provider, message }) => `${provider}: ${message}`).join(' ');
+    const note = result.items.length ? 'Review the source, visual content and reuse terms before approving.' :
+      'No suitable footage found. Try manual English keywords or adjust the scene.';
+    return { ...result, note: [note, unavailable,
+      !result.items.length && !this.enabledStock().length ? 'Configure a free Pexels or Pixabay API key in Settings to enable stock fallback.' : ''].filter(Boolean).join(' ') };
+  }
+  discover(project: string, scene?: number, keywords = '') {
+    const context = this.context(project, scene, keywords);
     const pending = this.searches.get(context.cacheKey);
     if (pending) return pending;
     const lookup = this.discoverFootage(context).finally(() => this.searches.delete(context.cacheKey));
@@ -235,12 +258,12 @@ export class MediaService {
         return path;
       });
   }
-  async download(project: string, candidateId: string | null, url: string | null, title: string, permission: string, scene?: number) {
+  async download(project: string, candidateId: string | null, url: string | null, title: string, permission: string, scene?: number, keywords = '') {
     if (this.busy || this.transfer) throw new Error('Wait for the current recording, download or media import to finish.');
     let context: DiscoveryContext | undefined;
     let clip: MediaCandidate | undefined;
     if (candidateId) {
-      context = this.context(project, scene);
+      context = this.context(project, scene, keywords);
       clip = this.cachedCandidates(context.cacheKey)?.find(({ id }) => id === candidateId);
       if (!clip) throw new Error('Run footage discovery again for this project or scene.');
     }
@@ -249,28 +272,40 @@ export class MediaService {
     };
     update('Preparing video download…');
     try {
-      return await this.fetchClip(project, clip, url, title, permission, update);
+      return this.targetScene(await this.fetchClip(project, clip, url, title, permission, update), context);
     } catch (error) {
       const failure = `${clip?.provider ?? (clip ? commons : 'Video download')}: ${describe(error)}`;
       if (!context || !clip || !mayFallback(error)) throw new Error(failure);
       const notes = [failure];
       const original = clip.provider ?? commons;
-      const providers = [commons, ...this.enabledStock()] as const;
+      const providers = ([commons, ...this.enabledStock()] as const).filter((provider) => provider !== original);
       for (const provider of providers) {
-        if (provider === original) continue;
-        update(`Checking ${provider} for an alternative… ${failure}`);
+        const result = await this.searchFootage(context, [provider], (item) => {
+          const sameOrientation = !clip.width || !clip.height || (item.width && item.height &&
+            Math.sign(clip.width - clip.height) === Math.sign(item.width - item.height));
+          return Boolean(sameOrientation) && (clip.footageKind !== 'product-demo' || item.footageKind === 'product-demo');
+        }, (message) => update(`${message} ${failure}`));
+        const replacement = result.items[0];
+        if (!replacement) {
+          notes.push(`${provider}: ${result.diagnostics.find(({ message }) => message)?.message ?? 'no suitable alternative was found.'}`);
+          continue;
+        }
         try {
-          const alternatives = provider === commons ? await this.commonsSearch(context) : await this.stockSearch(provider, context);
-          const replacement = alternatives.find((item) => !clip.width || !clip.height ||
-            (item.width && item.height && Math.sign(clip.width - clip.height) === Math.sign(item.width - item.height)));
-          if (!replacement) { notes.push(`${provider}: no suitable alternative was found.`); continue; }
-          return await this.fetchClip(project, replacement, null, '', '', (message, received, total) =>
-            update(`Trying an alternative after ${failure} ${message}`, received, total));
+          return this.targetScene(await this.fetchClip(project, replacement, null, '', '', (message, received, total) =>
+            update(`Trying an alternative after ${failure} ${message}`, received, total)), context);
         } catch (fallbackError) { notes.push(`${provider}: ${describe(fallbackError)}`); }
       }
       if (!this.enabledStock().length) notes.push('Configure a free Pexels or Pixabay API key to enable fallback.');
       throw new Error(notes.join(' '));
     } finally { this.transfer = null; }
+  }
+  private targetScene(asset: MediaAsset, context: DiscoveryContext | undefined) {
+    const target = context?.sceneTarget;
+    if (target && !asset.sceneTargets?.includes(target)) {
+      asset.sceneTargets = [...(asset.sceneTargets ?? []), target].slice(-16);
+      this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?').run(JSON.stringify(asset), asset.id);
+    }
+    return asset;
   }
   private async fetchClip(project: string, clip: MediaCandidate | undefined, url: string | null, title: string,
     permission: string, update: Progress) {
@@ -285,7 +320,7 @@ export class MediaService {
     const stock = stockLicense(clip?.provider);
     if (stock && (hostname(target) !== (clip?.provider === 'Pexels' ? 'videos.pexels.com' : 'cdn.pixabay.com') ||
         target.search || !/\.mp4$/i.test(target.pathname))) throw new Error('Invalid stock video rendition.');
-    const meta = { provider: clip?.provider, title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download' as const,
+    const meta = { provider: clip?.provider, footageKind: clip?.footageKind, title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download' as const,
       rights: stockLicense(clip?.provider) ? 'provider-license' as const : clip ? 'open-license' as const : 'user-authorized' as const,
       license: clip ? `${clip.license} · ${clip.attribution}` : permission };
     const cacheKey = 'media-file:' + createHash('sha256').update(JSON.stringify([project, target.href,

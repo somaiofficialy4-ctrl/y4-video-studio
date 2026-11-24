@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { FootageProvider, MediaCandidate, StockProvider } from '../../media-contracts.ts';
-import { topicTerms } from '../../research-relevance.ts';
 import { publicUrl } from '../research/public-web.ts';
 import { hostname, stockJson, type StockQuota } from './network.ts';
-import { commonsTerms } from './discovery.ts';
+import { rankFootage, reject, type ProviderResults } from './search-results.ts';
 
 type Data = Record<string, unknown>;
 const object = (value: unknown): Data => value && typeof value === 'object' ? value as Data : {};
@@ -30,29 +29,27 @@ export function mediaProvider(url: URL): FootageProvider | undefined {
   }
 }
 
-export function stockQuery(topic: string, narration: string) {
-  return commonsTerms(topic, narration).join(' ').slice(0, 100);
+export function readStock(provider: StockProvider, body: string, query: string): MediaCandidate[] {
+  return rankFootage(stockResults(provider, body), { text: query, kind: 'manual' }, 0).items;
 }
 
-export function readStock(provider: StockProvider, body: string, query: string): MediaCandidate[] {
+function stockResults(provider: StockProvider, body: string): ProviderResults {
   const pexels = provider === 'Pexels';
   const data = object(JSON.parse(body));
-  const tokens = topicTerms(query);
-  return list(pexels ? data.videos : data.hits).slice(0, 12).flatMap((entry) => {
+  const entries = list(pexels ? data.videos : data.hits).slice(0, 12);
+  const rejected: Record<string, number> = {};
+  const items = entries.flatMap((entry) => {
     const video = object(entry);
     try {
       const duration = number(video.duration);
       const page = publicUrl(String(pexels ? video.url : video.pageURL));
       const slug = decodeURIComponent(page.pathname.split('/').filter(Boolean).at(-1) ?? '');
       if (page.hostname !== (pexels ? 'www.pexels.com' : 'pixabay.com') ||
-          page.search || !page.pathname.startsWith(pexels ? '/video/' : '/videos/') || duration < 1 || duration > 120) return [];
+          page.search || !page.pathname.startsWith(pexels ? '/video/' : '/videos/')) return reject(rejected, 'Invalid source page');
+      if (duration < 1 || duration > 120) return reject(rejected, 'Unsupported clip duration');
       const title = pexels ? slug.replace(/-\d+$/, '').replace(/-/g, ' ').trim() : text(video.tags);
       const creator = text(pexels ? object(video.user).name : video.user);
-      const terms = new Set(topicTerms(title));
-      const matches = tokens.filter((term) => terms.has(term));
-      const sceneTerm = tokens.at(-1);
-      if (!creator || !title || matches.length < Math.min(tokens.length, 2) ||
-          (tokens.length > 1 && sceneTerm && !terms.has(sceneTerm))) return [];
+      if (!creator || !title) return reject(rejected, 'Missing title or creator attribution');
       const renditions = (pexels ? list(video.video_files) : Object.values(object(video.videos))).flatMap((entry) => {
         const rendition = object(entry);
         try {
@@ -72,19 +69,20 @@ export function readStock(provider: StockProvider, body: string, query: string):
         return score(a) - score(b);
       });
       const best = renditions[0];
-      if (!best) return [];
-      return [{ score: matches.length, item: {
+      if (!best) return reject(rejected, 'No supported authorized MP4 rendition');
+      return [{
         id: createHash('sha256').update(page.href).digest('hex'), provider, title, page: page.href,
         download: best.download, width: best.width, height: best.height, duration,
         license: pexels ? 'Pexels License' : 'Pixabay Content License',
         attribution: `${creator} on ${provider}`,
-      } }];
-    } catch { return []; }
-  }).sort((a, b) => b.score - a.score).slice(0, 8).map(({ item }) => item);
+      }];
+    } catch { return reject(rejected, 'Invalid source page'); }
+  });
+  return { items, received: entries.length, rejected };
 }
 
 export type StockSearch = (provider: StockProvider, query: string, knownReset?: number, verify?: boolean) =>
-  Promise<{ items: MediaCandidate[]; quota?: StockQuota }>;
+  Promise<{ items: MediaCandidate[]; quota?: StockQuota; received?: number; rejected?: Record<string, number> }>;
 
 export async function findStock(provider: StockProvider, query: string, key: string, knownReset?: number, verify = false, request = stockJson):
 ReturnType<StockSearch> {
@@ -94,6 +92,6 @@ ReturnType<StockSearch> {
   try {
     const response = object(JSON.parse(body));
     if (!Array.isArray(provider === 'Pexels' ? response.videos : response.hits)) throw new Error();
-    return { items: verify ? [] : readStock(provider, body, query), quota };
+    return { ...(verify ? { items: [] } : stockResults(provider, body)), quota };
   } catch { throw new Error(`${provider} returned an unreadable video search response.`); }
 }
