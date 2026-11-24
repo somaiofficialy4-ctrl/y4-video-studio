@@ -107,9 +107,9 @@ export function GeminiSettings() {
   </section>;
 }
 
-export function Assistant({ projects, openSettings, onProject, openResearch, openScript }: {
+export function Assistant({ projects, openSettings, onProject, openResearch, openScript, openVoice }: {
   projects: Project[]; openSettings: () => void; onProject: (project: Project) => void;
-  openResearch: (id: string) => void; openScript: (id: string) => void;
+  openResearch: (id: string) => void; openScript: (id: string) => void; openVoice: (id: string) => void;
 }) {
   const [list, setList] = useState<Conversation[] | null>(null);
   const [selected, setSelected] = useState('');
@@ -121,6 +121,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
   const [draft, setDraft] = useState('');
   const [status, setStatus] = useState<GeminiStatus | null>(null);
   const [notice, setNotice] = useState('');
+  const [voiceRunning, setVoiceRunning] = useState('');
   const { busy, error, run, setError } = useRequest();
   const viewport = useRef<HTMLDivElement>(null);
   const keepAtBottom = useRef(true);
@@ -204,7 +205,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
       <div className="panel-heading"><h2>{conversation?.title ?? 'Start a conversation'}</h2>
         {project && <span className="muted">{project.title}</span>}</div>
       {status && !connected && <div className="connection-note">
-        <p>Gemini is disconnected or no model is selected. You can still look up saved research. Draft generation requires Gemini.</p>
+        <p>Gemini is disconnected or no model is selected. Saved research and voiceover requests remain available. Script drafting requires Gemini.</p>
         <button className="secondary" onClick={openSettings}>Open Settings</button>
       </div>}
       <ErrorText text={error} />
@@ -225,18 +226,22 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
             setHasOlder(previous.hasOlder);
           })}>Load older messages</button>}
         {[...older, ...(snapshot?.messages ?? [])].map((entry) => <article className={`chat-message ${entry.role}`} key={entry.id}>
-          <h3>{entry.role === 'user' ? 'You' : entry.action?.research ? 'Studio Assistant' : 'Gemini'}</h3>
+          <h3>{entry.role === 'user' ? 'You' : entry.action?.research || entry.action?.proposal.name === 'generate_voice' ? 'Studio Assistant' : 'Gemini'}</h3>
           {entry.role === 'user' ? <p className="user-text">{entry.text}</p> : <ChatMarkdown text={entry.text} />}
           {entry.state === 'pending' && <p className="muted" role="status">Generating…</p>}
           {entry.error && <p className={entry.state === 'stopped' ? 'muted' : 'error'}>{entry.error}</p>}
           {entry.action && <div className="assistant-action">
             <p>{entry.action.proposal.name === 'research' ? 'Research public sources'
               : entry.action.proposal.name === 'create_project' ? 'Create local project'
-                : entry.action.proposal.name === 'view_research' ? 'Saved research' : 'Generate a Somali script draft'}</p>
+                : entry.action.proposal.name === 'view_research' ? 'Saved research'
+                  : entry.action.proposal.name === 'generate_voice' ? 'Generate Muuse Neural voiceover' : 'Generate a Somali script draft'}</p>
             <p className="muted">{entry.action.proposal.name === 'research'
               ? [entry.action.proposal.query, ...entry.action.proposal.urls].filter(Boolean).join(' · ')
               : entry.action.proposal.name === 'create_project' ? entry.action.proposal.brief.title
-                : entry.action.proposal.name === 'draft_script' && !entry.action.research ? entry.action.proposal.instruction : null}</p>
+                : entry.action.proposal.name === 'draft_script' && !entry.action.research ? entry.action.proposal.instruction
+                  : entry.action.proposal.name === 'generate_voice'
+                    ? `Script version ${entry.action.proposal.scriptRevision} · rate ${entry.action.proposal.rate}% · sends narration to Microsoft`
+                    : null}</p>
             {entry.action.research && <details>
               <summary>{entry.action.research.query} · {entry.action.research.sources.length} cited {entry.action.research.sources.length === 1 ? 'source' : 'sources'}</summary>
               <p className="muted">{entry.action.research.projectTitle ?? 'General Research'} · ID {entry.action.research.id}</p>
@@ -252,13 +257,19 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
                 onClick={() => openResearch(conversation?.projectId ?? '')}>Open Research Center</button>}
               {entry.action.proposal.name === 'draft_script' && (entry.action.targetProject || project) && <button className="secondary"
                 onClick={() => openScript(entry.action?.targetProject ?? project!.id)}>Open Script Editor</button>}
+              {entry.action.proposal.name === 'generate_voice' && <button className="secondary" onClick={() => {
+                const action = entry.action?.proposal;
+                if (action?.name === 'generate_voice') openVoice(action.projectId);
+              }}>Open Voice Studio</button>}
             </> : entry.action.proposal.name !== 'view_research' && <button className="secondary"
               disabled={busy || generating || (entry.action.proposal.name === 'draft_script' && !connected)}
               onClick={() => void run(async () => {
+              if (entry.action?.proposal.name === 'generate_voice') setVoiceRunning(entry.action.proposal.projectId);
               try {
                 const result = await window.studioResearch.runAction({ conversationId: selected, messageId: entry.id });
                 if (result.project) onProject(result.project);
               } finally {
+                setVoiceRunning('');
                 setList(await api.conversations());
                 const next = await api.chat(selected);
                 const projectId = next.messages.find((message) => message.id === entry.id)?.action?.targetProject;
@@ -270,13 +281,16 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
             })}>{entry.action.proposal.name === 'draft_script'
               ? entry.action.targetProject || project ? 'Approve draft generation'
                 : entry.action.research?.projectTitle ? 'Use report project and generate draft' : 'Create project and generate draft'
-              : 'Run action'}</button>}
+              : entry.action.proposal.name === 'generate_voice' ? 'Approve voice generation' : 'Run action'}</button>}
           </div>}
           {entry.role === 'assistant' && entry.text && entry.state !== 'pending' && <button className="secondary"
             onClick={() => void run(async () => { await api.copy(entry.text); setNotice('Response copied.'); })}>Copy</button>}
         </article>)}
       </div>
       {notice && <p className="success" role="status">{notice}</p>}
+      {voiceRunning && <button className="secondary" onClick={() => {
+        void window.studioVoice.cancel(voiceRunning).catch((failure: unknown) => setError(message(failure)));
+      }}>Cancel synthesis</button>}
       {selected && <form className="composer" onSubmit={(event) => {
         event.preventDefault();
         if (!draft.trim() || busy || generating) return;
@@ -306,7 +320,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
               })}>Retry</button>}
         </div>
       </form>}
-      <p className="muted assistant-note">Ask for research, a project, or a Somali script. Review and run each proposed action. Uploads and media production are planned for later phases.</p>
+      <p className="muted assistant-note">Ask for research, a project, a Somali script, or a voiceover for an approved script. Review and run each proposed action.</p>
     </section>
   </div>;
 }

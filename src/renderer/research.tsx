@@ -192,8 +192,8 @@ function contentOf(version: ScriptVersion | undefined): ScriptContent {
   return version ? { narration: version.narration, citations: version.citations, onScreen: version.onScreen } : initialContent;
 }
 
-export function ScriptPage({ projects, initialProject, openResearch }: {
-  projects: Project[]; initialProject: string; openResearch: (projectId: string) => void;
+export function ScriptPage({ projects, initialProject, openResearch, openVoice }: {
+  projects: Project[]; initialProject: string; openResearch: (projectId: string) => void; openVoice: (projectId: string) => void;
 }) {
   const [projectId, setProjectId] = useState(initialProject || projects[0]?.id || '');
   const [loaded, setLoaded] = useState<ScriptState | null>(null);
@@ -277,6 +277,8 @@ export function ScriptPage({ projects, initialProject, openResearch }: {
           <button className="secondary" type="button" onClick={() => {
             if (!dirty || window.confirm('Discard unsaved script changes?')) openResearch(projectId);
           }}>Open Research Center</button>
+          {latest?.state === 'approved' && !dirty && <button className="secondary" type="button"
+            onClick={() => openVoice(projectId)}>Open Voice Studio</button>}
         </div>
         <p className="muted">Timing uses 126 words per minute. Actual narration timing will be measured in the voice phase.</p>
       </fieldset>}

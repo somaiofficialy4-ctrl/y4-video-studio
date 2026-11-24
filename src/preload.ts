@@ -1,3 +1,5 @@
+import { voiceChannels } from './voice-contracts.ts';
+import type { VoiceApi } from './voice-contracts.ts';
 import { researchChannels } from './research-contracts.ts';
 import type { ResearchApi } from './research-contracts.ts';
 import { aiChannels } from "./ai-contracts.ts";
@@ -57,3 +59,18 @@ const research: ResearchApi = {
 };
 
 contextBridge.exposeInMainWorld('studioResearch', research);
+
+const voice: VoiceApi = {
+  state: (project) => ipcRenderer.invoke(voiceChannels.state, project),
+  check: () => ipcRenderer.invoke(voiceChannels.check),
+  dictionary: () => ipcRenderer.invoke(voiceChannels.dictionary),
+  savePronunciation: (input) => ipcRenderer.invoke(voiceChannels.savePronunciation, input),
+  removePronunciation: (term) => ipcRenderer.invoke(voiceChannels.removePronunciation, term),
+  rate: (input) => ipcRenderer.invoke(voiceChannels.rate, input),
+  generate: (input) => ipcRenderer.invoke(voiceChannels.generate, input),
+  cancel: (project) => ipcRenderer.invoke(voiceChannels.cancel, project),
+  review: (input) => ipcRenderer.invoke(voiceChannels.review, input),
+  audio: (input) => ipcRenderer.invoke(voiceChannels.audio, input),
+  saveAudio: (input) => ipcRenderer.invoke(voiceChannels.saveAudio, input),
+};
+contextBridge.exposeInMainWorld('studioVoice', voice);

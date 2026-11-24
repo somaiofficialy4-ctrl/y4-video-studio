@@ -1,11 +1,15 @@
 import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../contracts.ts';
 import { registerAi } from './ai-ipc.ts';
 import { registerResearch } from './research/ipc.ts';
+import { registerVoice } from './voice/ipc.ts';
+import { VoiceService } from './voice/service.ts';
+import { edgeAudio } from './voice/audio.ts';
 import type { AiService } from './ai-service.ts';
 import { StudioDatabase } from './database.ts';
 import { inspectSystem } from './health.ts';
@@ -19,6 +23,7 @@ app.disableHardwareAcceleration();
 let window: BrowserWindow | null = null;
 let database: StudioDatabase | undefined;
 let ai: AiService | undefined;
+let voice: VoiceService | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
 
@@ -34,13 +39,23 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     });
   }
   ai = registerAi(db, dataPath, handle);
+  const audio = edgeAudio(app.getAppPath());
+  voice = new VoiceService(db, join(dataPath, 'voiceovers'), smoke ? {
+    ...audio,
+    async synthesize(_input, output) {
+      const sample = process.env.Y4_VOICE_SMOKE_SAMPLE;
+      if (sample) copyFileSync(sample, output);
+      else execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1.2', output], { timeout: 7000 });
+    },
+  } : audio);
+  registerVoice(voice, handle);
   registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
     url,
     type: 'application/rss+xml',
     body: '<rss><channel><item><title>AI desktop feed fixture</title><link>https://github.blog/fixture</link>' +
       '<description>Example publisher excerpt for testing local research.</description>' +
       '<pubDate>' + new Date().toUTCString() + '</pubDate></item></channel></rss>',
-  }) } : undefined);
+  }) } : undefined, voice);
   handle(channels.list, () => db.list());
   handle(channels.open, (id) => db.open(validate.projectId(id)));
   handle(channels.create, (input) => db.create(validate.brief(input)));
@@ -155,7 +170,19 @@ async function launch(): Promise<void> {
         await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Saved version 1 · draft');
         button('Approve script').click();
         await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Saved version 2 · approved');
-        return 'Phase 1 project workflow, Phase 2 disconnected settings, and Phase 3 topics, research, draft history and approval verified';
+        button('Open Voice Studio').click();
+        (await waitFor(() => button('Generate Voiceover'), 'Approved voice generation control')).click();
+        const player = await waitFor(() => document.querySelector('audio'), 'Voiceover player');
+        player.muted = true;
+        await player.play();
+        await waitFor(() => player.currentTime > 0.1, 'Audio playback');
+        player.pause();
+        player.currentTime = 0.4;
+        await waitFor(() => !player.seeking && Math.abs(player.currentTime - 0.4) < 0.05, 'Voiceover seek');
+        if (!Number.isFinite(player.duration) || player.duration < 1) throw new Error('Missing audio duration');
+        button('Approve Voiceover').click();
+        await waitFor(() => document.body.textContent.includes('Voiceover approved.'), 'Voiceover approval');
+        return 'Phases 1–3 workflows and Phase 4 voice generation, duration, playback, seek, and approval verified';
       })()
     `);
     console.log(result);
@@ -164,7 +191,7 @@ async function launch(): Promise<void> {
 }
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { ai?.close(); database?.close(); });
+app.on('will-quit', () => { voice?.close(); ai?.close(); database?.close(); });
 process.once('exit', () => {
   if (smokeDirectory) rmSync(smokeDirectory, { recursive: true, force: true });
 });

@@ -6,3 +6,5 @@ coverage/
 *.deb
 
 *.credential*
+
+.voice-venv/

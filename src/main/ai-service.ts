@@ -9,6 +9,7 @@ import { functions, proposal } from './research/actions.ts';
 import { ResearchData } from './research/data.ts';
 import type { ProposedAction } from '../research-contracts.ts';
 import { explicitSavedReference, localIntent, lookupReport, metadata, researchContext } from './research/lookup.ts';
+import { approvedVersion, savedRate } from './voice/service.ts';
 
 type Credentials = { secure(): boolean; exists(): boolean; read(): string };
 const reasons = new Set(['STOP', 'MAX_TOKENS', 'SAFETY', 'RECITATION', 'LANGUAGE', 'OTHER', 'BLOCKLIST',
@@ -117,31 +118,34 @@ export class AiService {
     }
     const prompt = text ?? history.findLast(({ role }) => role === 'user')?.text;
     if (!prompt) throw new Error('Enter a message.');
+    const voiceIntent = /\b(?:voiceover|voice-over|voice over|narration audio|tts|cod\w*|duub\w*)\b/i.test(prompt) &&
+      /\b(?:generate|regenerate|create|make|synthesize|record|samee\w*|diyaari\w*|duub\w*|soo saar)\b/i.test(prompt);
+    if (voiceIntent) {
+      const project = conversation.projectId;
+      const script = project ? approvedVersion(this.database, project) : undefined;
+      const somali = /\b(?:cod\w*|duub\w*|samee\w*|diyaari\w*|soo saar)\b/i.test(prompt);
+      const action: ProposedAction | undefined = project && script ? {
+        name: 'generate_voice', projectId: project, scriptRevision: script.revision,
+        rate: savedRate(this.database, project), forceReview: /\b(?:regenerate|again|mar kale|dib)\b/i.test(prompt),
+      } : undefined;
+      const message = action ? (somali ? 'Qoraalka waa la ansixiyey. Ansixi samaynta codka Muuse.' :
+        'The script is approved. Review the proposal to generate Muuse Neural narration.')
+        : (somali ? 'Dooro mashruuc oo ansixi qoraalkiisa marka hore.' : 'Link this conversation to a project with an approved script first.');
+      this.localReply(id, text, prompt, message, action);
+      return;
+    }
     const selected = lookupReport(this.research, prompt, conversation.projectId, history, id);
     const intent = localIntent(prompt);
     if (selected && intent) {
-      if (this.key.exists() && this.key.secure() && prompt.includes(this.key.read())) {
-        throw new Error('Remove the API key from the message before sending.');
-      }
       const somali = /\b(?:qor\w*|ii|isticmaal\w*|diyaari\w*|samee\w*|baaritaan\w*|hore|maxaa|soo hel)\b/i.test(prompt);
       const context = researchContext(selected);
       const proposal: ProposedAction = intent === 'view' || !context.sources.length
         ? { name: 'view_research', researchId: selected.id }
         : { name: 'draft_script', researchId: selected.id, instruction: prompt.slice(0, 1500), section: null };
-      const reply = this.data.append(id, text);
-      this.database.db.exec('BEGIN IMMEDIATE');
-      try {
-        this.research.addAction(reply, proposal);
-        const message = !context.sources.length
-          ? somali ? 'Baaritaanka waa la helay. Weli ma laha ilo ku habboon qoraalka.' : 'I found the saved report. It has no eligible source excerpts for a sourced script yet.'
-          : somali ? 'Waxaan helay baaritaankii kaydsanaa.' : 'I found the saved research.';
-        this.data.updateMessage(reply, message, 'complete', null);
-        this.database.db.exec('COMMIT');
-      } catch (error) {
-        this.database.db.exec('ROLLBACK');
-        this.data.updateMessage(reply, '', 'failed', 'The studio could not save the assistant reply.');
-        throw error;
-      }
+      const message = !context.sources.length
+        ? somali ? 'Baaritaanka waa la helay. Weli ma laha ilo ku habboon qoraalka.' : 'I found the saved report. It has no eligible source excerpts for a sourced script yet.'
+        : somali ? 'Waxaan helay baaritaankii kaydsanaa.' : 'I found the saved research.';
+      this.localReply(id, text, prompt, message, proposal);
       return;
     }
     if (intent && explicitSavedReference(prompt)) {
@@ -204,6 +208,23 @@ export class AiService {
           catch { /* Database unavailable. */ }
         }
       }).finally(() => { this.active = undefined; });
+  }
+
+  private localReply(id: string, text: string | null, prompt: string, message: string, action?: ProposedAction): void {
+    if (this.key.exists() && this.key.secure() && prompt.includes(this.key.read())) {
+      throw new Error('Remove the API key from the message before sending.');
+    }
+    const reply = this.data.append(id, text);
+    this.database.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (action) this.research.addAction(reply, action);
+      this.data.updateMessage(reply, message, 'complete', null);
+      this.database.db.exec('COMMIT');
+    } catch (error) {
+      this.database.db.exec('ROLLBACK');
+      this.data.updateMessage(reply, '', 'failed', 'The studio could not save the assistant reply.');
+      throw error;
+    }
   }
 
   async structured<T>(system: string, input: string, schema: Record<string, unknown>, parse: (value: unknown) => T,

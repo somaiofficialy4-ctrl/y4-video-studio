@@ -5,6 +5,7 @@ import { categories, modes } from '../contracts.ts';
 import type { Brief, Health, Project, Settings, StudioApi } from '../contracts.ts';
 import { Assistant, GeminiSettings, MemoryPage, UsagePage } from './ai.tsx';
 import { ResearchPage, ScriptPage, TrendingPage } from './research.tsx';
+import { VoicePage } from './voice.tsx';
 import './studio.css';
 
 declare global {
@@ -20,7 +21,7 @@ const navigation = {
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
 const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage',
-  'Trending Topics', 'Research Center', 'Script Editor']);
+  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -48,7 +49,7 @@ function App() {
     setMobileNav(false);
   }
 
-  function production(next: 'Research Center' | 'Script Editor', projectId: string) {
+  function production(next: 'Research Center' | 'Script Editor' | 'Voice Studio', projectId: string) {
     setProductionProject(projectId);
     go(next);
   }
@@ -133,15 +134,19 @@ function App() {
           setActive(saved);
         }} />
         <div className="actions ai-panel"><button className="secondary" onClick={() => production('Research Center', active.id)}>Research project</button>
-          <button className="secondary" onClick={() => production('Script Editor', active.id)}>Edit script</button></div>
+          <button className="secondary" onClick={() => production('Script Editor', active.id)}>Edit script</button>
+          <button className="secondary" onClick={() => production('Voice Studio', active.id)}>Open Voice Studio</button></div>
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /></>}
       {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
-        onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)} />}
+        onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}
+        openVoice={(id) => production('Voice Studio', id)} />}
       {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
       {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} />}
       {page === 'Script Editor' && <ScriptPage projects={projects ?? []} initialProject={productionProject}
-        openResearch={(id) => production('Research Center', id)} />}
+        openResearch={(id) => production('Research Center', id)} openVoice={(id) => production('Voice Studio', id)} />}
+      {page === 'Voice Studio' && <VoicePage projects={projects ?? []} initialProject={productionProject}
+        openScript={(id) => production('Script Editor', id)} />}
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
       {page === 'System Health' && <SystemHealth />}

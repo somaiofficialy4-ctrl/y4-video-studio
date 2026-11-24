@@ -1,6 +1,6 @@
 # Y4 Video Studio
 
-Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, API usage reporting, public-source research, trending topics, and a Somali script editor.
+Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, API usage reporting, public-source research, trending topics, a Somali script editor, and Voice Studio.
 
 ## Run on Kali Linux x86_64
 
@@ -47,6 +47,26 @@ Before analysis, the studio checks saved excerpts for topic relevance and keeps 
 
 Research uses credential-free HTTPS requests pinned to validated public IPv4 addresses. Redirects are revalidated. The app checks robots.txt and access-denial responses, caps redirects, link traversal, and compressed and decompressed response sizes, and extracts text without executing page scripts. It does not sign in, follow article assets, or bypass restrictions. Pages that require JavaScript, private addressing, IPv6-only access, or a paywall may be unavailable. External excerpts are untrusted evidence and are sent only in tool-free generation calls when explicitly requested.
 
+## Voice Studio
+
+Install the optional synthesis dependency in the repository:
+
+```sh
+python3 -m venv .voice-venv
+.voice-venv/bin/python -m pip install -r requirements-voice.txt
+```
+
+An existing `edge-tts` executable on PATH also works. Voice Studio requires FFmpeg (with `libmp3lame`) and FFprobe. **Check voice and tools** queries the live catalog without submitting narration. Y4 uses only Muuse Neural (`so-SO-MuuseNeural`) and does not send ordinary text-to-speech through Gemini or a paid service.
+
+1. Approve the latest script in **Script Editor** and open **Voice Studio**. Only the narration fields are sent to Microsoft, after applying your local pronunciation dictionary.
+2. Adjust and save the speaking rate if needed. Choose **Generate Voiceover** or ask in a project-linked chat, then approve the proposed generation. **Regenerate Voiceover** starts a new review and reuses the audio if the narration, rate, and effective pronunciation are identical.
+3. Play, pause, or seek in a saved take, then approve or reject it. A newer script version makes earlier voice approvals outdated. Use **Export WAV** or **Export MP3** for a local copy.
+4. Review the measured duration. The narration budget is 56 seconds, reserving four seconds for the future Y4 outro. The studio reports overruns and leaves the narration intact.
+
+The dictionary includes editable starting spellings for da’da, GTA VI, AI, API, ESRB, PEGI, and Y4. These are text substitutions, so listen for the intended pronunciation. Edge TTS no longer supports custom SSML. The library is open source, while synthesis uses Microsoft’s online Edge Read Aloud service. Microsoft’s published guidance does not confirm rights to redistribute or monetize third-party Edge TTS output. Confirm your rights before publishing. [Edge TTS documentation](https://github.com/rany2/edge-tts) · [Microsoft licensing clarification](https://learn.microsoft.com/en-us/answers/questions/6073502/commercial-licensing-clarification-edge-read-aloud)
+
+Audio and voice review metadata remain local. The app uses one synthesis job at a time. It normalizes WAV and MP3 with FFmpeg, measures the WAV using FFprobe, and cleans interrupted staging files. Voice Studio handles full approved narration. Scene-specific timing and synchronization require a scene timeline in a later phase.
+
 ## Verification
 
 ```sh
@@ -57,7 +77,7 @@ npm run build
 npm run smoke
 ```
 
-The desktop smoke test needs a graphical display. It launches the packaged frontend in Electron and uses an isolated temporary SQLite database. Automated tests use mocked provider and research responses. No real Gemini key is required.
+The desktop smoke test needs a graphical display. It launches the packaged frontend in Electron and uses an isolated temporary SQLite database. Automated tests use mocked provider and research responses and local FFmpeg fixtures. No real Gemini key or online Edge voice is required. The desktop smoke test checks audio playback and seek using a local sample.
 
 ## Architecture
 

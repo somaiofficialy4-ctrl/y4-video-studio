@@ -137,3 +137,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .script-section { display: grid; gap: 8px; width: 100%; justify-items: start; }
 .script-section details label { margin-top: 6px; }
 .assistant-action { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+
+.voice-actions { display: grid; gap: 10px; margin-top: 12px; }
+.voice-player { width: 100%; max-width: 630px; }
+.voice-rate { accent-color: var(--sky); }

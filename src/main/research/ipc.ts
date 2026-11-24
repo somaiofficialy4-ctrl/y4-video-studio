@@ -8,10 +8,12 @@ import { ScriptEngine } from './scripts.ts';
 import { analysisSources, evidenceText, hasCurrentAnalysis } from '../../research-relevance.ts';
 import type { PublicWeb } from './public-web.ts';
 import { topicTerms } from '../../research-relevance.ts';
+import type { VoiceService } from '../voice/service.ts';
 
 type Handler = (channel: string, action: (input: unknown) => unknown) => void;
 
-export function registerResearch(db: StudioDatabase, ai: AiService, handle: Handler, web?: Pick<PublicWeb, 'get'>): void {
+export function registerResearch(db: StudioDatabase, ai: AiService, handle: Handler, web?: Pick<PublicWeb, 'get'>,
+  voice?: VoiceService): void {
   const research = new ResearchEngine(db, web);
   const scripts = new ScriptEngine(db, research.data, ai);
   const running = new Set<number>();
@@ -98,6 +100,13 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
       const { proposal } = action;
       switch (proposal.name) {
         case 'view_research': throw new Error('Viewing a saved report requires no action.');
+        case 'generate_voice': {
+          if (!voice || conversation.projectId !== proposal.projectId) throw new Error('This voice proposal is unavailable for the current project.');
+          const result = 'Voiceover ready for review in Voice Studio.';
+          await voice.generate(proposal.projectId, proposal.scriptRevision, proposal.forceReview, proposal.rate,
+            () => research.data.finishAction(message, result));
+          return { result, project: db.open(proposal.projectId) };
+        }
         case 'create_project': {
           db.db.exec('BEGIN IMMEDIATE');
           try {
