@@ -1,0 +1,110 @@
+import type { Brief, Project } from './contracts.ts';
+
+export const sections = ['hook', 'body', 'close'] as const;
+export type Section = (typeof sections)[number];
+
+export interface Source {
+  url: string;
+  title: string;
+  published: string | null;
+  excerpt: string;
+  publisher: string;
+  kind: 'official' | 'publication' | 'community' | 'user-link';
+}
+
+export interface Claim {
+  text: string;
+  sourceUrl: string;
+  status: 'source-reported' | 'unverified' | 'rumor or speculation' | 'user-verified';
+}
+
+export interface ResearchRequest {
+  projectId: string | null;
+  query: string;
+  category: Brief['category'] | null;
+  urls: string[];
+}
+
+export interface ResearchReport {
+  id: string;
+  query: string;
+  created: number;
+  notes: string[];
+  sources: Source[];
+  claims: Claim[];
+  analysis?: { text: string; sources: string[] }[];
+}
+
+export interface Topic {
+  id: string;
+  title: string;
+  category: Brief['category'];
+  summary: string;
+  published: string | null;
+  sources: Source[];
+  signal: string | null;
+}
+
+export interface Topics {
+  items: Topic[];
+  checked: number | null;
+  notes: string[];
+}
+
+export interface ScriptContent {
+  narration: Record<Section, string>;
+  onScreen: string;
+  citations: Record<Section, string[]>;
+}
+
+export interface ScriptVersion extends ScriptContent {
+  revision: number;
+  state: 'draft' | 'approved' | 'rejected';
+  origin: 'manual' | 'gemini' | 'review' | 'restore';
+  created: number;
+}
+
+export interface ScriptState {
+  versions: ScriptVersion[];
+  sources: Source[];
+}
+
+export type ProposedAction =
+  | { name: 'research'; query: string; category: Brief['category'] | null; urls: string[] }
+  | { name: 'create_project'; brief: Brief }
+  | { name: 'draft_script'; instruction: string; section: Section | null };
+
+export interface ActionInfo {
+  proposal: ProposedAction;
+  result: string | null;
+}
+
+export interface ResearchApi {
+  topics(refresh: boolean): Promise<Topics>;
+  fromTopic(id: string): Promise<Project>;
+  reports(projectId: string | null): Promise<ResearchReport[]>;
+  research(request: ResearchRequest): Promise<ResearchReport>;
+  analyzeReport(id: string): Promise<ResearchReport>;
+  verifyClaim(input: { id: string; index: number; verified: boolean }): Promise<ResearchReport>;
+  scripts(projectId: string): Promise<ScriptState>;
+  saveScript(input: { projectId: string; revision: number; content: ScriptContent }): Promise<ScriptVersion>;
+  reviewScript(input: { projectId: string; revision: number; decision: 'approved' | 'rejected' }): Promise<ScriptVersion>;
+  restoreScript(input: { projectId: string; revision: number; sourceRevision: number }): Promise<ScriptVersion>;
+  generateScript(input: { projectId: string; revision: number; instruction: string; section: Section | null; content?: ScriptContent }): Promise<ScriptVersion>;
+  runAction(input: { conversationId: string; messageId: number }): Promise<{ result: string; project?: Project }>;
+}
+
+export const researchChannels = {
+  topics: 'research:topics', fromTopic: 'research:topic-project', reports: 'research:reports',
+  research: 'research:run', analyzeReport: 'research:analyze', verifyClaim: 'research:verify-claim', scripts: 'scripts:list', saveScript: 'scripts:save',
+  reviewScript: 'scripts:review', restoreScript: 'scripts:restore', generateScript: 'scripts:generate',
+  runAction: 'research:run-action',
+} as const satisfies Record<keyof ResearchApi, string>;
+
+export function wordCount(text: string): number {
+  return text.match(/[\p{L}\p{N}]+(?:['’.-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+}
+
+export function estimatedSeconds(text: string): number {
+  return Math.round(wordCount(text) * 60 / 126);
+}

@@ -1,6 +1,6 @@
 # Y4 Video Studio
 
-Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, and API usage reporting.
+Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, API usage reporting, public-source research, trending topics, and a Somali script editor.
 
 ## Run on Kali Linux x86_64
 
@@ -24,7 +24,7 @@ Use **Create Video** to enter a title, category, and notes. Select a saved proje
 
 Key entry uses the system Python GTK 3 bindings (`/usr/bin/python3`, PyGObject and GTK 3). Key encryption uses Electron safeStorage with an unlocked Secret Service or KWallet backend. If secure storage is unavailable, the app refuses to save or use the key. The protected file is separate from SQLite, and the renderer receives only key presence and backend availability.
 
-Chats and approved preferences are stored locally in SQLite. Sending a message transmits its bounded recent context, applicable project brief and production mode, and up to five approved relevant memories to Google. AI Memory seeds nine editable production preferences for review. Review Google's data-use terms before sharing sensitive material. Link analysis, uploads, research, and production actions are scheduled separately. Markdown is rendered without raw HTML, external images, or active links.
+Chats and approved preferences are stored locally in SQLite. Sending a message transmits its bounded recent context, applicable project brief and production mode, and up to five approved relevant memories to Google. AI Memory seeds nine editable production preferences for review. Review Google's data-use terms before sharing sensitive material. Uploads, voice, footage, and rendering are scheduled separately. Markdown is rendered without raw HTML, external images, or active links.
 
 ## Strict Free Mode
 
@@ -33,6 +33,17 @@ Strict Free Mode is always enabled. The Gemini model catalog does not expose bil
 The app defaults to 20 requests per UTC day and 3 per rolling minute, with configurable local caps. Both chat and catalog checks count. Identical chat requests within the same context can reuse a successful response from the 24-hour local cache. A single in-flight request prevents concurrent duplicates. No paid fallback, SDK retries, or automatic continuations are enabled. Rate-limit or quota responses pause further provider requests locally. Stopped or failed replies retain recovered text and may be retried manually. Stopping the local stream does not guarantee cancellation on Google’s server.
 
 **API Usage** shows local request counts and provider-reported token counts when returned. Its totals cover this app’s requests only. Google AI Studio is the source for account quotas. [Google Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing.md) · [Google Gemini API rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
+
+## Research, trending topics, and scripts
+
+- **Trending Topics** reads publisher RSS and Hacker News on demand and caches up to ten suggestions for 24 hours. **Refresh feeds** requests fresh feed data. A front-page label identifies activity on Hacker News. The other cards are recent publisher suggestions. Feed dates and community submission dates are identified separately. Select **Create project** to save a topic with its source links.
+- **Research Center** searches the curated feed corpus, accepts up to three public HTTPS article links, and uses the free Hacker News search endpoint as a fallback for discovery. Discovered links are leads. Paste an article link to retrieve its evidence. Review source excerpts, provenance, and claims, and mark a claim checked only after verifying it yourself. **Analyze with Gemini** is optional and produces a separate citation-checked synthesis. A missing publication date is shown as unknown.
+- **AI Assistant** can propose research, local project creation, and script drafting from Somali or English requests. Review and choose **Run action** to execute a proposal. Chat research uses links from the requesting message. If the desired action needs a project, start a project-linked conversation or create a project through the assistant first. Read evidence in Research Center and edit or review drafts in Script Editor.
+- **Script Editor** supports opening, body and closing sections, citations outside narration, minimal on-screen notes, whole-draft and section-only AI revisions, approval/rejection, and version history with restore-as-draft. Generated scripts always enter as drafts. Each script targets a 60-second video with the branded Follow Me outro. The editor estimates narration at 126 words per minute, and exact audio measurement belongs to Phase 4.
+
+Feed downloads and public search use no Gemini quota. Optional synthesis, script generation, and conversations use the selected model and share the existing local limits, cache, and quota pause. Y4 does not silently change the selected model. Source dates and claims are limited to the evidence retrieved. Marked verification records the editor’s check. AI analysis and draft citations are validated against saved source IDs, and the editor still reviews whether each source supports the wording.
+
+Research uses credential-free HTTPS requests pinned to validated public IPv4 addresses. Redirects are revalidated. The app checks robots.txt and access-denial responses, caps redirects and response size, and extracts text without executing page scripts. It does not sign in, follow article assets, or bypass restrictions. Pages that require JavaScript, private addressing, IPv6-only access, or a paywall may be unavailable. External excerpts are untrusted evidence and are sent only in tool-free generation calls when explicitly requested.
 
 ## Verification
 
@@ -44,7 +55,7 @@ npm run build
 npm run smoke
 ```
 
-The desktop smoke test needs a graphical display. It launches the packaged frontend in Electron and uses an isolated temporary SQLite database. Phase 2 tests use mocked provider responses and do not require a real key.
+The desktop smoke test needs a graphical display. It launches the packaged frontend in Electron and uses an isolated temporary SQLite database. Automated tests use mocked provider and research responses. No real Gemini key is required.
 
 ## Architecture
 

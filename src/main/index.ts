@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../contracts.ts';
 import { registerAi } from './ai-ipc.ts';
+import { registerResearch } from './research/ipc.ts';
 import type { AiService } from './ai-service.ts';
 import { StudioDatabase } from './database.ts';
 import { inspectSystem } from './health.ts';
@@ -33,6 +34,13 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     });
   }
   ai = registerAi(db, dataPath, handle);
+  registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
+    url,
+    type: 'application/rss+xml',
+    body: '<rss><channel><item><title>AI desktop feed fixture</title><link>https://github.blog/fixture</link>' +
+      '<description>Example publisher excerpt for testing local research.</description>' +
+      '<pubDate>' + new Date().toUTCString() + '</pubDate></item></channel></rss>',
+  }) } : undefined);
   handle(channels.list, () => db.list());
   handle(channels.open, (id) => db.open(validate.projectId(id)));
   handle(channels.create, (input) => db.create(validate.brief(input)));
@@ -124,7 +132,23 @@ async function launch(): Promise<void> {
             Object.keys(window.studioAi).some(name => /readkey|getkey|exportkey/i.test(name))) {
           throw new Error('Gemini safety defaults failed');
         }
-        return 'Phase 1 project workflow and Phase 2 assistant, memory, usage, and disconnected Gemini settings verified';
+        button('Trending Topics').click();
+        await waitFor(() => document.body.textContent.includes('AI desktop feed fixture'));
+        button('Create project').click();
+        await waitFor(() => button('Research project'));
+        button('Research project').click();
+        await waitFor(() => document.body.textContent.includes('Source links and excerpts from the selected news topic'));
+        button('Script Editor').click();
+        await waitFor(() => button('Save draft'));
+        const narrative = [...document.querySelectorAll('.script-section textarea')];
+        edit(narrative[0], 'Ma ogtahay waxa cusub?');
+        edit(narrative[1], 'Qodobkani wuxuu ka hadlayaa tijaabada.');
+        edit(narrative[2], 'La wadaag asxaabtaada.');
+        button('Save draft').click();
+        await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Saved version 1 · draft');
+        button('Approve script').click();
+        await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Saved version 2 · approved');
+        return 'Phase 1 project workflow, Phase 2 disconnected settings, and Phase 3 topics, research, draft history and approval verified';
       })()
     `);
     console.log(result);

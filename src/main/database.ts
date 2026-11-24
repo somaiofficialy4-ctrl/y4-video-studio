@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { migrateAi } from './ai-schema.ts';
+import { migrateResearch } from './research/schema.ts';
 import type { Brief, Project, Settings } from '../contracts.ts';
 
 export class StudioDatabase {
@@ -27,10 +28,11 @@ export class StudioDatabase {
           PRAGMA user_version = 1;
           COMMIT;
         `);
-      } else if (version !== 1 && version !== 2) {
+      } else if (version !== 1 && version !== 2 && version !== 3) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
-      if (version !== 2) migrateAi(this.db);
+      if (version === 0 || version === 1) migrateAi(this.db);
+      if (version !== 3) migrateResearch(this.db);
     } catch (error) {
       this.db.close();
       throw error;

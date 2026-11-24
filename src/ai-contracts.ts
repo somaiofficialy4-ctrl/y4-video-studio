@@ -1,3 +1,5 @@
+import type { ActionInfo } from './research-contracts.ts';
+
 export interface Model { id: string; label: string }
 export interface AiConfig {
   confirmedFree: boolean;
@@ -21,6 +23,7 @@ export interface ChatMessage {
   text: string;
   state: 'complete' | 'pending' | 'stopped' | 'failed';
   error: string | null;
+  action?: ActionInfo;
 }
 export interface ChatSnapshot {
   messages: ChatMessage[];

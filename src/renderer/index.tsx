@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { categories, modes } from '../contracts.ts';
 import type { Brief, Health, Project, Settings, StudioApi } from '../contracts.ts';
 import { Assistant, GeminiSettings, MemoryPage, UsagePage } from './ai.tsx';
+import { ResearchPage, ScriptPage, TrendingPage } from './research.tsx';
 import './studio.css';
 
 declare global {
@@ -18,7 +19,8 @@ const navigation = {
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
-const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage']);
+const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage',
+  'Trending Topics', 'Research Center', 'Script Editor']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -30,6 +32,7 @@ function App() {
   const [page, setPage] = useState<Page>('Dashboard');
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [active, setActive] = useState<Project | null>(null);
+  const [productionProject, setProductionProject] = useState('');
   const [pendingOpen, setPendingOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [error, setError] = useState('');
@@ -43,6 +46,11 @@ function App() {
     setActive(null);
     setError('');
     setMobileNav(false);
+  }
+
+  function production(next: 'Research Center' | 'Script Editor', projectId: string) {
+    setProductionProject(projectId);
+    go(next);
   }
 
   async function open(id: string): Promise<void> {
@@ -124,9 +132,16 @@ function App() {
           remember(saved);
           setActive(saved);
         }} />
+        <div className="actions ai-panel"><button className="secondary" onClick={() => production('Research Center', active.id)}>Research project</button>
+          <button className="secondary" onClick={() => production('Script Editor', active.id)}>Edit script</button></div>
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /></>}
-      {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')} />}
+      {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
+        onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)} />}
+      {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
+      {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} />}
+      {page === 'Script Editor' && <ScriptPage projects={projects ?? []} initialProject={productionProject}
+        openResearch={(id) => production('Research Center', id)} />}
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
       {page === 'System Health' && <SystemHealth />}

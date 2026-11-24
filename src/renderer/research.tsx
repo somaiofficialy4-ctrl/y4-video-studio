@@ -1,0 +1,276 @@
+import { useEffect, useState } from 'react';
+import { categories } from '../contracts.ts';
+import type { Brief, Project } from '../contracts.ts';
+import { estimatedSeconds, sections, wordCount } from '../research-contracts.ts';
+import type { ResearchApi, ResearchReport, ScriptContent, ScriptState, ScriptVersion, Source, Topics } from '../research-contracts.ts';
+
+declare global {
+  interface Window { studioResearch: ResearchApi }
+}
+
+const api = window.studioResearch;
+const date = (value: string | number | null) => value === null ? 'Publication date unavailable' : new Date(value).toLocaleDateString();
+const plainError = (error: unknown) => error instanceof Error
+  ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+  : 'The operation failed. Try again.';
+
+function useOperation() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try { await work(); }
+    catch (failure) { setError(plainError(failure)); }
+    finally { setBusy(false); }
+  }
+  return { busy, error, notice, run, setNotice, setError };
+}
+
+function Feedback({ error, notice }: { error: string; notice: string }) {
+  return <>{error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="success" role="status">{notice}</p>}</>;
+}
+
+function ProjectPicker({ projects, value, onChange, global = false, disabled = false }: {
+  projects: Project[]; value: string; onChange: (value: string) => void; global?: boolean; disabled?: boolean;
+}) {
+  return <label>Project<select disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)}>
+    <option value="">{global ? 'General research' : 'Select a project'}</option>
+    {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+  </select></label>;
+}
+
+function SourceList({ sources }: { sources: Source[] }) {
+  return <ul className="source-list">{sources.map((source) => <li key={source.url}>
+    <strong>{source.title}</strong>
+    <p className="muted">{source.publisher} · {date(source.published)}</p>
+    {source.excerpt && <details><summary>Publisher excerpt</summary><p>{source.excerpt}</p></details>}
+    <span className="source-url">{source.url}</span>
+    <button className="secondary" onClick={(event) => {
+      const control = event.currentTarget;
+      void window.studioAi.copy(source.url).then(() => { control.textContent = 'Copied'; }, () => { control.textContent = 'Copy failed'; });
+    }}>Copy link</button>
+  </li>)}</ul>;
+}
+
+export function TrendingPage({ onProject }: { onProject: (project: Project) => void }) {
+  const [data, setData] = useState<Topics | null>(null);
+  const { busy, error, notice, run, setError } = useOperation();
+  useEffect(() => {
+    let live = true;
+    void api.topics(false).then((result) => { if (live) setData(result); })
+      .catch((failure: unknown) => { if (live) setError(plainError(failure)); });
+    return () => { live = false; };
+  }, [setError]);
+
+  return <section className="card panel">
+    <div className="panel-heading"><h2>Public news feeds</h2><button className="secondary" disabled={busy || (!data && !error)}
+      onClick={() => void run(async () => setData(await api.topics(true)))}>Refresh feeds</button></div>
+    <p className="muted">Community activity and recent publisher coverage are labeled separately.</p>
+    <Feedback error={error} notice={notice} />
+    {!data && !error && <p className="muted" role="status">Checking public feeds…</p>}
+    {data?.checked && <p className="muted">Last checked {new Date(data.checked).toLocaleString()}</p>}
+    {data?.notes.map((note, index) => <p className="muted" key={index}>{note}</p>)}
+    {data?.items.length === 0 && <p className="muted">No news suggestions are available.</p>}
+    {data?.items.map((item) => <article className="research-row" key={item.id}>
+      <h3>{item.title}</h3>
+      <p className="muted">{item.category} · {item.signal && item.published ? 'Community post ' : ''}{date(item.published)} · {item.signal ?? 'Recent news suggestion'}</p>
+      <p>{item.summary}</p>
+      <details><summary>Sources ({item.sources.length})</summary><SourceList sources={item.sources} /></details>
+      <button className="primary" disabled={busy} onClick={() => void run(async () => onProject(await api.fromTopic(item.id)))}>Create project</button>
+    </article>)}
+  </section>;
+}
+
+export function ResearchPage({ projects, initialProject }: { projects: Project[]; initialProject: string }) {
+  const [scope, setScope] = useState(initialProject);
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<Brief['category'] | ''>('');
+  const [links, setLinks] = useState('');
+  const [reports, setReports] = useState<ResearchReport[] | null>(null);
+  const { busy, error, notice, run, setNotice, setError } = useOperation();
+
+  useEffect(() => {
+    let live = true;
+    void api.reports(scope || null).then((result) => { if (live) setReports(result); })
+      .catch((failure: unknown) => { if (live) setError(plainError(failure)); });
+    return () => { live = false; };
+  }, [scope, setError]);
+
+  function update(report: ResearchReport) {
+    setReports((current) => [report, ...(current ?? []).filter(({ id }) => id !== report.id)]
+      .sort((a, b) => b.created - a.created));
+  }
+
+  return <div className="ai-stack">
+    <form className="card panel form" onSubmit={(event) => {
+      event.preventDefault();
+      void run(async () => {
+        update(await api.research({ projectId: scope || null, query, category: category || null,
+          urls: links.split(/\r?\n/).map((value) => value.trim()).filter(Boolean) }));
+        setNotice('Research report saved locally.');
+      });
+    }}>
+      <h2>Research public sources</h2>
+      <fieldset disabled={busy}>
+        <ProjectPicker projects={projects} value={scope} global onChange={(value) => { setScope(value); setReports(null); }} />
+        <label>Topic<input value={query} maxLength={300} onChange={(event) => setQuery(event.target.value)} placeholder="Example: AI news or a software comparison" /></label>
+        <label>Category<select value={category} onChange={(event) => setCategory(event.target.value as typeof category)}>
+          <option value="">Any category</option>{categories.map((name) => <option key={name}>{name}</option>)}
+        </select></label>
+        <label>Public links<textarea maxLength={6500} rows={3} value={links} onChange={(event) => setLinks(event.target.value)}
+          placeholder="Up to three public HTTPS article URLs, one per line" /></label>
+        <button className="primary" disabled={!query.trim() && !links.trim()}>{busy ? 'Working…' : 'Run research'}</button>
+      </fieldset>
+      <Feedback error={error} notice={notice} />
+    </form>
+    <section className="card panel">
+      <h2>Saved research</h2>
+      {!reports && !error && <p className="muted">Loading research…</p>}
+      {reports?.length === 0 && <p className="muted">No reports saved for this scope.</p>}
+      {reports?.map((report) => <article className="research-row" key={report.id}>
+        <h3>{report.query}</h3>
+        <p className="muted">{date(report.created)} · {report.sources.length} source links</p>
+        {report.notes.map((note, index) => <p className="muted" key={index}>{note}</p>)}
+        {!!report.sources.length && <details><summary>Source links</summary><SourceList sources={report.sources} /></details>}
+        {!!report.claims.length && <details><summary>Source claims ({report.claims.length})</summary>
+          <ul className="source-list">{report.claims.map((claim, index) => <li key={index}>
+            <p>{claim.text}</p><p className="muted">{claim.status} · {new URL(claim.sourceUrl).hostname}</p>
+            <button className="secondary" disabled={busy} onClick={() => void run(async () =>
+              update(await api.verifyClaim({ id: report.id, index, verified: claim.status !== 'user-verified' })))}>
+              {claim.status === 'user-verified' ? 'Undo verification' : 'Mark checked by me'}
+            </button>
+          </li>)}</ul>
+        </details>}
+        {report.analysis ? <details open><summary>Gemini analysis · review against sources</summary>
+          <ul className="source-list">{report.analysis.map((item, index) => <li key={index}>
+            <p>{item.text}</p><p className="muted">{item.sources.map((url) => report.sources.find((source) => source.url === url)?.title ?? url).join(' · ')}</p>
+          </li>)}</ul>
+        </details> : report.sources.some(({ excerpt, kind }) => excerpt && kind !== 'community') &&
+          <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+            update(await api.analyzeReport(report.id));
+            setNotice('Source analysis saved.');
+          })}>Analyze with Gemini</button>}
+      </article>)}
+    </section>
+  </div>;
+}
+
+const labels = { hook: 'Opening', body: 'Main narration', close: 'Closing' } as const;
+const initialContent: ScriptContent = { narration: { hook: '', body: '', close: '' },
+  citations: { hook: [], body: [], close: [] }, onScreen: 'Y4 animated Follow Me outro' };
+
+function contentOf(version: ScriptVersion | undefined): ScriptContent {
+  return version ? { narration: version.narration, citations: version.citations, onScreen: version.onScreen } : initialContent;
+}
+
+export function ScriptPage({ projects, initialProject, openResearch }: {
+  projects: Project[]; initialProject: string; openResearch: (projectId: string) => void;
+}) {
+  const [projectId, setProjectId] = useState(initialProject || projects[0]?.id || '');
+  const [loaded, setLoaded] = useState<ScriptState | null>(null);
+  const [draft, setDraft] = useState<ScriptContent>(initialContent);
+  const [instruction, setInstruction] = useState('');
+  const [preview, setPreview] = useState<ScriptVersion | null>(null);
+  const { busy, error, notice, run, setNotice, setError } = useOperation();
+
+  useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    void api.scripts(projectId).then((result) => {
+      if (live) { setLoaded(result); setDraft(contentOf(result.versions[0])); }
+    }).catch((failure: unknown) => { if (live) setError(plainError(failure)); });
+    return () => { live = false; };
+  }, [projectId, setError]);
+
+  const latest = loaded?.versions[0];
+  const revision = latest?.revision ?? 0;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(contentOf(latest));
+  const full = sections.map((key) => draft.narration[key]).join(' ');
+  const words = wordCount(full);
+  const request = { projectId, revision };
+
+  function changed(version: ScriptVersion) {
+    setLoaded((current) => current && { ...current, versions: [version, ...current.versions].slice(0, 50) });
+    setDraft(contentOf(version));
+    setPreview(null);
+    setNotice(`Saved version ${version.revision} · ${version.state}`);
+  }
+
+  async function generate(section: (typeof sections)[number] | null) {
+    changed(await api.generateScript({ ...request, instruction, section, content: draft }));
+  }
+
+  return <div className="ai-stack">
+    <section className="card panel form">
+      <h2>Somali narration</h2>
+      <ProjectPicker value={projectId} projects={projects} disabled={busy} onChange={(id) => {
+        if (dirty && !window.confirm('Discard unsaved script changes?')) return;
+        setProjectId(id);
+        setLoaded(null);
+        setDraft(initialContent);
+        setInstruction('');
+        setPreview(null);
+      }} />
+      <Feedback error={error} notice={notice} />
+      {!projectId && <p className="muted">Select a saved project to edit its script.</p>}
+      {projectId && !loaded && !error && <p className="muted">Loading script history…</p>}
+      {loaded && <fieldset disabled={busy}>
+        <p className="muted">{latest ? `Version ${latest.revision} · ${latest.state}` : 'No saved draft'} · {words} words · ~{estimatedSeconds(full)} seconds spoken · 60-second video target</p>
+        <label>AI editing instructions<textarea rows={2} maxLength={1500} value={instruction}
+          onChange={(event) => setInstruction(event.target.value)} placeholder="Example: Qoraalka ka dhig mid kooban." /></label>
+        <button className="secondary" type="button" onClick={() => void run(() => generate(null))}>{words ? 'Rewrite draft with Gemini' : 'Draft with Gemini'}</button>
+        {sections.map((key) => <div key={key} className="script-section">
+          <label>{labels[key]}<textarea maxLength={3000} rows={key === 'body' ? 7 : 3} value={draft.narration[key]}
+            onChange={(event) => setDraft({ ...draft, narration: { ...draft.narration, [key]: event.target.value } })} /></label>
+          <details><summary>Citations ({draft.citations[key].length})</summary>
+            {!loaded.sources.length && <p className="muted">No research sources saved for this project.</p>}
+            {loaded.sources.map((source) => <label className="check" key={source.url}>
+              <input type="checkbox" checked={draft.citations[key].includes(source.url)} onChange={(event) => {
+                const current = draft.citations[key];
+                if (event.target.checked && current.length >= 12) return;
+                setDraft({ ...draft, citations: { ...draft.citations, [key]: event.target.checked
+                  ? [...current, source.url] : current.filter((url) => url !== source.url) } });
+              }} />{source.title}
+            </label>)}
+          </details>
+          <button className="secondary" type="button" disabled={!words}
+            onClick={() => void run(() => generate(key))}>Regenerate {labels[key].toLowerCase()}</button>
+        </div>)}
+        <label>On-screen text and outro<textarea value={draft.onScreen} maxLength={400} rows={2}
+          onChange={(event) => setDraft({ ...draft, onScreen: event.target.value })} /></label>
+        <div className="actions">
+          <button className="primary" type="button" disabled={!dirty || !words}
+            onClick={() => void run(async () => changed(await api.saveScript({ ...request, content: draft })))}>Save draft</button>
+          <button className="secondary" type="button" disabled={dirty || latest?.state !== 'draft'}
+            onClick={() => void run(async () => changed(await api.reviewScript({ ...request, decision: 'approved' })))}>Approve script</button>
+          <button className="secondary" type="button" disabled={dirty || latest?.state !== 'draft'}
+            onClick={() => void run(async () => changed(await api.reviewScript({ ...request, decision: 'rejected' })))}>Reject script</button>
+          <button className="secondary" type="button" onClick={() => {
+            if (!dirty || window.confirm('Discard unsaved script changes?')) openResearch(projectId);
+          }}>Open Research Center</button>
+        </div>
+        <p className="muted">Timing uses 126 words per minute. Actual narration timing will be measured in the voice phase.</p>
+      </fieldset>}
+    </section>
+    {loaded && <section className="card panel"><h2>Version history</h2>
+      {!loaded.versions.length && <p className="muted">Save a draft to start version history.</p>}
+      {loaded.versions.map((version) => <article className="research-row" key={version.revision}>
+        <div className="panel-heading"><p>Version {version.revision} · {version.state} · {version.origin}</p><button className="secondary"
+          disabled={busy} onClick={() => setPreview(preview?.revision === version.revision ? null : version)}>Preview</button></div>
+        {preview?.revision === version.revision && <>
+          {sections.map((key) => <p className="user-text" key={key}>{version.narration[key]}</p>)}
+          <p>{version.onScreen}</p>
+          <button className="secondary" disabled={busy} onClick={() => {
+            if (!dirty || window.confirm('Replace unsaved script changes?')) void run(async () => changed(
+              await api.restoreScript({ ...request, sourceRevision: version.revision })));
+          }}>Restore as draft</button>
+        </>}
+      </article>)}
+      {!!loaded.sources.length && <details><summary>Project research sources</summary><SourceList sources={loaded.sources} /></details>}
+    </section>}
+  </div>;
+}

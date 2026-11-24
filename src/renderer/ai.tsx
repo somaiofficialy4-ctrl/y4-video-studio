@@ -107,7 +107,10 @@ export function GeminiSettings() {
   </section>;
 }
 
-export function Assistant({ projects, openSettings }: { projects: Project[]; openSettings: () => void }) {
+export function Assistant({ projects, openSettings, onProject, openResearch, openScript }: {
+  projects: Project[]; openSettings: () => void; onProject: (project: Project) => void;
+  openResearch: (id: string) => void; openScript: (id: string) => void;
+}) {
   const [list, setList] = useState<Conversation[] | null>(null);
   const [selected, setSelected] = useState('');
   const [scope, setScope] = useState('');
@@ -226,6 +229,30 @@ export function Assistant({ projects, openSettings }: { projects: Project[]; ope
           {entry.role === 'user' ? <p className="user-text">{entry.text}</p> : <ChatMarkdown text={entry.text} />}
           {entry.state === 'pending' && <p className="muted" role="status">Generating…</p>}
           {entry.error && <p className={entry.state === 'stopped' ? 'muted' : 'error'}>{entry.error}</p>}
+          {entry.action && <div className="assistant-action">
+            <p>{entry.action.proposal.name === 'research' ? 'Research public sources'
+              : entry.action.proposal.name === 'create_project' ? 'Create local project' : 'Save a Somali script draft'}</p>
+            <p className="muted">{entry.action.proposal.name === 'research'
+              ? [entry.action.proposal.query, ...entry.action.proposal.urls].filter(Boolean).join(' · ')
+              : entry.action.proposal.name === 'create_project' ? entry.action.proposal.brief.title
+                : entry.action.proposal.instruction}</p>
+            {entry.action.result ? <>
+              <p className="success">{entry.action.result}</p>
+              {entry.action.proposal.name === 'research' && <button className="secondary"
+                onClick={() => openResearch(conversation?.projectId ?? '')}>Open Research Center</button>}
+              {entry.action.proposal.name === 'draft_script' && project && <button className="secondary"
+                onClick={() => openScript(project.id)}>Open Script Editor</button>}
+            </> : <button className="secondary" disabled={busy || generating} onClick={() => void run(async () => {
+              const result = await window.studioResearch.runAction({ conversationId: selected, messageId: entry.id });
+              if (result.project) {
+                onProject(result.project);
+                setList(await api.conversations());
+              }
+              setOlder([]);
+              setHasOlder(null);
+              setSnapshot(await api.chat(selected));
+            })}>Run action</button>}
+          </div>}
           {entry.role === 'assistant' && entry.text && entry.state !== 'pending' && <button className="secondary"
             onClick={() => void run(async () => { await api.copy(entry.text); setNotice('Response copied.'); })}>Copy</button>}
         </article>)}
@@ -260,7 +287,7 @@ export function Assistant({ projects, openSettings }: { projects: Project[]; ope
               })}>Retry</button>}
         </div>
       </form>}
-      <p className="muted assistant-note">Research, uploads, link analysis, and production actions are planned for later phases.</p>
+      <p className="muted assistant-note">Ask for research, a project, or a Somali script. Review and run each proposed action. Uploads and media production are planned for later phases.</p>
     </section>
   </div>;
 }

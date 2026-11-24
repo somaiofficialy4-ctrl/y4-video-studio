@@ -1,5 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import type { Content } from '@google/genai';
+import type { Content, FunctionDeclaration } from '@google/genai';
 import type { Model } from '../ai-contracts.ts';
 
 // Standard text input/output listed as free by Google's pricing docs, reviewed 2026-11-24.
@@ -7,10 +7,11 @@ import type { Model } from '../ai-contracts.ts';
 const reviewedFreeModels = new Set(['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 
 export interface Metrics { input?: number; output?: number; providerCached?: number }
-export interface Chunk { text: string; metrics?: Metrics; finish?: string }
+export interface Chunk { text: string; metrics?: Metrics; finish?: string; call?: { name?: string; args?: unknown }; multipleCalls?: boolean }
+export interface GenerationOptions { functions?: FunctionDeclaration[]; schema?: Record<string, unknown> }
 export interface GeminiProvider {
   models(key: string): Promise<Model[]>;
-  stream(key: string, model: string, system: string, contents: Content[], signal: AbortSignal): Promise<AsyncIterable<Chunk>> | AsyncIterable<Chunk>;
+  stream(key: string, model: string, system: string, contents: Content[], signal: AbortSignal, options?: GenerationOptions): Promise<AsyncIterable<Chunk>> | AsyncIterable<Chunk>;
 }
 
 function client(apiKey: string): GoogleGenAI {
@@ -32,19 +33,27 @@ export const googleProvider: GeminiProvider = {
         ? [{ id, label: model.displayName ?? id }] : [];
     });
   },
-  async stream(key, model, system, contents, abortSignal) {
+  async stream(key, model, system, contents, abortSignal, options) {
     const result = await client(key).models.generateContentStream({
       model, contents, config: {
         systemInstruction: system, abortSignal, maxOutputTokens: 2048,
         automaticContinuation: false, automaticFunctionCalling: { disable: true },
+        tools: options?.functions ? [{ functionDeclarations: options.functions }] : undefined,
+        responseMimeType: options?.schema ? 'application/json' : undefined,
+        responseJsonSchema: options?.schema,
       },
     });
     return (async function* () {
       for await (const part of result) {
         const usage = part.usageMetadata;
+        const calls = part.functionCalls;
+        const candidate = part.candidates?.[0];
         yield {
-          text: part.text ?? '',
-          finish: part.candidates?.[0]?.finishReason ?? part.promptFeedback?.blockReason,
+          text: calls?.length ? candidate?.content?.parts?.filter((segment) => !segment.thought)
+            .map((segment) => segment.text ?? '').join('') ?? '' : part.text ?? '',
+          call: calls?.[0],
+          multipleCalls: (calls?.length ?? 0) > 1,
+          finish: candidate?.finishReason ?? part.promptFeedback?.blockReason,
           metrics: usage ? {
             input: usage.promptTokenCount, output: usage.candidatesTokenCount,
             providerCached: usage.cachedContentTokenCount,

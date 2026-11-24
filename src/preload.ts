@@ -1,3 +1,5 @@
+import { researchChannels } from './research-contracts.ts';
+import type { ResearchApi } from './research-contracts.ts';
 import { aiChannels } from "./ai-contracts.ts";
 import type { AiApi } from "./ai-contracts.ts";
 import { contextBridge, ipcRenderer } from 'electron';
@@ -37,3 +39,20 @@ const ai: AiApi = {
 };
 
 contextBridge.exposeInMainWorld('studioAi', ai);
+
+const research: ResearchApi = {
+  topics: (refresh) => ipcRenderer.invoke(researchChannels.topics, refresh),
+  fromTopic: (id) => ipcRenderer.invoke(researchChannels.fromTopic, id),
+  reports: (id) => ipcRenderer.invoke(researchChannels.reports, id),
+  research: (request) => ipcRenderer.invoke(researchChannels.research, request),
+  analyzeReport: (id) => ipcRenderer.invoke(researchChannels.analyzeReport, id),
+  verifyClaim: (input) => ipcRenderer.invoke(researchChannels.verifyClaim, input),
+  scripts: (id) => ipcRenderer.invoke(researchChannels.scripts, id),
+  saveScript: (input) => ipcRenderer.invoke(researchChannels.saveScript, input),
+  reviewScript: (input) => ipcRenderer.invoke(researchChannels.reviewScript, input),
+  restoreScript: (input) => ipcRenderer.invoke(researchChannels.restoreScript, input),
+  generateScript: (input) => ipcRenderer.invoke(researchChannels.generateScript, input),
+  runAction: (input) => ipcRenderer.invoke(researchChannels.runAction, input),
+};
+
+contextBridge.exposeInMainWorld('studioResearch', research);

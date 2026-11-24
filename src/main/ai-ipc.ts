@@ -86,7 +86,7 @@ export function registerAi(db: StudioDatabase, path: string,
     if (typeof before !== 'number' || !Number.isSafeInteger(before) || before < 1) {
       throw new Error('Invalid history cursor.');
     }
-    return data.messages(id, before);
+    return service.chatPage(id, before);
   });
   handle(aiChannels.send, (input) => {
     const value = record(input);

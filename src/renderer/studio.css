@@ -128,3 +128,12 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .assistant-layout { grid-template-columns: minmax(0, 1fr); }
   .conversation-sidebar .project-list { max-height: 150px; }
 }
+
+.research-row { margin-top: 12px; padding-top: 13px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.research-row > button, .research-row details, .script-section > button { margin-top: 8px; }
+.source-list { margin: 8px 0; padding-left: 20px; }
+.source-list li + li { margin-top: 12px; }
+.source-url { margin-right: 8px; overflow-wrap: anywhere; color: #ade2fa; }
+.script-section { display: grid; gap: 8px; width: 100%; justify-items: start; }
+.script-section details label { margin-top: 6px; }
+.assistant-action { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
