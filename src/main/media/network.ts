@@ -11,12 +11,49 @@ const wikimediaAgent = 'Y4VideoStudio/0.1.0 (public media acquisition' +
     ? '; ' + contact : '') + ')';
 export const web = PublicWeb.forAgent(generalAgent);
 const wikimediaWeb = PublicWeb.forAgent(wikimediaAgent);
-export const isWikimedia = (url: URL) => url.hostname === 'commons.wikimedia.org' || url.hostname === 'upload.wikimedia.org';
+export const hostname = (url: URL) => url.hostname.replace(/\.$/, '');
+export const isWikimedia = (url: URL) => ['commons.wikimedia.org', 'upload.wikimedia.org'].includes(hostname(url));
+
+type StockApi = 'Pexels' | 'Pixabay';
+const endpoints = {
+  Pexels: 'https://api.pexels.com/v1/videos/search',
+  Pixabay: 'https://pixabay.com/api/videos/',
+} as const;
+const stockKeys = {
+  Pexels: readStockKey('Y4_PEXELS_API_KEY'),
+  Pixabay: readStockKey('Y4_PIXABAY_API_KEY'),
+};
+function readStockKey(name: string) {
+  const key = process.env[name]?.trim();
+  delete process.env[name];
+  return key && /^[\x21-\x7e]{1,256}$/.test(key) ? key : undefined;
+}
+export const stockKey = (provider: StockApi) => stockKeys[provider];
+export class MediaHttpError extends Error {
+  constructor(readonly status: number) { super(`The server returned HTTP ${status}.`); }
+}
+export interface StockQuota { resetAt: number; exhausted: boolean }
+export async function stockJson(provider: StockApi, query: URLSearchParams, knownReset?: number) {
+  const url = new URL(endpoints[provider]);
+  url.search = query.toString();
+  const key = stockKey(provider);
+  if (!key) throw new Error(`${provider} API key is unavailable.`);
+  try {
+    const result = await publicResponse(url.href, 512 * 1024, () => true, (type) => type === 'application/json',
+      undefined, { provider, key, knownReset });
+    return { body: result.bytes.toString('utf8'), quota: result.quota };
+  } catch (error) {
+    if (error instanceof HttpRateLimit || error instanceof MediaHttpError) throw error;
+    throw new Error(`${provider} API request failed. Check your connection and try again.`);
+  }
+}
 export const mediaRobots = (url: URL) => (isWikimedia(url) ? wikimediaWeb : web).assertAllowed(url.href);
 export async function publicResponse(value: string, maxBytes: number, allow: (url: URL) => boolean,
   acceptType: (type: string) => boolean = () => true,
-  progress?: (received: number, total: number | null) => void) {
+  progress?: (received: number, total: number | null) => void,
+  auth?: { provider: StockApi; key: string; knownReset?: number }) {
   let url = publicUrl(value);
+  if (auth && url.origin + url.pathname !== endpoints[auth.provider]) throw new Error('Invalid stock API endpoint.');
   const signal = AbortSignal.timeout(20_000);
   for (let attempts = 0; attempts < 5; attempts++) {
     if (!allow(url)) throw new Error('The URL or redirect is outside the permitted media origins.');
@@ -24,23 +61,32 @@ export async function publicResponse(value: string, maxBytes: number, allow: (ur
       : (await lookup(url.hostname, { all: true, family: 4 })).map(({ address }) => address);
     signal.throwIfAborted();
     if (!addresses.length || addresses.some((address) => !publicAddress(address))) throw new Error('Private or reserved network access is blocked.');
-    const response = await new Promise<{ status: number; bytes: Buffer; type: string; redirect?: string; csp?: string }>((resolve, reject) => {
-      const req = request(url, { agent: false, family: 4, signal,
+    const response = await new Promise<{ status: number; bytes: Buffer; type: string; redirect?: string; csp?: string; quota?: StockQuota }>((resolve, reject) => {
+      const target = new URL(url);
+      if (auth?.provider === 'Pixabay') target.searchParams.set('key', auth.key);
+      const req = request(target, { agent: false, family: 4, signal,
         lookup: (_name, _options, callback) => callback(null, addresses[0], 4),
-        headers: { 'User-Agent': isWikimedia(url) ? wikimediaAgent : generalAgent, 'Accept-Encoding': 'identity' },
+        headers: { 'User-Agent': isWikimedia(url) ? wikimediaAgent : generalAgent, 'Accept-Encoding': 'identity',
+          ...(auth?.provider === 'Pexels' ? { Authorization: auth.key } : {}) },
       }, (res) => {
         const status = res.statusCode ?? 0;
         const type = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-        if (status >= 300 && status < 400 && res.headers.location) {
+        if (!auth && status >= 300 && status < 400 && res.headers.location) {
           res.destroy();
           resolve({ status, bytes: Buffer.alloc(0), type, redirect: res.headers.location });
           return;
         }
+        const reset = res.headers['x-ratelimit-reset'];
+        const seconds = typeof reset === 'string' && /^\d+$/.test(reset) ? Number(reset) : 0;
+        const resetAt = auth && seconds ? Math.min(8.64e15, auth.provider === 'Pixabay'
+          ? Date.now() + seconds * 1000 : seconds * 1000) : undefined;
+        const quota = resetAt && resetAt > Date.now()
+          ? { resetAt, exhausted: res.headers['x-ratelimit-remaining'] === '0' } : undefined;
         if (status !== 200 || !acceptType(type) || Number(res.headers['content-length']) > maxBytes ||
             (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity')) {
           res.destroy();
-          reject(status === 429 ? new HttpRateLimit(res.headers['retry-after']) :
-            new Error(status !== 200 ? `The public server returned HTTP ${status}.` : 'Unsupported media type, encoding, or file size.'));
+          reject(status === 429 ? new HttpRateLimit(res.headers['retry-after'], Math.max(resetAt ?? 0, auth?.knownReset ?? 0)) :
+            status !== 200 ? new MediaHttpError(status) : new Error('Unsupported media type, encoding, or file size.'));
           return;
         }
         const length = Number(res.headers['content-length']);
@@ -55,7 +101,10 @@ export async function publicResponse(value: string, maxBytes: number, allow: (ur
           else { res.destroy(); reject(new Error('The download exceeded its size limit.')); }
         });
         const csp = res.headers['content-security-policy'];
-        res.on('end', () => resolve({ status, bytes: Buffer.concat(chunks), type, csp: Array.isArray(csp) ? csp.join(', ') : csp }));
+        res.on('end', () => {
+          if (total !== null && size !== total) reject(new Error('The server ended the download before all bytes arrived.'));
+          else resolve({ status, bytes: Buffer.concat(chunks, size), type, quota, csp: Array.isArray(csp) ? csp.join(', ') : csp });
+        });
       });
       req.on('error', reject);
       req.end();

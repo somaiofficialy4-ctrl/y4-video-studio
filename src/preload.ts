@@ -82,6 +82,7 @@ const media: MediaApi = {
   plan: (id) => ipcRenderer.invoke(mediaChannels.plan, id),
   discover: (project, scene) => ipcRenderer.invoke(mediaChannels.discover, { project, scene }),
   progress: (id) => ipcRenderer.invoke(mediaChannels.progress, id),
+  providerLink: (provider) => ipcRenderer.invoke(mediaChannels.providerLink, provider),
   importVideo: (input) => ipcRenderer.invoke(mediaChannels.importVideo, input),
   download: (input) => ipcRenderer.invoke(mediaChannels.download, input),
   record: (input) => ipcRenderer.invoke(mediaChannels.record, input),

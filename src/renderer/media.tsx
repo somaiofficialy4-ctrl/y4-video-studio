@@ -52,13 +52,18 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); setProgress(null); }
   }
-  async function saved(asset: MediaAsset | null) {
+  async function saved(asset: MediaAsset | null, requested?: MediaCandidate) {
     if (!asset) return;
     setState(await media.state(project));
     setSelected(asset.id);
-    setNotice('Clip is in the Media Library.');
+    setNotice(requested && requested.page !== asset.source
+      ? `${requested.provider ?? 'Wikimedia Commons'} could not supply the selected clip. Review the alternative footage and its license in the Media Library.`
+      : 'Clip is in the Media Library.');
   }
+  const scene = searchScene === '' ? undefined : Number(searchScene);
+  const providers = [...new Set(items.flatMap(({ provider }) => provider ? [provider] : []))];
   const clip = state?.assets.find(({ id }) => id === selected);
+  const savedProvider = clip?.provider;
 
   return <div className="ai-stack">
     <section className="card panel">
@@ -92,8 +97,8 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     {!!project && !storyboard && <section className="card panel form">
       <div className="panel-heading"><h2>Acquire moving footage</h2>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => {
-          const next = await media.discover(project, searchScene === '' ? undefined : Number(searchScene)); setItems(next.items); setNotice(next.note);
-        })}>Discover open footage</button></div>
+          const next = await media.discover(project, scene); setItems(next.items); setNotice(next.note);
+        })}>Discover footage</button></div>
       {!!state?.scenes.length && <label>Search footage for<select value={searchScene} disabled={busy} onChange={(event) => {
         setSearchScene(event.target.value); setItems([]); setNotice('');
       }}>
@@ -102,10 +107,12 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
           Scene {index + 1} · {start.toFixed(1)}–{end.toFixed(1)} s
         </option>)}
       </select></label>}
+      {providers.map((provider) => <button key={provider} className="secondary" disabled={busy}
+        onClick={() => void run(() => media.providerLink(provider))}>Footage provided by {provider}</button>)}
       {items.map((item) => <article className="research-row" key={item.id}>
         <h3>{item.title}</h3><p>{item.license} · {item.attribution}</p><p className="source-url">{item.page}</p>
         <button className="secondary" disabled={busy} onClick={() => void run(async () =>
-          saved(await media.download({ project, candidateId: item.id })))}>Download for review</button>
+          saved(await media.download({ project, candidateId: item.id, scene }), item))}>Download for review</button>
       </article>)}
       <fieldset disabled={busy}>
         <label>Acquisition type<select value={tab} onChange={(event) => {
@@ -145,6 +152,8 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
         <h3>{clip.title}</h3><p>{clip.kind} · {clip.duration.toFixed(2)} seconds · {clip.width} × {clip.height} · {clip.codec}</p>
         <p>{clip.status} · {clip.rights === 'unverified' ? 'Reuse rights unverified' : clip.license}</p>
         {clip.source && <p className="source-url">{clip.source}</p>}
+        {savedProvider && <button className="secondary" disabled={busy}
+          onClick={() => void run(() => media.providerLink(savedProvider))}>Footage provided by {savedProvider}</button>}
         <video className="media-preview" key={clip.id} controls muted preload="metadata" src={`y4-media://preview/${clip.id}`}
           onError={() => setError('The stored video preview could not be played.')} />
         {clip.rights === 'unverified' && <label>Verified reuse permission<input maxLength={800} value={reuse}

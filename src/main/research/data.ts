@@ -17,7 +17,12 @@ export class ResearchData {
   cache<T>(key: string, value: T, created: number): void {
     this.db.prepare('INSERT OR REPLACE INTO research_cache VALUES (?,?,?)').run(key, created, JSON.stringify(value));
     this.db.exec(`DELETE FROM research_cache WHERE key!='topics' AND key IN (
-      SELECT key FROM research_cache WHERE key!='topics' ORDER BY created DESC, key LIMIT -1 OFFSET 150
+      SELECT key FROM research_cache WHERE key!='topics'
+        AND NOT (key LIKE 'stock-video:%' AND created > unixepoch('subsec') * 1000 - 86400000)
+        AND NOT (key LIKE 'media-quota:%' AND json_extract(payload, '$.resetAt') > unixepoch('subsec') * 1000)
+        AND NOT (key LIKE 'media-throttle:%' AND
+          COALESCE(json_extract(payload, '$.until'), CAST(payload AS REAL)) > unixepoch('subsec') * 1000)
+        ORDER BY created DESC, key LIMIT -1 OFFSET 150
     )`);
   }
 

@@ -22,7 +22,7 @@ export async function findCommons(query: string, narration = ''): Promise<MediaC
   const terms = commonsTerms(query, narration).join(' ');
   if (!terms) return [];
   url.search = new URLSearchParams({ action: 'query', generator: 'search', gsrnamespace: '6',
-    gsrsearch: 'filetype:video ' + terms, gsrlimit: '12', prop: 'imageinfo', iiprop: 'url|mime|extmetadata',
+    gsrsearch: 'filetype:video ' + terms, gsrlimit: '12', prop: 'imageinfo', iiprop: 'url|mime|size|extmetadata',
     iiextmetadatafilter: 'LicenseShortName|Artist|ImageDescription', format: 'json', formatversion: '2' }).toString();
   // This fixed public Action API is intended for software clients. The separate file
   // download still checks robots, its origin, its declared license, and the media type.
@@ -34,9 +34,10 @@ export async function findCommons(query: string, narration = ''): Promise<MediaC
 export function readCommons(body: string, query: string, narration = ''): MediaCandidate[] {
   const data = JSON.parse(body) as { query?: { pages?: { title?: string; imageinfo?: {
     mime?: string; url?: string; descriptionurl?: string;
+    width?: number; height?: number; duration?: number; size?: number;
     extmetadata?: Record<string, { value?: string }>;
   }[] }[] } };
-  const pages = data.query?.pages;
+  const pages = data?.query?.pages;
   if (!Array.isArray(pages)) return [];
   const sceneTerms = new Set(topicTerms(narration));
   return pages.slice(0, 12).flatMap((entry) => {
@@ -45,7 +46,8 @@ export function readCommons(body: string, query: string, narration = ''): MediaC
     const title = plain(entry?.title);
     const description = plain(file?.extmetadata?.ImageDescription?.value);
     const topicScore = relevance(query, title, description);
-    if (!title || topicScore === null ||
+    if (!title || topicScore === null || (file?.size ?? 0) > 50 * 1024 * 1024 ||
+        (file?.duration !== undefined && (file.duration < 1 || file.duration > 120)) ||
         !/^(?:CC0(?: 1\.0)?|Public domain|CC BY(?:-SA)? [234](?:\.\d)?)$/i.test(license) ||
         !file?.url || !file.descriptionurl || !/^(?:video\/(?:webm|mp4|quicktime))$/.test(file.mime ?? '')) return [];
     try {
@@ -55,7 +57,8 @@ export function readCommons(body: string, query: string, narration = ''): MediaC
       const sceneScore = topicTerms(title).filter((term) => sceneTerms.has(term)).length * 3 +
         topicTerms(description).filter((term) => sceneTerms.has(term)).length;
       return [{ score: topicScore + sceneScore, item: { id: createHash('sha256').update(download.href).digest('hex'), title,
-        page: page.href, download: download.href, license,
+        page: page.href, download: download.href, license, provider: 'Wikimedia Commons' as const,
+        width: file.width, height: file.height, duration: file.duration,
         attribution: plain(file.extmetadata?.Artist?.value) || 'See Commons file page for attribution' } }];
     } catch { return []; }
   }).sort((a, b) => b.score - a.score).slice(0, 8).map(({ item }) => item);

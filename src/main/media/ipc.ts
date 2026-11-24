@@ -1,23 +1,31 @@
-import { dialog } from 'electron';
+import { dialog, shell } from 'electron';
 import { basename } from 'node:path';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import { mediaChannels, orientations } from '../../media-contracts.ts';
+import { footageProviders, mediaChannels, orientations } from '../../media-contracts.ts';
 import { projectId, record } from '../validation.ts';
 import { bounded } from '../research/actions.ts';
 import { publicUrl } from '../research/public-web.ts';
 import type { MediaService } from './service.ts';
+import { providerLinks } from './stock.ts';
+
+function sceneIndex(scene: unknown): number | undefined {
+  if (scene === undefined) return undefined;
+  if (typeof scene !== 'number' || !Number.isSafeInteger(scene) || scene < 0) throw new Error('Choose a valid scene.');
+  return scene;
+}
 
 export function registerMedia(media: MediaService, handle: (channel: string, action: (value: unknown) => unknown) => void) {
   handle(mediaChannels.state, (id) => media.state(projectId(id)));
   handle(mediaChannels.plan, (id) => media.plan(projectId(id)));
   handle(mediaChannels.discover, (value) => {
     const input = record(value);
-    const scene = input.scene;
-    if (scene !== undefined && (typeof scene !== 'number' || !Number.isSafeInteger(scene) || scene < 0)) {
-      throw new Error('Choose a valid scene.');
-    }
-    return media.discover(projectId(input.project), scene);
+    return media.discover(projectId(input.project), sceneIndex(input.scene));
+  });
+  handle(mediaChannels.providerLink, (value) => {
+    const provider = footageProviders.find((name) => name === value);
+    if (!provider) throw new Error('Choose a supported footage provider.');
+    return shell.openExternal(providerLinks[provider]);
   });
   handle(mediaChannels.progress, (id) => media.progress(projectId(id)));
   handle(mediaChannels.importVideo, async (value) => {
@@ -36,7 +44,7 @@ export function registerMedia(media: MediaService, handle: (channel: string, act
     return media.download(projectId(input.project), candidate,
       candidate ? null : bounded(input.url, 2048, 'direct video URL'),
       candidate ? '' : bounded(input.title, 200, 'title'),
-      candidate ? '' : bounded(input.permission, 800, 'reuse permission'));
+      candidate ? '' : bounded(input.permission, 800, 'reuse permission'), sceneIndex(input.scene));
   });
   handle(mediaChannels.record, (value) => {
     const input = record(value);

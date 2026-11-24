@@ -17,6 +17,7 @@ import { muuse } from '../src/voice-contracts.ts';
 import { HttpRateLimit, retryTime } from '../src/main/http-rate-limit.ts';
 import { requestWithCooldown } from '../src/main/media/throttle.ts';
 import { capturePage } from '../src/main/media/record.ts';
+import { readStock, stockQuery } from '../src/main/media/stock.ts';
 
 test('scene plan tracks measured approved narration, rights, dimensions, and missing clips', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'y4-media-test-'));
@@ -96,9 +97,9 @@ test('FFmpeg produces a playable preview for actual motion and rejects static vi
 
 test('rate limiting honors Retry-After, retries once, and keeps a shared cooldown', async () => {
   let now = Date.parse('2026-11-24T12:00:00Z');
-  let until = 0;
+  let state = { until: 0, failures: 0 };
   let attempts = 0;
-  const cooldown = { read: () => until, save: (next: number) => { until = next; } };
+  const cooldown = { read: () => state, save: (next: typeof state) => { state = next; } };
   const sleep = async (ms?: number) => { now += ms ?? 0; };
   assert.equal(retryTime('Tue, 24 Nov 2026 12:00:11 GMT', now, 5000), now + 11_000);
   assert.equal(retryTime('3', now, 5000), now + 3000);
@@ -106,12 +107,16 @@ test('rate limiting honors Retry-After, retries once, and keeps a shared cooldow
   await assert.rejects(requestWithCooldown(async () => {
     attempts++;
     throw new HttpRateLimit(attempts === 1 ? '2' : '3600');
-  }, cooldown, () => now, sleep), /HTTP 429.*13:00:02/);
+  }, cooldown, () => now, sleep), /HTTP 429.*13:00:05/);
   assert.equal(attempts, 2);
   await assert.rejects(requestWithCooldown(async () => { attempts++; }, cooldown, () => now, sleep), /HTTP 429/);
   assert.equal(attempts, 2);
-  now = until;
+  now = state.until;
+  await assert.rejects(requestWithCooldown(async () => { throw new HttpRateLimit(); }, cooldown, () => now, sleep), /HTTP 429/);
+  assert.equal(state.until, now + 20_000);
+  now = state.until;
   assert.equal(await requestWithCooldown(async () => 'ok', cooldown, () => now, sleep), 'ok');
+  assert.deepEqual(state, { until: 0, failures: 0 });
 });
 
 test('scene discovery retains project anchors and ranks scene-specific Commons matches', () => {
@@ -207,4 +212,96 @@ test('Wikimedia download cooldown survives service restart and successful downlo
   assert.ok(progressSeen);
   assert.equal((await service().download(project.id, candidate.id, null, '', '')).id, asset.id);
   assert.equal(requests, 2);
+});
+
+test('stock discovery validates provider hosts, licenses and scene metadata before returning a bounded MP4', () => {
+  const good = {
+    duration: 12, url: 'https://www.pexels.com/video/forest-waterfall-44/', user: { name: 'Creator' },
+    video_files: [
+      { link: 'https://videos.pexels.com/too-large.mp4', width: 3840, height: 2160, file_type: 'video/mp4' },
+      { link: 'https://elsewhere.org/video.mp4', width: 1280, height: 720, file_type: 'video/mp4' },
+      { link: 'https://videos.pexels.com/video.mp4', width: 1280, height: 720, file_type: 'video/mp4' },
+    ],
+  };
+  const [pexels] = readStock('Pexels', JSON.stringify({ videos: [good,
+    { ...good, url: 'https://www.pexels.com/video/forest-road-45/' },
+    { ...good, url: 'https://elsewhere.org/video/forest-waterfall-46/' },
+  ] }), stockQuery('Forest', 'Waxaan aragnaa Waterfall.'));
+  assert.equal(pexels?.license, 'Pexels License');
+  assert.equal(pexels?.attribution, 'Creator on Pexels');
+  assert.equal(pexels?.download, 'https://videos.pexels.com/video.mp4');
+  assert.equal(readStock('Pexels', JSON.stringify({ videos: [good] }), 'forest road').length, 0);
+  const [pixabay] = readStock('Pixabay', JSON.stringify({ hits: [{
+    pageURL: 'https://pixabay.com/videos/id-125/', tags: 'flowers, yellow, blossom', duration: 12,
+    user: 'Coverr-Free-Footage', videos: { medium: {
+      url: 'https://cdn.pixabay.com/video/example.mp4', width: 1280, height: 720, size: 3562083,
+    } },
+  }] }), 'yellow flowers');
+  assert.equal(pixabay?.license, 'Pixabay Content License');
+  assert.equal(pixabay?.width, 1280);
+});
+
+test('Wikimedia download 429 falls back to a licensed stock clip pending review and stays on cooldown', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'y4-fallback-'));
+  const db = new StudioDatabase(':memory:');
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const project = db.create({ title: 'Forest waterfall', category: 'Technology', notes: '' });
+  const requested = { id: 'original', title: 'Forest waterfall', page: 'https://commons.wikimedia.org/wiki/File:Waterfall.webm',
+    download: 'https://upload.wikimedia.org/waterfall.webm', license: 'CC BY 4.0', attribution: 'Creator',
+    provider: 'Wikimedia Commons' as const, width: 1280, height: 720, duration: 12 };
+  const alternative = { ...requested, id: 'alternate', page: 'https://pixabay.com/videos/id-125/',
+    download: 'https://cdn.pixabay.com/waterfall.mp4', license: 'Pixabay Content License',
+    attribution: 'Creator on Pixabay', provider: 'Pixabay' as const };
+  const calls: string[] = [];
+  const media = new MediaService(db, join(dir, 'clips'), async () => { throw new Error('Unexpected recording'); },
+    async (_source, preview) => {
+      writeFileSync(preview, 'preview');
+      return { duration: 12, width: 1280, height: 720, codec: 'h264' };
+    }, {
+      search: async () => [requested],
+      enabled: () => true,
+      stock: async (provider, query) => {
+        calls.push(provider + ':' + query);
+        return { items: provider === 'Pixabay' ? [{ ...alternative, width: 720, height: 1280 }, alternative] : [] };
+      },
+      robots: async () => {},
+      response: async (url) => {
+        calls.push(new URL(url).hostname);
+        if (url === requested.download) throw new HttpRateLimit('120');
+        return { status: 200, url, bytes: Buffer.from('fallback'), type: 'video/mp4' };
+      },
+    });
+  await media.discover(project.id);
+  const asset = await media.download(project.id, requested.id, null, '', '');
+  assert.equal(asset.source, alternative.page);
+  assert.equal(asset.status, 'pending');
+  assert.equal(asset.rights, 'provider-license');
+  assert.equal(asset.license, 'Pixabay Content License · Creator on Pixabay');
+  assert.deepEqual(calls, ['upload.wikimedia.org', 'Pexels:forest waterfall', 'Pixabay:forest waterfall', 'cdn.pixabay.com']);
+  assert.equal((await media.download(project.id, requested.id, null, '', '')).id, asset.id);
+  await assert.rejects(media.download(project.id, null, requested.download, 'Direct', 'Authorized'), /HTTP 429/);
+  assert.equal(calls.length, 4);
+});
+
+test('an exhausted stock API quota skips later network searches until the advertised reset', async (t) => {
+  const db = new StudioDatabase(':memory:');
+  t.after(() => db.close());
+  const projects = ['forest', 'ocean'].map((title) => db.create({ title, category: 'Technology', notes: '' }));
+  let lookups = 0;
+  let resetHint = 0;
+  const media = new MediaService(db, tmpdir(), async () => { throw new Error('Unexpected recording'); }, undefined, {
+    search: async () => [],
+    enabled: (provider) => provider === 'Pexels',
+    stock: async (_provider, _query, knownReset) => {
+      lookups++;
+      resetHint = knownReset ?? 0;
+      return { items: [], quota: { resetAt: Date.now() + 120_000, exhausted: true } };
+    },
+    robots: async () => { throw new Error('Unexpected robots request'); },
+    response: async () => { throw new Error('Unexpected download request'); },
+  });
+  await media.discover(projects[0].id);
+  assert.equal(resetHint, 0);
+  assert.match((await media.discover(projects[1].id)).note, /Pexels: HTTP 429/);
+  assert.equal(lookups, 1);
 });
