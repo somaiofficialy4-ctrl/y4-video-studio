@@ -6,7 +6,7 @@ import { record } from '../validation.ts';
 import { relevantMemories } from '../ai-context.ts';
 import { bounded } from './actions.ts';
 import type { ResearchData } from './data.ts';
-import { evidenceText } from './engine.ts';
+import { evidenceText, reportEvidence } from '../../research-relevance.ts';
 
 const textSchema = { type: 'string' };
 const keysSchema = { type: 'array', items: { type: 'string' }, maxItems: 6 };
@@ -81,7 +81,8 @@ export class ScriptEngine {
     const original = readScript(edited ?? versions[0] ?? blankScript, new Set(sources.map(({ url }) => url)));
     if (section && !sections.some((name) => original.narration[name])) throw new Error('Create a draft before regenerating a section.');
     const reports = this.data.reports(projectId);
-    const usableSources = sources.filter(({ kind, excerpt }) => kind !== 'community' && !!evidenceText(excerpt)).slice(0, 10);
+    const supported = new Set(reports.flatMap((report) => reportEvidence(report)).map(({ url }) => url));
+    const usableSources = sources.filter(({ url, excerpt }) => supported.has(url) && !!evidenceText(excerpt)).slice(0, 10);
     const evidence = usableSources.map((source, index) => ({
       id: 'S' + (index + 1), title: evidenceText(source.title), published: source.published,
       publisher: source.publisher, excerpt: evidenceText(source.excerpt).slice(0, 700),

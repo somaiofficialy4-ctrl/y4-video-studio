@@ -42,13 +42,14 @@ export interface Memory extends MemoryDraft { id: string }
 export interface UsageRow {
   id: number;
   started: number;
-  kind: 'chat' | 'connection';
+  kind: 'chat' | 'connection' | 'analysis' | 'script';
   model: string | null;
   status: 'pending' | 'success' | 'failed' | 'stopped' | 'cached';
   input: number | null;
   output: number | null;
   providerCached: number | null;
   error: string | null;
+  diagnostic: string | null;
 }
 export interface Usage {
   requests: number;

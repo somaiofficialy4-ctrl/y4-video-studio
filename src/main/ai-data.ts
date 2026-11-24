@@ -106,9 +106,9 @@ export class AiData {
   }
   finishUsage(id: number, status: UsageRow['status'], error: string | null, metrics?: {
     input?: number; output?: number; providerCached?: number;
-  }): void {
-    this.db.prepare('UPDATE ai_usage SET status=?, error=?, input=?, output=?, providerCached=? WHERE id=?')
-      .run(status, error, metrics?.input ?? null, metrics?.output ?? null, metrics?.providerCached ?? null, id);
+  }, diagnostic?: string): void {
+    this.db.prepare('UPDATE ai_usage SET status=?, error=?, input=?, output=?, providerCached=?, diagnostic=? WHERE id=?')
+      .run(status, error, metrics?.input ?? null, metrics?.output ?? null, metrics?.providerCached ?? null, diagnostic ?? null, id);
   }
   usage(now: number): Usage {
     const total = this.db.prepare(`SELECT

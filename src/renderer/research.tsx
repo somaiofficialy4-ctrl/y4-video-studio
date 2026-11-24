@@ -3,6 +3,7 @@ import { categories } from '../contracts.ts';
 import type { Brief, Project } from '../contracts.ts';
 import { estimatedSeconds, sections, wordCount } from '../research-contracts.ts';
 import type { ResearchApi, ResearchReport, ScriptContent, ScriptState, ScriptVersion, Source, Topics } from '../research-contracts.ts';
+import { analysisSources, hasCurrentAnalysis } from '../research-relevance.ts';
 
 declare global {
   interface Window { studioResearch: ResearchApi }
@@ -131,30 +132,38 @@ export function ResearchPage({ projects, initialProject }: { projects: Project[]
       <h2>Saved research</h2>
       {!reports && !error && <p className="muted">Loading research…</p>}
       {reports?.length === 0 && <p className="muted">No reports saved for this scope.</p>}
-      {reports?.map((report) => <article className="research-row" key={report.id}>
+      {reports?.map((report) => {
+        const evidence = analysisSources(report);
+        const currentAnalysis = hasCurrentAnalysis(report, evidence);
+        return <article className="research-row" key={report.id}>
         <h3>{report.query}</h3>
         <p className="muted">{date(report.created)} · {report.sources.length} source links</p>
+        {!!report.sources.length && <p className="muted">{evidence.length} eligible source excerpts for Gemini analysis. Other saved links remain available for review.</p>}
         {report.notes.map((note, index) => <p className="muted" key={index}>{note}</p>)}
         {!!report.sources.length && <details><summary>Source links</summary><SourceList sources={report.sources} /></details>}
         {!!report.claims.length && <details><summary>Source claims ({report.claims.length})</summary>
           <ul className="source-list">{report.claims.map((claim, index) => <li key={index}>
-            <p>{claim.text}</p><p className="muted">{claim.status} · {new URL(claim.sourceUrl).hostname}</p>
+            <p>{claim.text}</p><p className="muted">{claim.status} · {new URL(claim.sourceUrl).hostname}
+              {!evidence.some(({ url }) => url === claim.sourceUrl) && ' · excluded from analysis'}</p>
             <button className="secondary" disabled={busy} onClick={() => void run(async () =>
               update(await api.verifyClaim({ id: report.id, index, verified: claim.status !== 'user-verified' })))}>
               {claim.status === 'user-verified' ? 'Undo verification' : 'Mark checked by me'}
             </button>
           </li>)}</ul>
         </details>}
-        {report.analysis ? <details open><summary>Gemini analysis · review against sources</summary>
+        {report.analysis && <details open={currentAnalysis}><summary>{currentAnalysis ? 'Gemini analysis · review against sources' : 'Previous analysis · some citations no longer qualify'}</summary>
+          {!report.analysis.length && <p className="muted">Gemini found no supported findings in the selected evidence.</p>}
           <ul className="source-list">{report.analysis.map((item, index) => <li key={index}>
             <p>{item.text}</p><p className="muted">{item.sources.map((url) => report.sources.find((source) => source.url === url)?.title ?? url).join(' · ')}</p>
           </li>)}</ul>
-        </details> : report.sources.some(({ excerpt, kind }) => excerpt && kind !== 'community') &&
+        </details>}
+        {!currentAnalysis && !!evidence.length &&
           <button className="secondary" disabled={busy} onClick={() => void run(async () => {
             update(await api.analyzeReport(report.id));
             setNotice('Source analysis saved.');
           })}>Analyze with Gemini</button>}
-      </article>)}
+      </article>;
+      })}
     </section>
   </div>;
 }

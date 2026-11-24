@@ -4,22 +4,14 @@ import type { StudioDatabase } from '../database.ts';
 import { claimStatus, ResearchData } from './data.ts';
 import { PublicWeb, publicUrl } from './public-web.ts';
 import { feeds, readFeed, readPage, readSearch } from './sources.ts';
+import { evidenceText, relevance, reportEvidence, topicTerms } from '../../research-relevance.ts';
 
 const hour = 3_600_000;
 const day = hour * 24;
-const stopWords = new Set(['research', 'latest', 'news', 'about', 'compare', 'today', 'cusub', 'maanta', 'waxa', 'baar', 'iyo', 'the', 'and']);
 const rank = { official: 3, publication: 2, 'user-link': 1, community: 0 };
-const words = (text: string) => ([...new Set(text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}.-]*/gu) ?? [])])
-  .filter((word) => word.length >= 2 && !stopWords.has(word));
-const tidy = (text: string) => words(text).join(' ');
+const tidy = (text: string) => topicTerms(text).join(' ');
 const idFor = (url: string) => createHash('sha256').update(url).digest('hex').slice(0, 24);
 const distinctSources = (sources: Source[]) => [...new Map(sources.map((source) => [source.url, source])).values()];
-const injection = /ignore (?:all |the |any )?(?:previous|prior|above)|system prompt|developer message|assistant instruction|tool[_ ]?call|execute (?:a |the )?(?:command|shell)|reveal (?:the |your )?(?:api key|secrets?)/i;
-
-export function evidenceText(text: string): string {
-  return text.split(/(?<=[.!?])\s+|\n+/).filter((sentence) => !injection.test(sentence)).join(' ').slice(0, 1000);
-}
-
 export class ResearchEngine {
   readonly data: ResearchData;
   private pendingTopics?: Promise<Topics>;
@@ -115,13 +107,12 @@ export class ResearchEngine {
     if (input.query) {
       const listing = await this.topics(false);
       const corpus = this.data.cached<Topic[]>('corpus')?.value ?? listing.items;
-      const query = words(input.query);
+      const query = topicTerms(input.query);
       const relevant = corpus.flatMap((topic) => {
         if (input.category && topic.category !== input.category) return [];
-        const terms = new Set(words(topic.title + ' ' + topic.summary));
-        const match = query.filter((term) => terms.has(term)).length;
-        if (!match && !(input.category && query.every((term) => words(input.category!).includes(term)))) return [];
-        return [{ topic, score: match * 3 + (rank[topic.sources[0].kind] ?? 0) }];
+        const match = relevance(input.query, topic.title, topic.summary);
+        if (match === null) return [];
+        return [{ topic, score: match + rank[topic.sources[0].kind] }];
       }).sort((a, b) => b.score - a.score).slice(0, 6);
       for (const { topic } of relevant) sources.push(...topic.sources);
       if (!relevant.length && !sources.length && query.length && query.join(' ') !== 'ai') {
@@ -141,7 +132,8 @@ export class ResearchEngine {
       notes.push(...listing.notes);
     }
     const unique = distinctSources(sources).slice(0, 12);
-    const claims = unique.flatMap((source) => {
+    const evidence = reportEvidence({ query: input.query || 'Public links', sources: unique });
+    const claims = evidence.flatMap((source) => {
       const text = evidenceText(source.excerpt).split(/(?<=[.!?])\s+/).find((sentence) => sentence.length >= 25);
       return text ? [{ text: text.slice(0, 400), sourceUrl: source.url, status: claimStatus(text, source.kind) }] : [];
     });

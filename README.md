@@ -43,6 +43,8 @@ The app defaults to 20 requests per UTC day and 3 per rolling minute, with confi
 
 Feed downloads and public search use no Gemini quota. Optional synthesis, script generation, and conversations use the selected model and share the existing local limits, cache, and quota pause. Y4 does not silently change the selected model. Source dates and claims are limited to the evidence retrieved. Marked verification records the editor’s check. AI analysis and draft citations are validated against saved source IDs, and the editor still reviews whether each source supports the wording.
 
+Before analysis, the studio checks saved excerpts for topic relevance and keeps excluded sources available for manual review. An empty findings list means the submitted excerpts did not support a conclusion. Research analysis and script drafts request a single structured JSON response. API Usage shows the operation and sanitized diagnostics such as HTTP status, finish reason, safety blocking, and JSON or citation validation failures when available. Old usage rows retain their original messages.
+
 Research uses credential-free HTTPS requests pinned to validated public IPv4 addresses. Redirects are revalidated. The app checks robots.txt and access-denial responses, caps redirects and response size, and extracts text without executing page scripts. It does not sign in, follow article assets, or bypass restrictions. Pages that require JavaScript, private addressing, IPv6-only access, or a paywall may be unavailable. External excerpts are untrusted evidence and are sent only in tool-free generation calls when explicitly requested.
 
 ## Verification

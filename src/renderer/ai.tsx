@@ -401,7 +401,9 @@ export function UsagePage() {
           <thead><tr><th>Time (UTC)</th><th>Request</th><th>Status</th><th>Input</th><th>Output</th><th>Cached tokens</th></tr></thead>
           <tbody>{usage.history.map((row) => <tr key={row.id}>
             <td>{new Date(row.started).toISOString().replace('T', ' ').slice(0, 19)}</td>
-            <td>{row.model ?? 'Connection test'}</td><td>{row.status}{row.error && <small>{row.error}</small>}</td>
+            <td>{row.kind === 'analysis' ? 'Research analysis' : row.kind === 'script' ? 'Script draft'
+              : row.kind === 'connection' ? 'Connection test' : 'Chat'}{row.model && <small>{row.model}</small>}</td>
+            <td>{row.status}{row.error && <small>{row.error}</small>}{row.diagnostic && <small>{row.diagnostic}</small>}</td>
             <td>{metric(row.input)}</td><td>{metric(row.output)}</td><td>{metric(row.providerCached)}</td>
           </tr>)}</tbody>
         </table></div>}

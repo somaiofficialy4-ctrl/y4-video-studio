@@ -10,6 +10,13 @@ import { ResearchData } from './research/data.ts';
 import type { ProposedAction } from '../research-contracts.ts';
 
 type Credentials = { secure(): boolean; exists(): boolean; read(): string };
+const reasons = new Set(['STOP', 'MAX_TOKENS', 'SAFETY', 'RECITATION', 'LANGUAGE', 'OTHER', 'BLOCKLIST',
+  'PROHIBITED_CONTENT', 'SPII', 'MALFORMED_FUNCTION_CALL', 'IMAGE_SAFETY', 'UNEXPECTED_TOOL_CALL',
+  'IMAGE_PROHIBITED_CONTENT', 'FINISH_REASON_UNSPECIFIED', 'BLOCK_REASON_UNSPECIFIED', 'NO_IMAGE', 'IMAGE_RECITATION', 'IMAGE_OTHER', 'CONTINUATION']);
+const blockedReasons = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT']);
+const safeReason = (reason: string): string => reasons.has(reason) ? reason : 'UNRECOGNIZED';
+const safeCount = (value: number | undefined) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+  ? value : undefined;
 
 export class AiService {
   readonly data: AiData;
@@ -64,8 +71,8 @@ export class AiService {
     } catch (error) {
       if (this.closed) throw new Error('Application closed.');
       const failure = this.failure(error);
-      this.data.finishUsage(usage, 'failed', failure);
-      throw new Error(failure);
+      this.data.finishUsage(usage, 'failed', failure.message, undefined, this.failureDiagnostic(failure));
+      throw new Error(failure.message);
     } finally {
       this.checking = false;
     }
@@ -145,26 +152,42 @@ export class AiService {
       }).finally(() => { this.active = undefined; });
   }
 
-  async structured<T>(system: string, input: string, schema: Record<string, unknown>, parse: (value: unknown) => T): Promise<T> {
+  async structured<T>(system: string, input: string, schema: Record<string, unknown>, parse: (value: unknown) => T,
+    kind: 'analysis' | 'script' = 'script'): Promise<T> {
     this.assertIdle();
     const config = this.data.config();
     const key = this.authorize(config);
     if (!config.models.some(({ id }) => id === config.model)) throw new Error('Select a free-tier model in Settings.');
     if (system.includes(key) || input.includes(key)) throw new Error('Remove the API key from project context before sending.');
-    const hash = createHash('sha256').update(JSON.stringify(['structured', config.model, system, input, schema])).digest('hex');
+    const hash = createHash('sha256').update(JSON.stringify(['structured', kind, config.model, system, input, schema])).digest('hex');
     const now = this.now();
     const cached = this.data.cached(hash, now);
     if (cached !== undefined) {
       const validated = parse(JSON.parse(cached) as unknown);
-      this.data.startUsage('chat', config.model, now, true);
+      this.data.startUsage(kind, config.model, now, true);
       return validated;
     }
     this.checkLimits(config);
-    const usage = this.data.startUsage('chat', config.model, now);
+    const usage = this.data.startUsage(kind, config.model, now);
     this.checking = true;
     let text = '';
     let finish: string | undefined;
+    let block: string | undefined;
+    let candidates: number | undefined;
+    let thoughts: number | undefined;
+    let outcome = 'APPLICATION_ERROR';
+    let httpStatus: number | undefined;
+    let unexpectedTool = false;
     const metrics: Metrics = {};
+    const diagnostics = () => [
+      outcome, httpStatus && `HTTP ${httpStatus}`, finish && `finish=${safeReason(finish)}`,
+      block && `prompt block=${safeReason(block)}`, candidates !== undefined && `candidates=${candidates}`,
+      thoughts !== undefined && `thinking tokens=${thoughts}`,
+    ].filter(Boolean).join(' · ');
+    function reject(code: string, message: string): never {
+      outcome = code;
+      throw new Error(message);
+    }
     try {
       const signal = AbortSignal.timeout(75_000);
       try {
@@ -173,26 +196,49 @@ export class AiService {
           signal.throwIfAborted();
           text += part.text;
           finish = part.finish ?? finish;
-          Object.assign(metrics, part.metrics);
+          block = part.block ?? block;
+          candidates = safeCount(part.candidateCount) ?? candidates;
+          thoughts = safeCount(part.thoughts) ?? thoughts;
+          unexpectedTool ||= !!part.call || !!part.multipleCalls;
+          for (const field of ['input', 'output', 'providerCached'] as const) {
+            const count = safeCount(part.metrics?.[field]);
+            if (count !== undefined) metrics[field] = count;
+          }
           if (text.length > 20_000) break;
         }
       } catch (error) {
         if (this.closed) throw new Error('Application closed.');
-        throw new Error(this.failure(error));
+        const failure = this.failure(error);
+        httpStatus = failure.httpStatus;
+        reject(failure.code, failure.message);
       }
       if (this.closed) throw new Error('Application closed.');
-      if (finish !== 'STOP' || text.length > 20_000 || text.includes(key)) {
-        throw new Error('Gemini did not return a complete usable response. Saved content is unchanged.');
+      if ((block && block !== 'BLOCK_REASON_UNSPECIFIED') || (finish && blockedReasons.has(finish))) {
+        reject('CONTENT_BLOCKED', 'Gemini blocked this request or response. Review the source selection before trying again.');
       }
+      if (finish === 'MAX_TOKENS') reject('OUTPUT_LIMIT', 'Gemini reached its output token limit before completing the response.');
+      if (finish && finish !== 'STOP' && finish !== 'FINISH_REASON_UNSPECIFIED') {
+        reject('INCOMPLETE', 'Gemini ended generation before completing the response.');
+      }
+      if (unexpectedTool) reject('UNEXPECTED_TOOL', 'Gemini returned a tool call where JSON was expected.');
+      if (!text.trim()) reject('EMPTY_RESPONSE', 'Gemini returned no readable response.');
+      if (text.length > 20_000) reject('RESPONSE_TOO_LARGE', 'Gemini returned a response larger than the studio can process.');
+      if (text.includes(key)) reject('REDACTED_RESPONSE', 'The response could not be saved safely.');
+      let decoded: unknown;
+      try { decoded = JSON.parse(text); }
+      catch { reject('MALFORMED_JSON', 'Gemini returned malformed JSON. Saved content is unchanged.'); }
       let result: T;
-      try { result = parse(JSON.parse(text) as unknown); }
-      catch { throw new Error('Gemini returned invalid content or unsupported citations. Saved content is unchanged.'); }
-      this.data.finishUsage(usage, 'success', null, metrics);
+      try { result = parse(decoded); }
+      catch { return reject('APPLICATION_VALIDATION', 'Gemini returned JSON that did not pass application validation or had unsupported citations. Saved content is unchanged.'); }
       this.data.cache(hash, text, this.now());
+      outcome = 'VALID_JSON';
+      this.data.finishUsage(usage, 'success', null, metrics, diagnostics());
       return result;
     } catch (error) {
-      if (!this.closed) this.data.finishUsage(usage, 'failed', error instanceof Error ? error.message : 'Structured request failed.', metrics);
-      throw error;
+      const message = outcome === 'APPLICATION_ERROR' ? 'The studio could not process or save this response locally.'
+        : error instanceof Error ? error.message : 'Structured request failed.';
+      if (!this.closed) this.data.finishUsage(usage, 'failed', message, metrics, diagnostics());
+      throw new Error(message);
     } finally {
       this.checking = false;
     }
@@ -210,10 +256,14 @@ export class AiService {
     if (this.data.countSince(now - 60_000) >= config.minuteLimit) throw new Error('The studio reached its local one-minute request limit.');
   }
 
-  private failure(error: unknown): string {
-    const { message, cooldown } = providerFailure(error);
-    if (cooldown) this.data.block(this.now() + cooldown);
-    return message;
+  private failure(error: unknown): ReturnType<typeof providerFailure> {
+    const failure = providerFailure(error);
+    if (failure.cooldown) this.data.block(this.now() + failure.cooldown);
+    return failure;
+  }
+
+  private failureDiagnostic(failure: ReturnType<typeof providerFailure>): string {
+    return failure.httpStatus ? `${failure.code} · HTTP ${failure.httpStatus}` : failure.code;
   }
 
   private async generate(reply: number, usage: number, hash: string, key: string, model: string, system: string,
@@ -245,7 +295,7 @@ export class AiService {
             refusedAction = true;
           }
         }
-        finish = chunk.finish ?? finish;
+        finish = chunk.finish ?? chunk.block ?? finish;
         if (chunk.metrics?.input !== undefined) metrics.input = chunk.metrics.input;
         if (chunk.metrics?.output !== undefined) metrics.output = chunk.metrics.output;
         if (chunk.metrics?.providerCached !== undefined) metrics.providerCached = chunk.metrics.providerCached;
@@ -282,9 +332,10 @@ export class AiService {
     } catch (error) {
       if (this.closed) return;
       const stopped = stopSignal.aborted;
-      const failure = stopped ? 'Generation stopped.' : timeout.aborted ? 'The Gemini request timed out.' : this.failure(error);
-      this.data.updateMessage(reply, safeText(true), stopped ? 'stopped' : 'failed', failure);
-      this.data.finishUsage(usage, stopped ? 'stopped' : 'failed', failure, metrics);
+      const failure = stopped ? { message: 'Generation stopped.', code: 'STOPPED' }
+        : timeout.aborted ? { message: 'The Gemini request timed out.', code: 'TIMEOUT' } : this.failure(error);
+      this.data.updateMessage(reply, safeText(true), stopped ? 'stopped' : 'failed', failure.message);
+      this.data.finishUsage(usage, stopped ? 'stopped' : 'failed', failure.message, metrics, this.failureDiagnostic(failure));
     }
   }
 }
