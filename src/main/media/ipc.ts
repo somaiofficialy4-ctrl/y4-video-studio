@@ -2,12 +2,20 @@ import { dialog, shell } from 'electron';
 import { basename } from 'node:path';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import { footageProviders, mediaChannels, orientations } from '../../media-contracts.ts';
+import { footageProviders, mediaChannels, orientations, stockProviders } from '../../media-contracts.ts';
 import { projectId, record } from '../validation.ts';
 import { bounded } from '../research/actions.ts';
 import { publicUrl } from '../research/public-web.ts';
 import type { MediaService } from './service.ts';
 import { providerLinks } from './stock.ts';
+import { promptForKey } from '../credentials.ts';
+import type { MediaProviderCredentials } from './provider-credentials.ts';
+
+function stockProvider(input: unknown) {
+  const provider = stockProviders.find((name) => name === input);
+  if (!provider) throw new Error('Choose a supported stock footage provider.');
+  return provider;
+}
 
 function sceneIndex(scene: unknown): number | undefined {
   if (scene === undefined) return undefined;
@@ -15,7 +23,38 @@ function sceneIndex(scene: unknown): number | undefined {
   return scene;
 }
 
-export function registerMedia(media: MediaService, handle: (channel: string, action: (value: unknown) => unknown) => void) {
+export function registerMedia(media: MediaService, keys: MediaProviderCredentials, handle: (channel: string, action: (value: unknown) => unknown) => void) {
+  let keyDialogOpen = false;
+  const assertDialogClosed = () => {
+    if (keyDialogOpen) throw new Error('Close the open media provider key dialog first.');
+  };
+  handle(mediaChannels.providers, () => keys.statuses());
+  handle(mediaChannels.saveProviderKey, async (value) => {
+    const { provider: name, replace } = record(value);
+    const provider = stockProvider(name);
+    if (typeof replace !== 'boolean') throw new Error('Choose save or replace.');
+    assertDialogClosed();
+    media.assertProviderIdle(provider);
+    const status = keys.status(provider);
+    if (!status.secureStorage) throw new Error('Unlock or configure a secure desktop keyring first.');
+    if (Boolean(status.keySource) !== replace) throw new Error('The key configuration changed. Reopen Settings and try again.');
+    keyDialogOpen = true;
+    try {
+      const key = await promptForKey(provider);
+      media.assertProviderIdle(provider);
+      return key === null ? keys.status(provider) : keys.save(provider, key);
+    } finally { keyDialogOpen = false; }
+  });
+  handle(mediaChannels.removeProviderKey, (value) => {
+    assertDialogClosed();
+    const provider = stockProvider(value);
+    media.assertProviderIdle(provider);
+    return keys.remove(provider);
+  });
+  handle(mediaChannels.testProvider, (value) => {
+    assertDialogClosed();
+    return media.testProvider(stockProvider(value));
+  });
   handle(mediaChannels.state, (id) => media.state(projectId(id)));
   handle(mediaChannels.plan, (id) => media.plan(projectId(id)));
   handle(mediaChannels.discover, (value) => {

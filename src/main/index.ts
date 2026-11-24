@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session } from 'electron';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { VoiceService } from './voice/service.ts';
 import { edgeAudio } from './voice/audio.ts';
 import { MediaService } from './media/service.ts';
 import { registerMedia, previewResponse } from './media/ipc.ts';
+import { MediaProviderCredentials } from './media/provider-credentials.ts';
 import { capturePage } from './media/record.ts';
 import type { AiService } from './ai-service.ts';
 import { StudioDatabase } from './database.ts';
@@ -54,8 +55,9 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     },
   } : audio);
   registerVoice(voice, handle);
-  media = new MediaService(db, join(dataPath, 'media'), capturePage);
-  registerMedia(media, handle);
+  const providerKeys = new MediaProviderCredentials(dataPath, safeStorage, smoke ? {} : undefined);
+  media = new MediaService(db, join(dataPath, 'media'), capturePage, undefined, undefined, providerKeys);
+  registerMedia(media, providerKeys, handle);
   registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
     url,
     type: 'application/rss+xml',
@@ -154,6 +156,14 @@ async function launch(): Promise<void> {
         if (aiStatus.keyStored || aiStatus.confirmedFree || !button('Test Connection').disabled ||
             Object.keys(window.studioAi).some(name => /readkey|getkey|exportkey/i.test(name))) {
           throw new Error('Gemini safety defaults failed');
+        }
+        await waitFor(() => button('Test Pixabay Connection'));
+        const mediaProviders = await window.studioMedia.providers();
+        if (mediaProviders.length !== 2 || mediaProviders.some(({ keySource }) => keySource !== null) ||
+            !button('Test Pixabay Connection').disabled || !button('Test Pexels Connection').disabled ||
+            !button('Remove Pixabay Key').disabled || !button('Remove Pexels Key').disabled ||
+            !button('Save Pixabay Key') || !button('Save Pexels Key')) {
+          throw new Error('Media provider settings did not show the expected defaults.');
         }
         button('Trending Topics').click();
         await waitFor(() => document.body.textContent.includes('AI desktop feed fixture'));

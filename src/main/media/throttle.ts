@@ -12,6 +12,7 @@ export class ProviderCooldown extends Error {
 export async function requestWithCooldown<T>(request: () => Promise<T>, cooldown: {
   read: () => Cooldown;
   save: (state: Cooldown) => void;
+  retry?: boolean;
   waiting?: (until: number) => void;
 }, now = Date.now, sleep: (ms: number) => Promise<void> = delay): Promise<T> {
   let state = cooldown.read();
@@ -29,7 +30,7 @@ export async function requestWithCooldown<T>(request: () => Promise<T>, cooldown
       const until = Math.max(current + backoff, retryTime(error.retryAfter, current, 0), error.resetAt ?? 0);
       state = { until, failures };
       cooldown.save(state);
-      if (attempt > 0 || until - current > 8000) throw new ProviderCooldown(until);
+      if (cooldown.retry === false || attempt > 0 || until - current > 8000) throw new ProviderCooldown(until);
       cooldown.waiting?.(until);
       await sleep(until - current);
       while (now() < until) await sleep(until - now());

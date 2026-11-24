@@ -1,3 +1,4 @@
+import type { StockProvider } from '../../media-contracts.ts';
 import { HttpRateLimit } from '../http-rate-limit.ts';
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
@@ -14,30 +15,18 @@ const wikimediaWeb = PublicWeb.forAgent(wikimediaAgent);
 export const hostname = (url: URL) => url.hostname.replace(/\.$/, '');
 export const isWikimedia = (url: URL) => ['commons.wikimedia.org', 'upload.wikimedia.org'].includes(hostname(url));
 
-type StockApi = 'Pexels' | 'Pixabay';
 const endpoints = {
   Pexels: 'https://api.pexels.com/v1/videos/search',
   Pixabay: 'https://pixabay.com/api/videos/',
 } as const;
-const stockKeys = {
-  Pexels: readStockKey('Y4_PEXELS_API_KEY'),
-  Pixabay: readStockKey('Y4_PIXABAY_API_KEY'),
-};
-function readStockKey(name: string) {
-  const key = process.env[name]?.trim();
-  delete process.env[name];
-  return key && /^[\x21-\x7e]{1,256}$/.test(key) ? key : undefined;
-}
-export const stockKey = (provider: StockApi) => stockKeys[provider];
 export class MediaHttpError extends Error {
   constructor(readonly status: number) { super(`The server returned HTTP ${status}.`); }
 }
 export interface StockQuota { resetAt: number; exhausted: boolean }
-export async function stockJson(provider: StockApi, query: URLSearchParams, knownReset?: number) {
+export async function stockJson(provider: StockProvider, query: URLSearchParams, key: string, knownReset?: number) {
+  if (!key) throw new Error(`Save a ${provider} API key in Settings.`);
   const url = new URL(endpoints[provider]);
   url.search = query.toString();
-  const key = stockKey(provider);
-  if (!key) throw new Error(`${provider} API key is unavailable.`);
   try {
     const result = await publicResponse(url.href, 512 * 1024, () => true, (type) => type === 'application/json',
       undefined, { provider, key, knownReset });
@@ -51,7 +40,7 @@ export const mediaRobots = (url: URL) => (isWikimedia(url) ? wikimediaWeb : web)
 export async function publicResponse(value: string, maxBytes: number, allow: (url: URL) => boolean,
   acceptType: (type: string) => boolean = () => true,
   progress?: (received: number, total: number | null) => void,
-  auth?: { provider: StockApi; key: string; knownReset?: number }) {
+  auth?: { provider: StockProvider; key: string; knownReset?: number }) {
   let url = publicUrl(value);
   if (auth && url.origin + url.pathname !== endpoints[auth.provider]) throw new Error('Invalid stock API endpoint.');
   const signal = AbortSignal.timeout(20_000);

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -25,7 +25,8 @@ function normalizeKey(value: string): string {
 }
 
 export class CredentialStore {
-  constructor(private readonly path: string, private readonly backend: KeyBackend) {}
+  constructor(private readonly path: string, private readonly backend: KeyBackend,
+    private readonly provider = 'Gemini', private readonly validate = normalizeKey) {}
 
   secure(): boolean {
     try {
@@ -37,10 +38,14 @@ export class CredentialStore {
     }
   }
   exists(): boolean { return existsSync(this.path); }
+  revision(): string | undefined {
+    const file = statSync(this.path, { bigint: true, throwIfNoEntry: false });
+    return file ? `${file.ino}:${file.mtimeNs}` : undefined;
+  }
 
   replace(value: string, beforeReplace?: () => void): void {
     this.requireSecure();
-    const key = normalizeKey(value);
+    const key = this.validate(value);
     const temporary = this.path + '.tmp';
     try {
       const encrypted = this.backend.encryptString(key);
@@ -56,7 +61,7 @@ export class CredentialStore {
 
   read(): string {
     this.requireSecure();
-    if (!this.exists()) throw new Error('Add a Gemini API key in Settings.');
+    if (!this.exists()) throw new Error(`Add a ${this.provider} API key in Settings.`);
     try {
       return this.backend.decryptString(readFileSync(this.path));
     } catch {
@@ -80,7 +85,8 @@ import sys
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk
-dialog = Gtk.Dialog(title="Y4 Video Studio — Gemini API key", modal=True)
+provider = sys.argv[1]
+dialog = Gtk.Dialog(title="Y4 Video Studio — " + provider + " API key", modal=True)
 dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
 dialog.add_button("Save key", Gtk.ResponseType.OK)
 dialog.set_default_response(Gtk.ResponseType.OK)
@@ -88,7 +94,8 @@ dialog.set_keep_above(True)
 entry = Gtk.Entry()
 entry.set_visibility(False)
 entry.set_activates_default(True)
-entry.set_placeholder_text("Gemini API key")
+entry.set_placeholder_text(provider + " API key")
+entry.set_max_length(1024)
 entry.set_margin_start(18)
 entry.set_margin_end(18)
 entry.set_margin_top(18)
@@ -106,7 +113,9 @@ def paste(widget):
     if not text:
         error.set_text("The clipboard has no API key to paste.")
     elif any(character.isspace() for character in text):
-        error.set_text("The copied text contains whitespace inside the key. Copy the key again from Google AI Studio.")
+        error.set_text("The copied text contains whitespace inside the key. Copy the key again from the provider.")
+    elif len(text) > 1024:
+        error.set_text("The copied API key is too long.")
     else:
         widget.set_text(text)
         widget.set_position(-1)
@@ -123,9 +132,9 @@ if dialog.run() == Gtk.ResponseType.OK:
 dialog.destroy()
 `;
 
-export async function promptForKey(): Promise<string | null> {
+export async function promptForKey(provider = 'Gemini'): Promise<string | null> {
   try {
-    const { stdout } = await promisify(execFile)('/usr/bin/python3', ['-I', '-c', prompt], {
+    const { stdout } = await promisify(execFile)('/usr/bin/python3', ['-I', '-c', prompt, provider], {
       timeout: 180_000,
     });
     if (!stdout) return null;

@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { FootageProvider, MediaCandidate } from '../../media-contracts.ts';
+import type { FootageProvider, MediaCandidate, StockProvider } from '../../media-contracts.ts';
 import { topicTerms } from '../../research-relevance.ts';
 import { publicUrl } from '../research/public-web.ts';
-import { hostname, stockJson, stockKey, type StockQuota } from './network.ts';
+import { hostname, stockJson, type StockQuota } from './network.ts';
 import { commonsTerms } from './discovery.ts';
 
-type StockProvider = Exclude<FootageProvider, 'Wikimedia Commons'>;
 type Data = Record<string, unknown>;
 const object = (value: unknown): Data => value && typeof value === 'object' ? value as Data : {};
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
@@ -13,8 +12,6 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim().slice(
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : 0;
 const maxBytes = 50 * 1024 * 1024;
 
-export const stockProviders = ['Pexels', 'Pixabay'] as const;
-export const stockEnabled = (provider: StockProvider) => Boolean(stockKey(provider));
 export const providerLinks: Record<FootageProvider, string> = {
   'Wikimedia Commons': 'https://commons.wikimedia.org/',
   Pexels: 'https://www.pexels.com/',
@@ -86,10 +83,17 @@ export function readStock(provider: StockProvider, body: string, query: string):
   }).sort((a, b) => b.score - a.score).slice(0, 8).map(({ item }) => item);
 }
 
-export async function findStock(provider: StockProvider, query: string, knownReset?: number):
-Promise<{ items: MediaCandidate[]; quota?: StockQuota }> {
-  const parameters = provider === 'Pexels' ? { query, per_page: '12' } : { q: query, per_page: '12', safesearch: 'true' };
-  const { body, quota } = await stockJson(provider, new URLSearchParams(Object.entries(parameters)), knownReset);
-  try { return { items: readStock(provider, body, query), quota }; }
-  catch { throw new Error(`${provider} returned an unreadable video search response.`); }
+export type StockSearch = (provider: StockProvider, query: string, knownReset?: number, verify?: boolean) =>
+  Promise<{ items: MediaCandidate[]; quota?: StockQuota }>;
+
+export async function findStock(provider: StockProvider, query: string, key: string, knownReset?: number, verify = false, request = stockJson):
+ReturnType<StockSearch> {
+  const parameters = provider === 'Pexels' ? { query, per_page: verify ? '1' : '12' }
+    : { q: query, per_page: verify ? '3' : '12', safesearch: 'true' };
+  const { body, quota } = await request(provider, new URLSearchParams(Object.entries(parameters)), key, knownReset);
+  try {
+    const response = object(JSON.parse(body));
+    if (!Array.isArray(provider === 'Pexels' ? response.videos : response.hits)) throw new Error();
+    return { items: verify ? [] : readStock(provider, body, query), quota };
+  } catch { throw new Error(`${provider} returned an unreadable video search response.`); }
 }

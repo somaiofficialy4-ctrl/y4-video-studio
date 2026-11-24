@@ -1,6 +1,11 @@
 export const orientations = ['landscape', 'portrait'] as const;
 export type Orientation = typeof orientations[number];
-export const footageProviders = ['Wikimedia Commons', 'Pexels', 'Pixabay'] as const;
+export const stockProviders = ['Pexels', 'Pixabay'] as const;
+export type StockProvider = typeof stockProviders[number];
+export const footageProviders = ['Wikimedia Commons', ...stockProviders] as const;
+export interface MediaProviderStatus {
+  provider: StockProvider; keySource: 'saved' | 'environment' | null; secureStorage: boolean;
+}
 export type FootageProvider = typeof footageProviders[number];
 export type Rights = 'unverified' | 'user-authorized' | 'open-license' | 'provider-license';
 export interface MediaAsset {
@@ -21,6 +26,10 @@ export interface MediaApi {
   state(project: string): Promise<MediaState>;
   plan(project: string): Promise<MediaState>;
   discover(project: string, scene?: number): Promise<{ items: MediaCandidate[]; note: string }>;
+  providers(): Promise<MediaProviderStatus[]>;
+  saveProviderKey(provider: StockProvider, replace: boolean): Promise<MediaProviderStatus>;
+  removeProviderKey(provider: StockProvider): Promise<MediaProviderStatus>;
+  testProvider(provider: StockProvider): Promise<{ checkedAt: number; cached: boolean }>;
   providerLink(provider: FootageProvider): Promise<void>;
   progress(project: string): Promise<MediaProgress | null>;
   importVideo(input: { project: string; title: string; source: string | null; permission: string }): Promise<MediaAsset | null>;
@@ -29,6 +38,8 @@ export interface MediaApi {
   review(input: { project: string; id: string; approve: boolean; permission: string }): Promise<MediaAsset>;
 }
 export const mediaChannels = {
-  state: 'media:state', plan: 'media:plan', discover: 'media:discover', progress: 'media:progress', providerLink: 'media:provider-link', importVideo: 'media:import',
+  state: 'media:state', plan: 'media:plan', discover: 'media:discover', progress: 'media:progress', providerLink: 'media:provider-link',
+  providers: 'media:providers', saveProviderKey: 'media:provider-save',
+  removeProviderKey: 'media:provider-remove', testProvider: 'media:provider-test', importVideo: 'media:import',
   download: 'media:download', record: 'media:record', review: 'media:review',
 } as const satisfies Record<keyof MediaApi, string>;

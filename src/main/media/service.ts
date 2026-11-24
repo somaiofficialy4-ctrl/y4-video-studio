@@ -8,15 +8,16 @@ import { ResearchData } from '../research/data.ts';
 import { topicTerms } from '../../research-relevance.ts';
 import { projectId } from '../validation.ts';
 import { approvedVersion } from '../voice/service.ts';
+import { stockProviders, type StockProvider } from '../../media-contracts.ts';
 import type { FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaScene, MediaState, Orientation } from '../../media-contracts.ts';
 import { matchScenes, planScenes } from './plan.ts';
 import { prepareVideo } from './video.ts';
 import { hostname, MediaHttpError, mediaRobots, publicResponse, type StockQuota } from './network.ts';
 import { commonsTerms, findCommons } from './discovery.ts';
 import { ProviderCooldown, requestWithCooldown, type Cooldown } from './throttle.ts';
-import { findStock, mediaProvider, stockEnabled, stockProviders, stockQuery } from './stock.ts';
+import { findStock, mediaProvider, stockQuery, type StockSearch } from './stock.ts';
+import type { MediaProviderCredentials } from './provider-credentials.ts';
 
-type StockProvider = typeof stockProviders[number];
 const commons = 'Wikimedia Commons';
 const cacheLifetime = 86_400_000;
 type DiscoveryContext = { topic: string; narration: string; duration: number; cacheKey: string };
@@ -50,8 +51,9 @@ export class MediaService {
     private readonly processor = prepareVideo,
     private readonly network: {
       search: typeof findCommons; robots: typeof mediaRobots; response: typeof publicResponse;
-      stock?: typeof findStock; enabled?: typeof stockEnabled;
-    } = { search: findCommons, robots: mediaRobots, response: publicResponse, stock: findStock, enabled: stockEnabled }) {
+      stock?: StockSearch; enabled?: (provider: StockProvider) => boolean;
+    } = { search: findCommons, robots: mediaRobots, response: publicResponse },
+    private readonly keys?: MediaProviderCredentials) {
     this.cache = new ResearchData(db.db);
   }
 
@@ -98,8 +100,11 @@ export class MediaService {
     const narration = selected?.narration ?? '';
     return { topic, narration, duration: selected ? selected.end - selected.start : 0, cacheKey: key(narration) };
   }
-  private async providerRequest<T>(provider: string, request: () => Promise<T>, waiting?: (until: number) => void) {
+  assertProviderIdle(provider: string) {
     if (this.activeProviders.has(provider)) throw new Error(`${provider} already has a request in progress.`);
+  }
+  private async providerRequest<T>(provider: string, request: () => Promise<T>, waiting?: (until: number) => void, retry = true) {
+    this.assertProviderIdle(provider);
     const key = 'media-throttle:' + (provider === commons ? 'wikimedia' : provider);
     this.activeProviders.add(provider);
     try {
@@ -109,7 +114,7 @@ export class MediaService {
           return typeof value === 'number' ? { until: value, failures: 0 } : value ?? { until: 0, failures: 0 };
         },
         save: (state) => this.cache.cache(key, state, Date.now()),
-        waiting,
+        waiting, retry,
       });
     } finally { this.activeProviders.delete(provider); }
   }
@@ -119,25 +124,60 @@ export class MediaService {
   }
   private async stockSearch(provider: StockProvider, context: DiscoveryContext) {
     const query = stockQuery(context.topic, context.narration);
-    const search = this.network.stock;
-    if (!query || !search) return [];
+    if (!query) return [];
     const key = 'stock-video:' + createHash('sha256').update(JSON.stringify([provider, query])).digest('hex');
-    const items = this.cachedCandidates(key) ?? await this.providerRequest(provider, async () => {
-      const quotaKey = 'media-quota:' + provider;
-      const previous = this.cache.cached<StockQuota>(quotaKey)?.value;
-      if (previous?.exhausted && previous.resetAt > Date.now()) throw new ProviderCooldown(previous.resetAt);
-      const result = await search(provider, query, previous?.resetAt);
-      if (result.quota) this.cache.cache(quotaKey, result.quota, Date.now());
-      this.cache.cache(key, { items: result.items }, Date.now());
-      return result.items;
-    });
+    const items = this.cachedCandidates(key) ?? (await this.requestStock(provider, query)).items;
+    if (!this.cachedCandidates(key)) this.cache.cache(key, { items }, Date.now());
     const sceneTerms = new Set(topicTerms(context.narration));
     const score = (title: string) => topicTerms(title).filter((term) => sceneTerms.has(term)).length;
     return items.filter(({ duration }) => duration !== undefined && duration + 0.15 >= context.duration)
       .sort((a, b) => score(b.title) - score(a.title));
   }
+  private requestStock(provider: StockProvider, query: string, verify = false) {
+    return this.providerRequest(provider, async () => {
+      const quotaKey = 'media-quota:' + provider;
+      const previous = this.cache.cached<StockQuota>(quotaKey)?.value;
+      if (previous?.exhausted && previous.resetAt > Date.now()) throw new ProviderCooldown(previous.resetAt);
+      if (verify) {
+        const key = 'media-test:' + provider;
+        const last = this.cache.cached<boolean>(key);
+        const now = Date.now();
+        if (last && now - last.created < 10_000) throw new Error('Wait 10 seconds between connection tests.');
+        this.cache.cache(key, true, now);
+      }
+      const result = this.network.stock
+        ? await this.network.stock(provider, query, previous?.resetAt, verify)
+        : await findStock(provider, query, this.keys?.read(provider) ?? '', previous?.resetAt, verify);
+      if (result.quota) this.cache.cache(quotaKey, result.quota, Date.now());
+      return result;
+    }, undefined, !verify);
+  }
+  async testProvider(provider: StockProvider) {
+    if (!this.providerEnabled(provider)) throw new Error(`Configure an available ${provider} API key in Settings.`);
+    const version = this.keys?.testVersion(provider) ?? 'fixture';
+    const key = 'media-test-success:' + provider;
+    const last = this.cache.cached<string>(key);
+    if (last?.value === version && Date.now() - last.created < cacheLifetime) {
+      return { checkedAt: last.created, cached: true };
+    }
+    try {
+      await this.requestStock(provider, 'nature', true);
+      const checkedAt = Date.now();
+      this.cache.cache(key, version, checkedAt);
+      return { checkedAt, cached: false };
+    }
+    catch (error) {
+      if (error instanceof MediaHttpError && [400, 401, 403].includes(error.status)) {
+        throw new Error(`${provider} rejected this request (HTTP ${error.status}). Check the key and its free API access.`);
+      }
+      throw error;
+    }
+  }
+  private providerEnabled(provider: StockProvider) {
+    return this.network.enabled?.(provider) ?? this.keys?.enabled(provider) ?? false;
+  }
   private enabledStock() {
-    return stockProviders.filter((provider) => this.network.enabled?.(provider));
+    return stockProviders.filter((provider) => this.providerEnabled(provider));
   }
   private async commonsSearch(context: DiscoveryContext) {
     const cacheKey = 'commons-search:' + context.cacheKey;

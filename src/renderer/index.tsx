@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { categories, modes } from '../contracts.ts';
 import type { Brief, Health, Project, Settings, StudioApi } from '../contracts.ts';
 import { Assistant, GeminiSettings, MemoryPage, UsagePage } from './ai.tsx';
+import { MediaProvidersSettings } from './media-providers.tsx';
 import { ResearchPage, ScriptPage, TrendingPage } from './research.tsx';
 import { VoicePage } from './voice.tsx';
 import { MediaPage } from './media.tsx';
@@ -139,7 +140,7 @@ function App() {
           <button className="secondary" onClick={() => production('Voice Studio', active.id)}>Open Voice Studio</button>
           <button className="secondary" onClick={() => production('Media Library', active.id)}>Open Media Library</button></div>
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
-      {page === 'Settings' && <><StudioSettings /><GeminiSettings /></>}
+      {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
       {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
         onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}
         openVoice={(id) => production('Voice Studio', id)} openMedia={(id) => production('Media Library', id)} />}

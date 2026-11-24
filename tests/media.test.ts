@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from "node:crypto";
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -17,7 +18,9 @@ import { muuse } from '../src/voice-contracts.ts';
 import { HttpRateLimit, retryTime } from '../src/main/http-rate-limit.ts';
 import { requestWithCooldown } from '../src/main/media/throttle.ts';
 import { capturePage } from '../src/main/media/record.ts';
-import { readStock, stockQuery } from '../src/main/media/stock.ts';
+import { findStock, readStock, stockQuery } from '../src/main/media/stock.ts';
+import { MediaProviderCredentials } from '../src/main/media/provider-credentials.ts';
+import { publicResponse } from '../src/main/media/network.ts';
 
 test('scene plan tracks measured approved narration, rights, dimensions, and missing clips', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'y4-media-test-'));
@@ -304,4 +307,103 @@ test('an exhausted stock API quota skips later network searches until the advert
   assert.equal(resetHint, 0);
   assert.match((await media.discover(projects[1].id)).note, /Pexels: HTTP 429/);
   assert.equal(lookups, 1);
+});
+
+test('provider keys are encrypted separately, reload, replace and remove without exposing key values', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'y4-provider-keys-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const backend = testKeyring();
+  const keys = new MediaProviderCredentials(dir, backend, { Pexels: 'launch-pexels' });
+  assert.equal(keys.status('Pexels').keySource, 'environment');
+  assert.equal(keys.status('Pixabay').keySource, null);
+  assert.throws(() => keys.save('Pixabay', 'two words'), /without spaces/);
+  assert.equal(keys.save('Pixabay', '  fixture-pixabay  ').keySource, 'saved');
+  assert.ok(!readFileSync(join(dir, 'pixabay.credential')).includes('fixture-pixabay'));
+  assert.equal(lstatSync(join(dir, 'pixabay.credential')).mode & 0o777, 0o600);
+  const restarted = new MediaProviderCredentials(dir, backend, {});
+  assert.equal(restarted.read('Pixabay'), 'fixture-pixabay');
+  assert.ok(!JSON.stringify(restarted.statuses()).includes('fixture-pixabay'));
+  const original = restarted.testVersion('Pixabay');
+  restarted.save('Pixabay', 'replacement');
+  assert.notEqual(restarted.testVersion('Pixabay'), original);
+  assert.equal(restarted.remove('Pixabay').keySource, null);
+  assert.equal(keys.read('Pexels'), 'launch-pexels');
+  assert.equal(keys.remove('Pexels').keySource, null);
+  const insecure = new MediaProviderCredentials(dir, { ...backend, getSelectedStorageBackend: () => 'basic_text' }, {});
+  assert.throws(() => insecure.save('Pexels', 'fixture-key'), /secure desktop keyring/);
+  assert.equal(insecure.status('Pexels').keySource, null);
+});
+
+function testKeyring() {
+  const encrypted = new Map<string, string>();
+  return {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptString(value: string) {
+      const id = randomUUID();
+      encrypted.set(id, value);
+      return Buffer.from(id);
+    },
+    decryptString(value: Buffer) {
+      const result = encrypted.get(value.toString());
+      if (!result) throw new Error('Unavailable encrypted fixture');
+      return result;
+    },
+  };
+}
+
+test('Pixabay key enables connection check and search; a validated download awaits approval', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'y4-pixabay-integration-'));
+  const db = new StudioDatabase(':memory:');
+  t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const keys = new MediaProviderCredentials(dir, testKeyring(), {});
+  const project = db.create({ title: 'Yellow flowers', category: 'Technology', notes: '' });
+  const run = promisify(execFile);
+  const sample = join(dir, 'sample.mp4');
+  const live = process.env.Y4_VERIFY_PIXABAY === '1';
+  if (!live) await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:d=2',
+    '-c:v', 'libx264', '-threads', '1', sample]);
+  const url = 'https://cdn.pixabay.com/video/2015/08/08/125-135736646_medium.mp4';
+  const body = JSON.stringify({ hits: [{
+    pageURL: 'https://pixabay.com/videos/id-125/', tags: 'flowers, yellow, blossom', duration: 12,
+    user: 'Coverr-Free-Footage', videos: { medium: { url, width: 1280, height: 720, size: 3562083 } },
+  }] });
+  const requests: string[] = [];
+  const root = join(dir, 'clips');
+  const media = new MediaService(db, root, async () => { throw new Error('Unexpected recording'); }, undefined, {
+    search: async () => [],
+    robots: async () => { throw new Error('Stock downloads use the API rendition'); },
+    response: live ? publicResponse : async (value, _limit, allow) => {
+      assert.equal(value, url);
+      assert.ok(allow(new URL(url)));
+      assert.equal(allow(new URL('https://other.org/redirect.mp4')), false);
+      return { status: 200, url, bytes: readFileSync(sample), type: 'video/mp4' };
+    },
+    stock: (provider, query, reset, verify) => findStock(provider, query, keys.read(provider), reset, verify,
+      async (name, params, key) => {
+        assert.equal(name, 'Pixabay');
+        assert.equal(key, 'test-credential');
+        assert.equal(params.has('key'), false);
+        assert.equal(params.get('safesearch'), 'true');
+        requests.push(params.get('q') + ':' + params.get('per_page'));
+        return { body, quota: undefined };
+      }),
+  }, keys);
+  await assert.rejects(media.testProvider('Pixabay'), /Configure/);
+  keys.save('Pixabay', 'test-credential');
+  assert.equal((await media.testProvider('Pixabay')).cached, false);
+  assert.equal((await media.testProvider('Pixabay')).cached, true);
+  const [item] = (await media.discover(project.id)).items;
+  assert.deepEqual(requests, ['nature:3', 'yellow flowers:12']);
+  assert.equal(item.provider, 'Pixabay');
+  const asset = await media.download(project.id, item.id, null, '', '');
+  assert.equal(asset.status, 'pending');
+  assert.equal(asset.license, 'Pixabay Content License · Coverr-Free-Footage on Pixabay');
+  assert.equal(asset.source, item.page);
+  const { stdout } = await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,codec_name', '-of', 'csv=p=0', join(root, asset.id, 'source.video')]);
+  assert.equal(stdout.trim(), live ? 'h264,1280,720' : 'h264,320,180');
+  if (live) t.diagnostic('Live Pixabay CDN download verified with FFprobe: ' + stdout.trim());
+  keys.remove('Pixabay');
+  await assert.rejects(media.testProvider('Pixabay'), /Configure/);
 });
