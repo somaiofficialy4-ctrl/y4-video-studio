@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { ResearchReport, ResearchRequest, Source, Topic, Topics } from '../../research-contracts.ts';
+import type { ResearchReport, ResearchRequest, Source, SourceDiagnostic, Topic, Topics } from '../../research-contracts.ts';
 import type { StudioDatabase } from '../database.ts';
 import { claimStatus, ResearchData } from './data.ts';
 import { PublicWeb, publicUrl } from './public-web.ts';
-import { feeds, readFeed, readPage, readSearch } from './sources.ts';
-import { evidenceText, relevance, reportEvidence, topicTerms } from '../../research-relevance.ts';
+import { feeds, readDocument, readFeed } from './sources.ts';
+import type { PageLink, ParsedDocument } from './sources.ts';
+import { discover, linkScore, publisherSeeds } from './discovery.ts';
+import { researchRequest } from './actions.ts';
+import { evidenceText, reportEvidence, sourceRelevance, topicTerms } from '../../research-relevance.ts';
 
 const hour = 3_600_000;
 const day = hour * 24;
-const rank = { official: 3, publication: 2, 'user-link': 1, community: 0 };
 const tidy = (text: string) => topicTerms(text).join(' ');
 const idFor = (url: string) => createHash('sha256').update(url).digest('hex').slice(0, 24);
 const distinctSources = (sources: Source[]) => [...new Map(sources.map((source) => [source.url, source])).values()];
@@ -16,7 +18,7 @@ export class ResearchEngine {
   readonly data: ResearchData;
   private pendingTopics?: Promise<Topics>;
   private pendingReports = new Map<string, Promise<ResearchReport>>();
-  private pageRequests = new Map<string, Promise<Source>>();
+  private pageRequests = new Map<string, Promise<ParsedDocument & { finalUrl: string }>>();
   private lastRefresh: number | null = null;
   constructor(private readonly db: StudioDatabase, private readonly web: Pick<PublicWeb, 'get'> = new PublicWeb(),
     private readonly now = Date.now) {
@@ -76,14 +78,23 @@ export class ResearchEngine {
     return result;
   }
 
-  async research(input: ResearchRequest, conversation: string | null = null): Promise<ResearchReport> {
+  retry(id: string): Promise<ResearchReport> {
+    const report = this.data.report(id);
+    const { project, conversation } = this.data.scope(id);
+    const [category, ...originalUrls] = this.data.cached<string[]>('report-input:' + id)?.value ?? [];
+    const query = report.query === 'Public links' ? '' : report.query;
+    const urls = originalUrls.length || query ? originalUrls : report.sources.slice(0, 3).map(({ url }) => url);
+    return this.research(researchRequest({ projectId: project, query, urls, category: category || null }), conversation, true);
+  }
+
+  async research(input: ResearchRequest, conversation: string | null = null, refresh = false): Promise<ResearchReport> {
     if (input.projectId) this.db.open(input.projectId);
     const urls = [...new Set(input.urls.map((url) => publicUrl(url).href))];
     const canonical = input.query.trim();
     const previous = this.data.reports(input.projectId, conversation).find((report) =>
-      this.now() - report.created < day && report.query === (canonical || 'Public links') &&
+      this.now() - report.created < day && report.pipeline === 2 && report.query === (canonical || 'Public links') &&
       this.data.cached<string[]>('report-input:' + report.id)?.value.join('\n') === [input.category ?? '', ...urls].join('\n'));
-    if (previous) return previous;
+    if (previous && !refresh) return previous;
 
     const key = JSON.stringify([input.projectId, conversation, canonical, input.category, urls]);
     const pending = this.pendingReports.get(key);
@@ -98,47 +109,70 @@ export class ResearchEngine {
   private async collect(input: ResearchRequest, conversation: string | null): Promise<ResearchReport> {
     const notes: string[] = [];
     const sources: Source[] = [];
-    for (const url of input.urls) {
-      try { sources.push(await this.page(url)); }
-      catch (error) {
-        notes.push(`${new URL(url).hostname}: ${error instanceof Error ? error.message : 'Source unavailable.'}`);
-      }
-    }
-    if (input.query) {
-      const listing = await this.topics(false);
-      const corpus = this.data.cached<Topic[]>('corpus')?.value ?? listing.items;
-      const query = topicTerms(input.query);
-      const relevant = corpus.flatMap((topic) => {
-        if (input.category && topic.category !== input.category) return [];
-        const match = relevance(input.query, topic.title, topic.summary);
-        if (match === null) return [];
-        return [{ topic, score: match + rank[topic.sources[0].kind] }];
-      }).sort((a, b) => b.score - a.score).slice(0, 6);
-      for (const { topic } of relevant) sources.push(...topic.sources);
-      if (!relevant.length && !sources.length && query.length && query.join(' ') !== 'ai') {
-        try {
-          const search = new URL('https://hn.algolia.com/api/v1/search');
-          search.search = new URLSearchParams({ query: query.join(' '), tags: 'story', hitsPerPage: '4' }).toString();
-          const page = await this.web.get(search.href);
-          if (page.type !== 'application/json') throw new Error();
-          const discovery = readSearch(page.body);
-          sources.push(...discovery);
-          if (discovery.length) notes.push('Hacker News search surfaced leads. These linked pages were not retrieved and provide no factual evidence until you add a readable article link.');
-        } catch {
-          notes.push('Public community search was unavailable.');
+    const diagnostics: SourceDiagnostic[] = [];
+    const visited = new Set<string>();
+    const hasTopic = topicTerms(input.query).length > 0;
+    const maxPages = 10;
+
+    const visit = async (url: string, depth: number): Promise<void> => {
+      if (visited.has(url)) return;
+      if (visited.size >= maxPages || sources.length >= 6) {
+        if (!diagnostics.some((entry) => entry.url === url)) {
+          diagnostics.push({ url, outcome: 'rejected', detail: 'Skipped after reaching the report’s page or evidence limit.' });
         }
+        return;
       }
-      if (!sources.length) notes.push('No matching sources were found. Add official article links for a broader or more specific topic.');
-      notes.push(...listing.notes);
+      visited.add(url);
+      try {
+        const page = await this.page(url);
+        if (page.source && (!hasTopic || sourceRelevance(input.query, page.source) !== null)) {
+          if (!sources.some((source) => source.url === page.source?.url)) sources.push(page.source);
+          diagnostics.push({ url, finalUrl: page.finalUrl, outcome: 'used', detail: 'Retrieved article or product-page text matched the topic.' });
+          return;
+        }
+        const candidates = depth < 2 ? page.links.map((link) => ({ link, score: hasTopic ? linkScore(input.query, link) : 1 }))
+          .filter((item) => item.score !== null && !visited.has(item.link.url))
+          .sort((a, b) => b.score! - a.score!).slice(0, 3) : [];
+        const reason = page.reason ?? 'The extracted text did not match the topic.';
+        diagnostics.push({ url, finalUrl: page.finalUrl, outcome: candidates.length ? 'discovered' : 'rejected',
+          detail: candidates.length ? `${reason} Trying ${candidates.length} related links.` : reason });
+        for (const { link } of candidates) await visit(link.url, 1);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Source retrieval failed.';
+        diagnostics.push({ url, outcome: 'rejected', detail });
+        if (input.urls.includes(url)) notes.push(`${new URL(url).hostname}: ${detail}`);
+      }
+    };
+
+    for (const url of input.urls) await visit(url, 0);
+    if (hasTopic && sources.length < 4) {
+      const seeds = publisherSeeds(input.query);
+      const cached = this.data.cached<Topic[]>('corpus')?.value ?? [];
+      const feedLinks = cached.flatMap(({ sources }) => sources).filter(({ kind }) => kind !== 'community');
+      // Start independent index searches while visiting publisher pages.
+      const search = discover(input.query, this.web);
+      for (const seed of seeds.slice(0, 4)) await visit(seed.url, 0);
+      const results = await search;
+      diagnostics.push(...results.diagnostics);
+      const candidates = [...new Map([...results.links, ...feedLinks].map((link): [string, PageLink] => [link.url, link])).values()]
+        .filter((link) => !visited.has(link.url))
+        .map((link) => ({ link, score: linkScore(input.query, link) }))
+        .sort((a, b) => (b.score ?? -1) - (a.score ?? -1)).slice(0, 10);
+      for (const { link, score } of candidates) {
+        if (score === null && sources.length >= 2) {
+          diagnostics.push({ url: link.url, outcome: 'rejected', detail: 'The discovery title did not match the topic closely enough.' });
+        } else await visit(link.url, 0);
+      }
     }
-    const unique = distinctSources(sources).slice(0, 12);
+    if (!sources.length) notes.push('No relevant, readable article excerpts were retrieved. Open Retrieval diagnostics to see why each attempted source was excluded.');
+    const unique = distinctSources(sources);
     const evidence = reportEvidence({ query: input.query || 'Public links', sources: unique });
     const claims = evidence.flatMap((source) => {
       const text = evidenceText(source.excerpt).split(/(?<=[.!?])\s+/).find((sentence) => sentence.length >= 25);
       return text ? [{ text: text.slice(0, 400), sourceUrl: source.url, status: claimStatus(text, source.kind) }] : [];
     });
     notes.push('Claims are publisher excerpts and may need corroboration. Only claims you explicitly check are labeled user-verified.');
-    const report: ResearchReport = { id: randomUUID(), query: input.query || 'Public links', created: this.now(), notes, sources: unique, claims };
+    const report: ResearchReport = { id: randomUUID(), query: input.query || 'Public links', created: this.now(), notes, sources: unique, claims, pipeline: 2, diagnostics };
     this.data.addReport(input.projectId, conversation, report);
     this.data.cache('report-input:' + report.id, [input.category ?? '', ...input.urls], report.created);
     return report;
@@ -154,13 +188,13 @@ export class ResearchEngine {
     return project;
   }
 
-  private async page(url: string): Promise<Source> {
-    const key = 'page:' + url;
-    const cached = this.data.cached<Source>(key);
+  private async page(url: string): Promise<ParsedDocument & { finalUrl: string }> {
+    const key = 'parsed-page-v2:' + url;
+    const cached = this.data.cached<ParsedDocument & { finalUrl: string }>(key);
     if (cached && this.now() - cached.created < day) return cached.value;
     const pending = this.pageRequests.get(key);
     if (pending) return pending;
-    const request = this.web.get(url).then(readPage).then((source) => {
+    const request = this.web.get(url).then((document) => ({ ...readDocument(document), finalUrl: document.url })).then((source) => {
       this.data.cache(key, source, this.now());
       return source;
     }).finally(() => this.pageRequests.delete(key));

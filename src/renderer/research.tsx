@@ -140,6 +140,18 @@ export function ResearchPage({ projects, initialProject }: { projects: Project[]
         <p className="muted">{date(report.created)} · {report.sources.length} source links</p>
         {!!report.sources.length && <p className="muted">{evidence.length} eligible source excerpts for Gemini analysis. Other saved links remain available for review.</p>}
         {report.notes.map((note, index) => <p className="muted" key={index}>{note}</p>)}
+        {report.diagnostics?.length ? <details><summary>Retrieval diagnostics ({report.diagnostics.length})</summary>
+          <ul className="source-list">{report.diagnostics.map((entry, index) => <li key={index}>
+            <strong>{entry.outcome === 'used' ? 'Evidence retrieved' : entry.outcome === 'discovered' ? 'Discovery only' : 'Excluded'}</strong>
+            <p>{entry.detail}</p>
+            <p className="muted source-url">{entry.url}
+              {entry.finalUrl && entry.url !== entry.finalUrl && <> → {entry.finalUrl}</>}</p>
+          </li>)}</ul>
+        </details> : null}
+        {(!report.pipeline || !evidence.length) && <button className="secondary" disabled={busy} onClick={() => void run(async () => {
+          update(await api.retryResearch(report.id));
+          setNotice('New research report saved. The original report is available below.');
+        })}>Research again</button>}
         {!!report.sources.length && <details><summary>Source links</summary><SourceList sources={report.sources} /></details>}
         {!!report.claims.length && <details><summary>Source claims ({report.claims.length})</summary>
           <ul className="source-list">{report.claims.map((claim, index) => <li key={index}>

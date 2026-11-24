@@ -32,7 +32,16 @@ export interface ResearchReport {
   notes: string[];
   sources: Source[];
   claims: Claim[];
+  pipeline?: number;
+  diagnostics?: SourceDiagnostic[];
   analysis?: { text: string; sources: string[] }[];
+}
+
+export interface SourceDiagnostic {
+  url: string;
+  finalUrl?: string;
+  outcome: 'used' | 'discovered' | 'rejected';
+  detail: string;
 }
 
 export interface Topic {
@@ -84,6 +93,7 @@ export interface ResearchApi {
   fromTopic(id: string): Promise<Project>;
   reports(projectId: string | null): Promise<ResearchReport[]>;
   research(request: ResearchRequest): Promise<ResearchReport>;
+  retryResearch(id: string): Promise<ResearchReport>;
   analyzeReport(id: string): Promise<ResearchReport>;
   verifyClaim(input: { id: string; index: number; verified: boolean }): Promise<ResearchReport>;
   scripts(projectId: string): Promise<ScriptState>;
@@ -96,7 +106,7 @@ export interface ResearchApi {
 
 export const researchChannels = {
   topics: 'research:topics', fromTopic: 'research:topic-project', reports: 'research:reports',
-  research: 'research:run', analyzeReport: 'research:analyze', verifyClaim: 'research:verify-claim', scripts: 'scripts:list', saveScript: 'scripts:save',
+  research: 'research:run', retryResearch: 'research:retry', analyzeReport: 'research:analyze', verifyClaim: 'research:verify-claim', scripts: 'scripts:list', saveScript: 'scripts:save',
   reviewScript: 'scripts:review', restoreScript: 'scripts:restore', generateScript: 'scripts:generate',
   runAction: 'research:run-action',
 } as const satisfies Record<keyof ResearchApi, string>;

@@ -127,7 +127,7 @@ test('explicit links deduplicate, unavailable sources are noted, and claims requ
   assert.equal(engine.data.verify(one.id, 0, false).claims[0].status, 'source-reported');
 });
 
-test('community discovery leads remain unverified and linked pages are not fetched automatically', async (t) => {
+test('community search follows public article leads but never treats the search snippet as evidence', async (t) => {
   const db = new StudioDatabase(':memory:');
   t.after(() => db.close());
   const urls: string[] = [];
@@ -139,10 +139,10 @@ test('community discovery leads remain unverified and linked pages are not fetch
     return { url, type: 'application/rss+xml', body: '<rss><channel /></rss>' };
   } });
   const report = await engine.research({ projectId: null, query: 'Example product', category: null, urls: [] });
-  assert.equal(report.sources.length, 2);
-  assert.ok(report.sources.every(({ kind }) => kind === 'community'));
+  assert.equal(report.sources.length, 0);
   assert.equal(report.claims.length, 0);
-  assert.ok(!urls.includes('https://vendor.example.org/release'));
+  assert.ok(urls.includes('https://vendor.example.org/release'));
+  assert.ok(report.diagnostics?.some(({ url, outcome }) => url === 'https://vendor.example.org/release' && outcome === 'rejected'));
 });
 
 const key = 'mock-credential-unused-outside-tests';

@@ -37,6 +37,13 @@ export class ResearchData {
     return report;
   }
 
+  scope(id: string): { project: string | null; conversation: string | null } {
+    const row = this.db.prepare('SELECT project, conversation FROM research_reports WHERE id=?').get(id);
+    if (!row) throw new Error('Research report could not be found.');
+    return { project: typeof row.project === 'string' ? row.project : null,
+      conversation: typeof row.conversation === 'string' ? row.conversation : null };
+  }
+
   addReport(project: string | null, conversation: string | null, report: ResearchReport): void {
     this.db.prepare('INSERT INTO research_reports VALUES (?,?,?,?,?)')
       .run(report.id, project, conversation, report.created, JSON.stringify(report));

@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
+import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import robotsParser from 'robots-parser';
 
 const agent = 'Y4VideoStudio';
@@ -48,38 +49,55 @@ export type RequestPublic = (url: URL, address: string, signal: AbortSignal) => 
 type Document = { url: string; type: string; body: string };
 
 const supported = /^(?:text\/(?:html|plain|xml)|application\/(?:rss\+xml|atom\+xml|xml|xhtml\+xml|json))$/i;
+const downloadLimit = 1_500_000;
+const decoders = new Map([['br', brotliDecompressSync], ['gzip', gunzipSync], ['deflate', inflateSync]]);
 const defaultResolve: ResolvePublic = async (host) => (await lookup(host, { all: true, family: 4 }))
   .map(({ address }) => address);
 const defaultRequest: RequestPublic = (url, address, signal) => new Promise((resolve, reject) => {
   const req = request(url, {
     agent: false, family: 4, signal,
     lookup: (_host, _options, callback) => callback(null, address, 4),
-    headers: { 'User-Agent': agent + '/1.0', Accept: 'text/html, application/rss+xml, application/atom+xml, text/plain, application/json, application/xml', 'Accept-Encoding': 'identity' },
+    headers: { 'User-Agent': agent + '/1.0', Accept: 'text/html, application/rss+xml, application/atom+xml, text/plain, application/json, application/xml', 'Accept-Encoding': 'gzip, br, deflate' },
   }, (response) => {
     const status = response.statusCode ?? 0;
-    const type = (response.headers['content-type'] ?? '').split(';')[0].trim();
+    const type = (response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
     const location = response.headers.location;
     if (status !== 200) {
       response.destroy();
       resolve({ status, location, type, body: '' });
       return;
     }
-    if (!supported.test(type) || (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity')) {
+    if (!supported.test(type)) {
       response.destroy();
       reject(new Error('This source does not provide readable HTML, text, or feed data.'));
+      return;
+    }
+    const encoding = (response.headers['content-encoding'] ?? 'identity').toLowerCase().trim();
+    const decode = decoders.get(encoding);
+    if (!decode && encoding !== 'identity') {
+      response.destroy();
+      reject(new Error('The website returned an unsupported content encoding.'));
       return;
     }
     const chunks: Buffer[] = [];
     let length = 0;
     response.on('data', (chunk: Buffer) => {
       length += chunk.length;
-      if (length > 1_500_000) {
+      if (length > downloadLimit) {
         response.destroy();
         reject(new Error('This source exceeds the research download limit.'));
       } else chunks.push(chunk);
     });
     response.on('error', reject);
-    response.on('end', () => resolve({ status, type, body: Buffer.concat(chunks).toString('utf8') }));
+    response.on('end', () => {
+      try {
+        const bytes = Buffer.concat(chunks);
+        const body = (decode ? decode(bytes, { maxOutputLength: downloadLimit }) : bytes).toString('utf8');
+        resolve({ status, type, body });
+      } catch {
+        reject(new Error('The compressed response could not be decoded within the research download limit.'));
+      }
+    });
   });
   req.on('error', reject);
   req.end();
@@ -131,20 +149,24 @@ export class PublicWeb {
     }
   }
 
-  async get(value: string): Promise<Document> {
+  async get(value: string, timeoutMs = 12_000): Promise<Document> {
     try {
-      const response = await this.fetch(value, AbortSignal.timeout(12_000), true);
+      const response = await this.fetch(value, AbortSignal.timeout(timeoutMs), true);
       if (response.status !== 200) {
-        if ([401, 403, 451].includes(response.status)) throw new Error('The website restricts access to this page.');
-        if (response.status === 429) throw new Error('The website is rate-limiting requests. Try later.');
+        if ([401, 403, 451].includes(response.status)) throw new Error(`The website restricts access to this page (HTTP ${response.status}).`);
+        if (response.status === 429) throw new Error('The website is rate-limiting requests (HTTP 429). Try later.');
         throw new Error(`The website returned HTTP ${response.status}.`);
       }
       return { url: response.url, type: response.type, body: response.body };
     } catch (error) {
-      if (!(error instanceof Error) || error.name === 'AbortError' || error.name === 'TimeoutError' ||
-        'code' in error || error instanceof TypeError) {
-        throw new Error('Could not reach the public website. Check the link or connection.');
+      if (!(error instanceof Error)) throw new Error('The website request failed.');
+      if (error.name === 'AbortError' || error.name === 'TimeoutError') throw new Error('The website request timed out.');
+      if ('code' in error) {
+        if (error.code === 'ENOTFOUND' || error.code === 'EAI_AGAIN') throw new Error('The website could not be resolved through DNS.');
+        if (typeof error.code === 'string' && /CERT|TLS/.test(error.code)) throw new Error('The website’s HTTPS certificate or connection could not be verified.');
+        throw new Error('The website connection failed.');
       }
+      if (error instanceof TypeError) throw new Error('The website returned an invalid URL or response.');
       throw error;
     }
   }

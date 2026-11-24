@@ -22,6 +22,7 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
   handle(researchChannels.fromTopic, (id) => research.saveTopic(bounded(id, 24, 'topic identifier')));
   handle(researchChannels.reports, (id) => research.data.reports(id === null ? null : db.open(projectId(id)).id));
   handle(researchChannels.research, (input) => research.research(researchRequest(input)));
+  handle(researchChannels.retryResearch, (id) => research.retry(projectId(id)));
   handle(researchChannels.analyzeReport, async (id) => {
     const report = research.data.report(projectId(id));
     const sources = analysisSources(report);
