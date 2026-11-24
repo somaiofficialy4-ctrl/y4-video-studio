@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import { maxSceneClips, type MediaScene, type MediaApi, type MediaAsset, type MediaCandidate, type MediaProgress, type MediaSearchAttempt, type FootageKind, type MediaState, type Orientation } from '../media-contracts.ts';
+import { maxBatchReview, maxSceneClips, type FootageBatch, type FootageGrant, type MediaScene, type MediaApi, type MediaAsset, type MediaCandidate, type MediaProgress, type MediaSearchAttempt, type FootageKind, type MediaState, type Orientation } from '../media-contracts.ts';
 import { narrationLimit } from '../voice-contracts.ts';
 
 declare global { interface Window { studioMedia: MediaApi } }
@@ -13,6 +13,8 @@ const footageLabel: Record<FootageKind, string> = {
   'product-demo': 'Possible product demonstration · verify the clip',
   'product-related': 'Product mentioned · demonstration unverified',
   stock: 'Generic stock footage',
+  'official-recording': 'Recording of an official website',
+  'authorized-promo': 'Authorized promotional download',
 };
 
 function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
@@ -81,6 +83,99 @@ function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
       <button className="secondary" disabled={busy} onClick={() => assign(null)}>Use suggested footage</button>
     </>}
   </article>;
+}
+
+function FootageAutomation({ project, state, busy, run, onState }: {
+  project: string; state: MediaState; busy: boolean;
+  run: (work: () => Promise<void>) => Promise<void>; onState: (next: MediaState) => void;
+}) {
+  const [grants, setGrants] = useState<FootageGrant[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [report, setReport] = useState<FootageBatch['scenes']>([]);
+  const eligibleIds = state.reviewClips.filter(({ id }) => selected.includes(id)).map(({ id }) => id);
+  const needsPermission = grants.some(({ permission }) => !permission.trim());
+
+  function changeGrant(id: string, update: Partial<FootageGrant>) {
+    setGrants((current) => current.map((grant) => grant.sourceId === id ? { ...grant, ...update } : grant));
+  }
+
+  function review(approve: boolean) {
+    const voice = state.voice;
+    if (!voice) return;
+    void run(async () => {
+      onState(await media.reviewBatch({ project, voice, ids: eligibleIds, approve }));
+      setSelected([]);
+    });
+  }
+
+  return <section className="card panel form">
+    <div className="panel-heading"><h2>Find footage</h2>
+      <button className="primary" disabled={busy || !state.voice || needsPermission} onClick={() => {
+        const voice = state.voice;
+        if (!voice) return;
+        void run(async () => {
+          const result = await media.findAll({ project, voice, grants });
+          onState(result.state);
+          setReport(result.scenes);
+          setSelected([]);
+        });
+      }}>Find footage for all scenes</button></div>
+    {!!state.officialSources.length && <details>
+      <summary>Official sources and reuse permission</summary>
+      {state.officialSources.map((source) => {
+        const grant = grants.find(({ sourceId }) => sourceId === source.id);
+        return <div className="research-row" key={source.id}>
+          <p><strong>{source.title}</strong> · {source.scenes.map((index) => `Scene ${index + 1}`).join(', ')}</p>
+          <p className="source-url">{source.url}</p>
+          <label className="check"><input type="checkbox" disabled={busy} checked={Boolean(grant)} onChange={(event) =>
+            setGrants(event.target.checked ? [...grants, { sourceId: source.id, permission: '', allowPromo: false }]
+              : grants.filter(({ sourceId }) => sourceId !== source.id))} />
+            I have permission to record and reuse this page and its public demonstration links.</label>
+          {grant && <>
+            <label>Permission and attribution<textarea disabled={busy} maxLength={800} value={grant.permission}
+              onChange={(event) => changeGrant(source.id, { permission: event.target.value })} /></label>
+            <label className="check"><input type="checkbox" disabled={busy} checked={grant.allowPromo}
+              onChange={(event) => changeGrant(source.id, { allowPromo: event.target.checked })} />
+              My permission also covers downloading and reusing explicitly offered promotional clips.</label>
+          </>}
+        </div>;
+      })}
+    </details>}
+    {!!report.length && <details open>
+      <summary>Search results by scene</summary>
+      {report.map(({ index, keywords, notes }) => <div className="research-row" key={index}>
+        <strong>Scene {index + 1}</strong>
+        {!!keywords.length && <p>{keywords.join(' · ')}</p>}
+        {notes.map((note, offset) => <p className="muted" key={offset}>{note}</p>)}
+      </div>)}
+    </details>}
+    {!!state.reviewClips.length && <>
+      <div className="panel-heading"><h3>Review recommended clips</h3>
+        <button className="secondary" disabled={busy} onClick={() =>
+          setSelected(state.reviewClips.slice(0, maxBatchReview).map(({ id }) => id))}>Select recommended clips</button></div>
+      {state.scenesPending.filter(({ index, covered }) => covered > (state.scenes.find((scene) => scene.index === index)?.covered ?? 0))
+        .map(({ index, covered }) => <p key={index}>Scene {index + 1} · {covered.toFixed(2)} s of possible coverage after review</p>)}
+      {state.reviewClips.map(({ id, scenes }) => {
+        const asset = state.assets.find((candidate) => candidate.id === id);
+        if (!asset) return null;
+        return <article className="research-row" key={id}>
+          <label className="check"><input type="checkbox" disabled={busy || (!selected.includes(id) && eligibleIds.length >= maxBatchReview)}
+            checked={selected.includes(id)} onChange={(event) =>
+              setSelected(event.target.checked ? [...eligibleIds, id] : eligibleIds.filter((value) => value !== id))} />
+            {asset.title} · {scenes.map((index) => `Scene ${index + 1}`).join(', ')}</label>
+          <p>{asset.footageKind && footageLabel[asset.footageKind]} · {asset.duration.toFixed(2)} s · {asset.license}</p>
+          {asset.source && <p className="source-url">{asset.source}</p>}
+          {asset.downloadSource && <p className="source-url">{asset.downloadSource}</p>}
+          <details><summary>Preview clip</summary><video className="media-preview" controls muted preload="none"
+            src={`y4-media://preview/${id}`} /></details>
+        </article>;
+      })}
+      <div className="actions">
+        <button className="primary" disabled={busy || !eligibleIds.length} onClick={() => review(true)}>Approve selected and assign</button>
+        <button className="secondary" disabled={busy || !eligibleIds.length} onClick={() => review(false)}>Reject selected</button>
+      </div>
+    </>}
+  </section>;
 }
 
 export function MediaPage({ projects, initialProject, storyboard = false }: {
@@ -155,6 +250,8 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="success" role="status">{notice}</p>}
     </section>
+    {state?.ready && <FootageAutomation key={`${project}/${state.voice}`} project={project}
+      state={state} busy={busy} run={run} onState={setState} />}
     {state && <section className="card panel">
       <div className="panel-heading"><h2>Scene footage</h2>
         <button className="primary" disabled={!state.ready || busy}

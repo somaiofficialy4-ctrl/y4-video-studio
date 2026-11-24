@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session } from 'electron';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -56,7 +56,17 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   } : audio);
   registerVoice(voice, handle);
   const providerKeys = new MediaProviderCredentials(dataPath, safeStorage, smoke ? {} : undefined);
-  media = new MediaService(db, join(dataPath, 'media'), capturePage, undefined, undefined, providerKeys);
+  media = new MediaService(db, join(dataPath, 'media'),
+    (url, orientation, folder, demo, navigate) => capturePage(url, orientation, folder, demo, undefined, navigate), undefined,
+    smokeDirectory ? {
+      search: async (query) => query === 'smartphone' ? [{
+        id: 'smoke-smartphone', title: 'Smartphone footage fixture', page: 'https://commons.wikimedia.org/wiki/File:Smoke.webm',
+        download: 'https://upload.wikimedia.org/smoke.mp4', license: 'Fixture reuse license', attribution: 'Smoke fixture',
+      }] : [],
+      robots: async () => {},
+      response: async (url) => ({ status: 200, url, type: 'video/mp4',
+        bytes: readFileSync(process.env.Y4_MEDIA_SMOKE_CLIP ?? join(smokeDirectory, 'video-fixture.mp4')) }),
+    } : undefined, providerKeys);
   registerMedia(media, providerKeys, handle);
   registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
     url,
@@ -181,7 +191,7 @@ async function launch(): Promise<void> {
         button('Script Editor').click();
         await waitFor(() => button('Save draft'));
         const narrative = [...document.querySelectorAll('.script-section textarea')];
-        edit(narrative[0], 'Ma ogtahay waxa cusub?');
+        edit(narrative[0], 'Ma ogtahay waxa telefoonka ku cusub?');
         edit(narrative[1], 'Qodobkani wuxuu ka hadlayaa tijaabada muuqaalka.');
         edit(narrative[2], 'La wadaag asxaabtaada.');
         button('Save draft').click();
@@ -261,7 +271,15 @@ async function launch(): Promise<void> {
         await preview.play();
         await waitFor(() => preview.currentTime > 0.15);
         preview.pause();
-        return 'Phase 5 verified missing footage and coverage, playback and seek, rights gating, approval suggestions, manual reassignment, and portrait playback';
+        (await waitFor(() => button('Find footage for all scenes') && !button('Find footage for all scenes').disabled &&
+          button('Find footage for all scenes'), 'All-scenes search')).click();
+        (await waitFor(() => button('Select recommended clips'), 'Batch recommendations')).click();
+        (await waitFor(() => button('Approve selected and assign') && !button('Approve selected and assign').disabled &&
+          button('Approve selected and assign'), 'Batch approval')).click();
+        await waitFor(() => [...document.querySelectorAll('article')].some(node =>
+          node.textContent.includes('telefoonka') && node.querySelector('.scene-clips')?.textContent.includes('Smartphone footage fixture')),
+        'Automatically assigned batch footage');
+        return 'Phase 5 verified missing footage and coverage, playback and seek, rights gating, approval suggestions, manual reassignment, portrait playback, all-scenes discovery, and batch approval and assignment';
       })()
     `);
     console.log(playback);

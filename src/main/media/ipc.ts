@@ -2,7 +2,7 @@ import { dialog, shell } from 'electron';
 import { basename } from 'node:path';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import { footageProviders, mediaChannels, maxSceneClips, orientations, stockProviders } from '../../media-contracts.ts';
+import { footageProviders, mediaChannels, maxBatchReview, maxFootageGrants, maxSceneClips, orientations, stockProviders } from '../../media-contracts.ts';
 import { projectId, record } from '../validation.ts';
 import { bounded } from '../research/actions.ts';
 import { publicUrl } from '../research/public-web.ts';
@@ -69,6 +69,24 @@ export function registerMedia(media: MediaService, keys: MediaProviderCredential
     }
     return media.assign({ project: projectId(project), voice: projectId(voice), scene: index,
       assets: assets === null ? null : assets.map(projectId) });
+  });
+  handle(mediaChannels.findAll, (value) => {
+    const { project, voice, grants } = record(value);
+    if (!Array.isArray(grants) || grants.length > maxFootageGrants) throw new Error('Select valid official sources.');
+    return media.findAll(projectId(project), projectId(voice), grants.map((value) => {
+      const { sourceId, permission, allowPromo } = record(value);
+      if (typeof sourceId !== 'string' || !/^[a-f0-9]{64}$/.test(sourceId) || typeof allowPromo !== 'boolean') {
+        throw new Error('Select a valid official source.');
+      }
+      return { sourceId, permission: bounded(permission, 800, 'reuse permission').trim(), allowPromo };
+    }));
+  });
+  handle(mediaChannels.reviewBatch, (value) => {
+    const { project, voice, ids, approve } = record(value);
+    if (!Array.isArray(ids) || ids.length > maxBatchReview || typeof approve !== 'boolean') {
+      throw new Error('Select valid clips and a review decision.');
+    }
+    return media.reviewBatch(projectId(project), projectId(voice), ids.map(projectId), approve);
   });
   handle(mediaChannels.discover, (value) => {
     const input = record(value);

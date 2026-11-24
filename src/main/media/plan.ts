@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import { sections, wordCount } from '../../research-contracts.ts';
 import { maxSceneClips, type MediaAsset, type SceneClip, type SceneTiming } from '../../media-contracts.ts';
-import { englishVisuals, namedProducts, searchWords } from './search-terms.ts';
+import { englishVisuals, namedProducts, sceneProducts, searchWords } from './search-terms.ts';
 
 export function planScenes(script: ScriptVersion, duration: number): SceneTiming[] {
   const texts = sections.flatMap((key) => {
@@ -35,24 +35,37 @@ const generic = new Set(['background', 'abstract', 'demo', 'tutorial', 'clip', '
   'interface', 'recording', 'technology', 'software', 'stock', 'computer']);
 const terms = (text: string) => searchWords(text).filter((term) => !generic.has(term) && !/^\d+$/.test(term));
 
+export function sceneMatchScore(narration: string, evidenceText: string): number {
+  const products = sceneProducts(narration).map((name) => name.toLowerCase());
+  const explicitAI = /\b(?:ai|artificial intelligence|caqliga macmalka|garaadka macmalka|sirdoonka macmalka)\b/i.test(narration);
+  const ambiguousGemini = /\b(?:constellation|zodiac|horoscope|nasa|astronaut)\b/i;
+  if (products.some((name) => name.includes('gemini')) && ambiguousGemini.test(evidenceText) && !ambiguousGemini.test(narration)) return 0;
+  const suppliedProducts = namedProducts(evidenceText).map((name) => name.toLowerCase());
+  const words = new Set(terms(narration));
+  const evidence = new Set(searchWords(evidenceText));
+  const product = products.some((name) => {
+    const tokens = searchWords(name.replace(/^google /, ''));
+    return tokens.length > 0 && tokens.every((token) => evidence.has(token));
+  });
+  if (products.length && suppliedProducts.length && !product) return 0;
+  const suppliedVisuals = englishVisuals(evidenceText);
+  const visualMatches = englishVisuals(narration).filter((phrase) =>
+    (phrase !== 'artificial intelligence' || !products.length || explicitAI) &&
+    (suppliedVisuals.includes(phrase) || searchWords(phrase).every((word) => evidence.has(word))));
+  const overlap = terms(evidenceText).filter((word) => words.has(word)).length;
+  if (!product && !visualMatches.length && overlap < 2) return 0;
+  return (product ? 20 : 0) + visualMatches.reduce((sum, phrase) =>
+    sum + (phrase === 'artificial intelligence' ? 2 : 5), 0) + overlap;
+}
+
 export function suggestClips(scene: SceneTiming, assets: MediaAsset[]): SceneClip[] {
-  const products = namedProducts(scene.narration).map((name) => name.toLowerCase());
-  const visuals = englishVisuals(scene.narration);
-  const narration = new Set(terms(scene.narration));
   const candidates = assets.flatMap((asset) => {
     if (!eligibleClip(asset)) return [];
-    const text = [asset.title, asset.description].filter(Boolean).join(' ');
-    const assetProducts = namedProducts(text).map((name) => name.toLowerCase());
-    const evidence = new Set(searchWords(text));
-    const product = products.some((name) => assetProducts.some((candidate) =>
-      name === candidate || name === 'google ' + candidate || candidate === 'google ' + name));
-    const visualMatches = visuals.filter((phrase) => searchWords(phrase).every((word) => evidence.has(word)));
-    const overlap = terms(text).filter((word) => narration.has(word)).length;
-    // A scene search can rank a match higher, but broad search fallbacks cannot establish relevance.
-    if (!product && ((products.length && assetProducts.length) || (!visualMatches.length && overlap < 2))) return [];
-    const score = (product ? 20 : 0) + visualMatches.reduce((sum, phrase) =>
-      sum + (phrase === 'artificial intelligence' ? 2 : 5), 0) + overlap +
-      (asset.sceneTargets?.includes(sceneKey(scene)) ? 3 : 0);
+    const relevance = sceneMatchScore(scene.narration, [asset.title, asset.description].filter(Boolean).join(' '));
+    if (!relevance) return [];
+    const priority = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' ? 60 :
+      asset.footageKind === 'product-demo' ? 40 : asset.footageKind === 'product-related' ? 15 : 0;
+    const score = relevance + priority + (asset.sceneTargets?.includes(sceneKey(scene)) ? 3 : 0);
     return [{ asset, score }];
   }).sort((a, b) => b.score - a.score || b.asset.duration - a.asset.duration || a.asset.id.localeCompare(b.asset.id));
   let remaining = scene.end - scene.start;

@@ -7,16 +7,17 @@ import { publicUrl } from '../research/public-web.ts';
 import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
 import { approvedVersion } from '../voice/service.ts';
-import { maxSceneClips, stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
-import type { FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaState, Orientation, SceneAssignment, SceneClip, SceneTiming } from '../../media-contracts.ts';
+import { maxBatchReview, maxSceneClips, stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
+import type { FootageBatch, FootageGrant, FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaState, OfficialFootageSource, Orientation, SceneAssignment, SceneClip, SceneTiming } from '../../media-contracts.ts';
 import { eligibleClip, fitClips, planScenes, sceneKey, suggestClips } from './plan.ts';
 import { prepareVideo } from './video.ts';
 import { hostname, MediaHttpError, mediaRobots, publicResponse, type StockQuota } from './network.ts';
 import { commonsTerms, findCommons } from './discovery.ts';
 import { ProviderCooldown, requestWithCooldown, type Cooldown } from './throttle.ts';
 import { findStock, mediaProvider, type StockSearch } from './stock.ts';
-import { footageQueries, type FootageQuery } from './search-terms.ts';
+import { footageQueries, sceneFootageQueries, type FootageQuery } from './search-terms.ts';
 import { rankFootage, type ProviderResults } from './search-results.ts';
+import { directVideoExtensions, officialFootageSources, promotionalLink, stageSearchCandidates } from './automation.ts';
 import type { MediaProviderCredentials } from './provider-credentials.ts';
 
 const commons = 'Wikimedia Commons';
@@ -36,15 +37,16 @@ const describe = (error: unknown) => connectionError(error) ? 'The connection fa
   error instanceof Error ? error.message : 'The operation failed.';
 
 type SavedScene = SceneTiming & { clips?: SceneClip[]; mode?: 'automatic' | 'manual' };
-type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description'>;
-type Recorder = (url: string, orientation: Orientation, folder: string, demo: string) => Promise<{ path: string; title: string }>;
+type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource'>;
+type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean) => Promise<{ path: string; title: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
 const accepted = /^video\/(?:mp4|quicktime|webm|x-matroska)$/;
-const supportedExtensions = ['.mp4', '.mov', '.webm', '.mkv'];
+const supportedExtensions = directVideoExtensions;
 
 export class MediaService {
   private busy = false;
+  private batch: { project: string; progress: MediaProgress } | null = null;
   private readonly activeProviders = new Set<string>();
   private transfer: { project: string; progress: MediaProgress } | null = null;
   private readonly cache: ResearchData;
@@ -73,13 +75,28 @@ export class MediaService {
       ? JSON.parse(plan.payload) as SavedScene[] : null;
   }
 
+  private atomic<T>(write: () => T): T {
+    this.db.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = write();
+      this.db.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   private savePlan(project: string, voice: string, scenes: SavedScene[]) {
     this.db.db.prepare(`INSERT INTO media_plans VALUES (?,?,?) ON CONFLICT(project)
       DO UPDATE SET voice=excluded.voice,payload=excluded.payload`).run(project, voice, JSON.stringify(scenes));
   }
 
-  private available(asset: MediaAsset) {
-    if (!eligibleClip(asset)) return false;
+  private available(asset: MediaAsset): boolean {
+    return eligibleClip(asset) && this.playable(asset);
+  }
+
+  private playable(asset: MediaAsset) {
     try {
       this.previewFile(asset.id);
       return true;
@@ -105,16 +122,31 @@ export class MediaService {
       return { ...timing, clips: current, suggestions, mode: mode ?? 'automatic' as const,
         covered: current.reduce((sum, clip) => sum + clip.duration, 0) };
     });
-    return { assets, scenes, assignable: [...available], voiceDuration: approved?.duration ?? null, ready: !!approved, voice: approved?.voice ?? null };
+    const pending = assets.filter((asset) => asset.status === 'pending' && asset.batchTargets?.length && this.playable(asset));
+    const review = new Map<string, number[]>();
+    const pendingIds = new Set(pending.map(({ id }) => id));
+    const scenesPending = scenes.filter(({ mode }) => mode !== 'manual').map((scene) => {
+      const key = sceneKey(scene);
+      const clips = suggestClips(scene, [...eligible, ...pending.filter(({ batchTargets }) =>
+        batchTargets?.includes(key)).map((asset) => ({ ...asset, status: 'approved' as const }))]);
+      for (const { assetId } of clips.filter(({ assetId }) => pendingIds.has(assetId))) {
+        review.set(assetId, [...(review.get(assetId) ?? []), scene.index]);
+      }
+      return { index: scene.index, covered: clips.reduce((sum, clip) => sum + clip.duration, 0) };
+    });
+    return { assets, scenes, assignable: [...available], voiceDuration: approved?.duration ?? null, ready: !!approved,
+      voice: approved?.voice ?? null, scenesPending, reviewClips: [...review].map(([id, indices]) => ({ id, scenes: indices })),
+      officialSources: approved ? officialFootageSources(scenes.length ? scenes : planScenes(approved.script, approved.duration),
+        this.cache.reports(project)) : [] };
   }
 
   plan(project: string): MediaState {
     this.db.open(project);
     const approved = this.approved(project);
     if (!approved) throw new Error('Approve the current script and its voiceover before planning scenes.');
-    const { assets, scenes } = this.state(project);
+    const { assets, assignable, scenes } = this.state(project);
     const current = new Map(scenes.map((scene) => [sceneKey(scene), scene]));
-    const eligible = assets.filter((asset) => this.available(asset));
+    const eligible = assets.filter(({ id }) => assignable.includes(id));
     this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration).map((timing) => {
       const prior = current.get(sceneKey(timing));
       return prior?.mode === 'manual' ? { ...timing, clips: prior.clips, mode: prior.mode } :
@@ -139,12 +171,193 @@ export class MediaService {
       target.clips = fitClips(target, selected);
       target.mode = 'manual';
     } else {
-      target.clips = suggestClips(target, this.state(project).assets.filter((asset) => this.available(asset)));
+      const { assets, assignable } = this.state(project);
+      target.clips = suggestClips(target, assets.filter(({ id }) => assignable.includes(id)));
       target.mode = 'automatic';
     }
     this.savePlan(project, voice, plan);
     return this.state(project);
   }
+  private checkBatchVoice(project: string, voice: string) {
+    const approved = this.approved(project);
+    if (approved?.voice !== voice) throw new Error('The approved narration changed. Run footage discovery again.');
+    return approved;
+  }
+
+  private assertAcquisitionIdle() {
+    if (this.busy || this.transfer || this.batch) throw new Error('Wait for the current footage operation to finish.');
+  }
+
+  async findAll(project: string, voice: string, grants: FootageGrant[]): Promise<FootageBatch> {
+    this.assertAcquisitionIdle();
+    const approved = this.checkBatchVoice(project, voice);
+    const offered = this.state(project).officialSources;
+    const authorized = grants.map((grant) => {
+      const source = offered.find(({ id }) => id === grant.sourceId);
+      if (!source || !grant.permission.trim()) throw new Error('Confirm reuse permission for each selected official source.');
+      return { grant, source };
+    });
+    if (new Set(grants.map(({ sourceId }) => sourceId)).size !== grants.length) throw new Error('Select each source once.');
+    if (!this.savedPlan(project, voice)) this.savePlan(project, voice, planScenes(approved.script, approved.duration));
+    const { title } = this.db.open(project);
+    const providers: FootageProvider[] = [commons, ...(['Pixabay', 'Pexels'] as const).filter((provider) => this.providerEnabled(provider))];
+    const unavailable = new Map<FootageProvider, string>();
+    const downloaded = new Map<string, MediaAsset | null>();
+    const report: FootageBatch['scenes'] = [];
+    let searches = 36;
+    let acquisitions = 16;
+    const update: Progress = (message, received = 0, total = null) => {
+      this.batch = { project, progress: { message, received, total } };
+    };
+    update('Preparing English visual searches…');
+    try {
+      for (const scene of this.state(project).scenes) {
+        this.checkBatchVoice(project, voice);
+        const queries = sceneFootageQueries(scene.narration, title);
+        const notes: string[] = [];
+        report.push({ index: scene.index, keywords: queries.map(({ text }) => text), notes });
+        if (scene.mode === 'manual') {
+          notes.push('Manual footage choices were kept.');
+          continue;
+        }
+        const length = scene.end - scene.start;
+        let sceneAttempts = 6;
+        const canAcquire = () => acquisitions > 0 && sceneAttempts > 0;
+        const reserveAcquisition = () => {
+          acquisitions--;
+          sceneAttempts--;
+        };
+        const coverage = () => this.state(project).scenesPending.find(({ index }) => index === scene.index)?.covered ?? 0;
+        let covered = coverage();
+        const full = () => length - covered <= 0.000001;
+        const saveTarget = (asset: MediaAsset) => {
+          this.checkBatchVoice(project, voice);
+          if (asset.status === 'rejected') return;
+          this.targetScene(asset, sceneKey(scene), true);
+          covered = coverage();
+        };
+        for (const { grant, source } of authorized.filter(({ source }) => source.scenes.includes(scene.index))) {
+          if (!canAcquire()) break;
+          const key = 'official:' + source.id;
+          if (!downloaded.has(key)) {
+            reserveAcquisition();
+            try {
+              update(`Preparing authorized footage for scene ${scene.index + 1}…`);
+              const asset = await this.acquireOfficial(project, source, grant, update, notes);
+              downloaded.set(key, asset);
+            } catch (error) {
+              downloaded.set(key, null);
+              notes.push(`${source.title}: ${describe(error)}`);
+            }
+          }
+          const asset = downloaded.get(key);
+          if (asset) saveTarget(asset);
+          if (full()) break;
+        }
+
+        const tried = new Set<string>();
+        const stage = async (candidate: MediaCandidate) => {
+          if (tried.has(candidate.id) || full()) return;
+          tried.add(candidate.id);
+          if (!downloaded.has(candidate.id)) {
+            if (!canAcquire()) return;
+            reserveAcquisition();
+            try {
+              this.checkBatchVoice(project, voice);
+              downloaded.set(candidate.id, await this.fetchClip(project, candidate, null, '', '',
+                (message, received, total) => update(`Scene ${scene.index + 1} · ${message}`, received, total), undefined, true));
+            } catch (error) {
+              downloaded.set(candidate.id, null);
+              notes.push(`${candidate.provider ?? commons}: ${describe(error)}`);
+            }
+          }
+          const asset = downloaded.get(candidate.id);
+          if (asset) saveTarget(asset);
+        };
+
+        await stageSearchCandidates({ narration: scene.narration, queries, providers,
+          canStage: () => !full() && canAcquire(),
+          search: async (query, provider) => {
+            this.checkBatchVoice(project, voice);
+            if (unavailable.has(provider) || searches <= 0) return [];
+            update(`Scene ${scene.index + 1} · Searching ${provider} for “${query.text}”…`);
+            searches--;
+            try { return (await this.searchProvider(provider, query, length)).items; }
+            catch (error) {
+              unavailable.set(provider, describe(error));
+              return [];
+            }
+          }, stage });
+        if (!full()) {
+          if (!queries.length) notes.push('No scene-specific English visual terms were identified.');
+          if (queries.length && providers.length === 1) notes.push('Pixabay and Pexels are unavailable without configured free API keys.');
+          if (!canAcquire() || searches <= 0) notes.push('This run reached its search or download limit.');
+          for (const [provider, message] of unavailable) notes.push(`${provider}: ${message}`);
+          notes.push(`${Math.max(0, length - covered).toFixed(2)} s still need relevant moving footage.`);
+        }
+      }
+      this.checkBatchVoice(project, voice);
+      return { state: this.applyAutomaticAssignments(project, voice), scenes: report };
+    } finally { this.batch = null; }
+  }
+
+  private async acquireOfficial(project: string, source: OfficialFootageSource, grant: FootageGrant, update: Progress, notes: string[]) {
+    const target = publicUrl(source.url);
+    if (grant.allowPromo) {
+      try {
+        const direct = supportedExtensions.includes(extname(target.pathname).toLowerCase()) ? target : await (async () => {
+          await this.network.robots(target);
+          const response = await this.providerRequest(hostname(target), () =>
+            this.network.response(target.href, 1024 * 1024, (next) => next.origin === target.origin,
+              (type) => type === 'text/html'), undefined, false);
+          return promotionalLink(publicUrl(response.url), response.bytes.toString('utf8'));
+        })();
+        if (direct) return await this.fetchClip(project, undefined, direct.href, source.title, grant.permission, update,
+          { source: source.url, title: source.title, kind: 'download', rights: 'user-authorized', downloadSource: direct.href,
+            license: grant.permission, footageKind: 'authorized-promo' }, true);
+      } catch (error) {
+        if (error instanceof ProviderCooldown) throw error;
+        notes.push(`Promotional video from ${source.title}: ${describe(error)}`);
+      }
+    }
+    if (supportedExtensions.includes(extname(target.pathname).toLowerCase())) throw new Error('Authorize promotional downloads for this video source.');
+    const existing = this.state(project).assets.find((asset) => asset.source === source.url &&
+      asset.footageKind === 'official-recording' && asset.license === grant.permission && this.playable(asset));
+    if (existing) return existing;
+    update(`Recording ${source.title} in sandboxed Chrome…`);
+    return this.acquire(project, { title: source.title, source: source.url, kind: 'recording', rights: 'user-authorized',
+      license: grant.permission, footageKind: 'official-recording' },
+    async (folder) => (await this.recorder(source.url, 'landscape', folder, '', true)).path, true);
+  }
+
+  private applyAutomaticAssignments(project: string, voice: string): MediaState {
+    const plan = this.savedPlan(project, voice);
+    if (!plan) throw new Error('Plan scenes for this narration first.');
+    const { assets, assignable } = this.state(project);
+    const eligible = assets.filter(({ id }) => assignable.includes(id));
+    this.savePlan(project, voice, plan.map((scene) => scene.mode === 'manual' ? scene :
+      { ...scene, clips: suggestClips(scene, eligible), mode: 'automatic' }));
+    return this.state(project);
+  }
+
+  reviewBatch(project: string, voice: string, ids: string[], approve: boolean): MediaState {
+    this.assertAcquisitionIdle();
+    this.checkBatchVoice(project, voice);
+    if (!ids.length || ids.length > maxBatchReview || ids.length !== new Set(ids).size) throw new Error('Select distinct clips to review.');
+    const state = this.state(project);
+    const requested = new Set(state.reviewClips.map(({ id }) => id));
+    const assets = ids.map((id) => this.asset(id));
+    if (assets.some((asset) => asset.project !== project || !requested.has(asset.id) ||
+        asset.status !== 'pending' || asset.rights === 'unverified' || !this.playable(asset))) {
+      throw new Error('Review only available recommendations with documented reuse rights.');
+    }
+    return this.atomic(() => {
+      const statement = this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?');
+      for (const asset of assets) statement.run(JSON.stringify({ ...asset, status: approve ? 'approved' : 'rejected' }), asset.id);
+      return approve ? this.applyAutomaticAssignments(project, voice) : this.state(project);
+    });
+  }
+
   private discoveryKeys(project: string) {
     const { title, category } = this.db.open(project);
     const scenes = this.state(project).scenes;
@@ -304,9 +517,10 @@ export class MediaService {
     return lookup;
   }
   progress(project: string) {
-    return this.transfer?.project === project ? this.transfer.progress : null;
+    return this.batch?.project === project ? this.batch.progress : this.transfer?.project === project ? this.transfer.progress : null;
   }
   importVideo(project: string, selected: string, title: string, source: string | null, permission: string) {
+    this.assertAcquisitionIdle();
     const extension = extname(selected).toLowerCase();
     if (!supportedExtensions.includes(extension)) throw new Error('Choose an MP4, MOV, MKV, or WebM video.');
     return this.acquire(project, { title, source, kind: 'local', rights: permission ? 'user-authorized' : 'unverified', license: permission },
@@ -319,7 +533,7 @@ export class MediaService {
       });
   }
   async download(project: string, candidateId: string | null, url: string | null, title: string, permission: string, scene?: number, keywords = '') {
-    if (this.busy || this.transfer) throw new Error('Wait for the current recording, download or media import to finish.');
+    this.assertAcquisitionIdle();
     let context: DiscoveryContext | undefined;
     let clip: MediaCandidate | undefined;
     if (candidateId) {
@@ -332,7 +546,7 @@ export class MediaService {
     };
     update('Preparing video download…');
     try {
-      return this.targetScene(await this.fetchClip(project, clip, url, title, permission, update), context);
+      return this.targetScene(await this.fetchClip(project, clip, url, title, permission, update), context?.sceneTarget);
     } catch (error) {
       const failure = `${clip?.provider ?? (clip ? commons : 'Video download')}: ${describe(error)}`;
       if (!context || !clip || !mayFallback(error)) throw new Error(failure);
@@ -352,23 +566,25 @@ export class MediaService {
         }
         try {
           return this.targetScene(await this.fetchClip(project, replacement, null, '', '', (message, received, total) =>
-            update(`Trying an alternative after ${failure} ${message}`, received, total)), context);
+            update(`Trying an alternative after ${failure} ${message}`, received, total)), context.sceneTarget);
         } catch (fallbackError) { notes.push(`${provider}: ${describe(fallbackError)}`); }
       }
       if (!this.enabledStock().length) notes.push('Configure a free Pexels or Pixabay API key to enable fallback.');
       throw new Error(notes.join(' '));
     } finally { this.transfer = null; }
   }
-  private targetScene(asset: MediaAsset, context: DiscoveryContext | undefined) {
-    const target = context?.sceneTarget;
-    if (target && !asset.sceneTargets?.includes(target)) {
-      asset.sceneTargets = [...(asset.sceneTargets ?? []), target].slice(-16);
-      this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?').run(JSON.stringify(asset), asset.id);
+  private targetScene(asset: MediaAsset, target: string | undefined, batch = false) {
+    if (target) {
+      const field = batch ? 'batchTargets' : 'sceneTargets';
+      if (!asset[field]?.includes(target)) {
+        asset[field] = [...(asset[field] ?? []), target].slice(-16);
+        this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?').run(JSON.stringify(asset), asset.id);
+      }
     }
     return asset;
   }
   private async fetchClip(project: string, clip: MediaCandidate | undefined, url: string | null, title: string,
-    permission: string, update: Progress) {
+    permission: string, update: Progress, override?: MediaOrigin, batch = false) {
     const target = publicUrl(clip?.download ?? url ?? '');
     if (!clip && (!permission || !supportedExtensions.includes(extname(target.pathname).toLowerCase()))) {
       throw new Error('Enter a direct public video URL and record permission to download and reuse it. Watch pages, manifests and protected streams are unsupported.');
@@ -380,7 +596,7 @@ export class MediaService {
     const stock = stockLicense(clip?.provider);
     if (stock && (hostname(target) !== (clip?.provider === 'Pexels' ? 'videos.pexels.com' : 'cdn.pixabay.com') ||
         target.search || !/\.mp4$/i.test(target.pathname))) throw new Error('Invalid stock video rendition.');
-    const meta = { provider: clip?.provider, footageKind: clip?.footageKind, description: clip?.description, title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download' as const,
+    const meta = override ?? { provider: clip?.provider, footageKind: clip?.footageKind, description: clip?.description, title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download' as const,
       rights: stockLicense(clip?.provider) ? 'provider-license' as const : clip ? 'open-license' as const : 'user-authorized' as const,
       license: clip ? `${clip.license} · ${clip.attribution}` : permission };
     const cacheKey = 'media-file:' + createHash('sha256').update(JSON.stringify([project, target.href,
@@ -410,11 +626,12 @@ export class MediaService {
       const path = join(folder, 'source.video');
       await writeFile(path, response.bytes, { mode: 0o600, flag: 'wx' });
       return path;
-    });
+    }, batch);
     this.cache.cache(cacheKey, asset.id, Date.now());
     return asset;
   }
   record(project: string, url: string, orientation: Orientation, permission: string, demo: string) {
+    this.assertAcquisitionIdle();
     url = publicUrl(url).href;
     return this.acquire(project, { title: '', source: url, kind: 'recording', rights: permission ? 'user-authorized' : 'unverified', license: permission },
       async (folder, meta) => {
@@ -424,6 +641,7 @@ export class MediaService {
       });
   }
   review(project: string, id: string, approve: boolean, permission: string): MediaAsset {
+    if (this.batch) throw new Error('Wait for the footage search to finish.');
     const asset = this.asset(id);
     if (asset.project !== project) throw new Error('Media is outside the selected project.');
     if (permission && asset.rights === 'unverified') {
@@ -434,23 +652,20 @@ export class MediaService {
     if (approve) this.preview(id);
     asset.status = approve ? 'approved' : 'rejected';
     const approved = this.approved(project);
-    this.db.db.exec('BEGIN IMMEDIATE');
-    try {
+    this.atomic(() => {
       this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?').run(JSON.stringify(asset), id);
       if (approved) {
         const plan = this.savedPlan(project, approved.voice);
         if (approve && !plan) {
           this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration));
+        } else if (approve && plan && asset.batchTargets?.some((key) => plan.some((scene) => sceneKey(scene) === key))) {
+          this.applyAutomaticAssignments(project, approved.voice);
         } else if (!approve && plan?.some(({ clips }) => clips?.some(({ assetId }) => assetId === id))) {
           for (const scene of plan) scene.clips = scene.clips?.filter(({ assetId }) => assetId !== id);
           this.savePlan(project, approved.voice, plan);
         }
       }
-      this.db.db.exec('COMMIT');
-    } catch (error) {
-      this.db.db.exec('ROLLBACK');
-      throw error;
-    }
+    });
     return asset;
   }
   preview(id: string) {
@@ -471,12 +686,13 @@ export class MediaService {
     return JSON.parse(row.payload) as MediaAsset;
   }
   private sameDownload(asset: MediaAsset, meta: MediaOrigin): boolean {
-    return asset.kind === 'download' && asset.source === meta.source && asset.rights === meta.rights && asset.license === meta.license;
+    return asset.kind === 'download' && asset.source === meta.source && asset.rights === meta.rights && asset.license === meta.license && (meta.footageKind !== 'authorized-promo' ||
+        (asset.footageKind === meta.footageKind && asset.downloadSource === meta.downloadSource));
   }
   private async acquire(project: string, meta: MediaOrigin,
-    stage: (folder: string, meta: Pick<MediaAsset, 'title'>) => Promise<string>) {
+    stage: (folder: string, meta: Pick<MediaAsset, 'title'>) => Promise<string>, batch = false) {
     this.db.open(project);
-    if (this.busy || (this.transfer && meta.kind !== 'download')) throw new Error('Wait for the current media operation to finish.');
+    if (this.busy || (this.batch && !batch) || (this.transfer && meta.kind !== 'download')) throw new Error('Wait for the current media operation to finish.');
     this.busy = true;
     let folder: string | undefined;
     let published: string | undefined;
@@ -496,9 +712,15 @@ export class MediaService {
       const duplicate = lookup.get(project, digest);
       if (typeof duplicate?.payload === 'string') {
         const existing = JSON.parse(duplicate.payload) as MediaAsset;
-        if (meta.kind !== 'download' || this.sameDownload(existing, meta)) return existing;
+        const officialRecording = meta.footageKind === 'official-recording';
+        if (meta.kind === 'download' ? this.sameDownload(existing, meta) :
+          !officialRecording || (existing.footageKind === meta.footageKind && existing.source === meta.source && existing.license === meta.license)) {
+          return existing;
+        }
         // Identical bytes can have distinct provenance. Keep both review records.
-        digest = createHash('sha256').update(JSON.stringify([digest, meta.source, meta.rights, meta.license])).digest('hex');
+        const provenance = [digest, meta.source, meta.rights, meta.license];
+        if (officialRecording || meta.footageKind === 'authorized-promo') provenance.push(meta.footageKind ?? null, meta.downloadSource ?? null);
+        digest = createHash('sha256').update(JSON.stringify(provenance)).digest('hex');
         const authorized = lookup.get(project, digest);
         if (typeof authorized?.payload === 'string') return JSON.parse(authorized.payload) as MediaAsset;
       }

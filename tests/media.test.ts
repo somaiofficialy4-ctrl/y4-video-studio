@@ -21,7 +21,7 @@ import { capturePage } from '../src/main/media/record.ts';
 import { findStock, readStock } from '../src/main/media/stock.ts';
 import { MediaProviderCredentials } from '../src/main/media/provider-credentials.ts';
 import { publicResponse } from '../src/main/media/network.ts';
-import { footageQueries } from '../src/main/media/search-terms.ts';
+import { footageQueries, sceneFootageQueries } from '../src/main/media/search-terms.ts';
 import { rankFootage } from '../src/main/media/search-results.ts';
 import { suggestClips, sceneKey } from '../src/main/media/plan.ts';
 
@@ -184,19 +184,29 @@ test('sandboxed Chrome captures a loaded page in native Full HD at 30 FPS', {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const markup = `<!doctype html><title>Native capture fixture</title>
     <link rel="stylesheet" href="/demo.css">
+    <a href="https://elsewhere.example/demo">External demo</a><a href="/account/demo">Private demo</a>
+    <a href="/restricted/demo">Robots-restricted demo</a><a href="/demo">Public demo</a>
     ${Array.from({ length: 10 }, (_, i) => `<section style="background:hsl(${120 + i * 35} 85% 45%)">
       <h1>Section ${i + 1}</h1><p>Readable material for the scrolling website recording fixture.</p></section>`).join('')}`;
+  const visited: string[] = [];
   const transport = {
-    robots: async () => {},
-    response: async (url: string) => ({
-      url, status: 200, csp: undefined, type: url.endsWith('.css') ? 'text/css' : 'text/html',
-      bytes: Buffer.from(url.endsWith('.css') ? 'body{margin:0}section{height:90vh;padding:20px}' : markup),
-    }),
+    robots: async (target: URL) => {
+      if (target.pathname === '/restricted/demo') throw new Error('Disallowed by robots fixture');
+    },
+    response: async (url: string) => {
+      visited.push(url);
+      return {
+        url, status: 200, csp: undefined, type: url.endsWith('.css') ? 'text/css' : 'text/html',
+        bytes: Buffer.from(url.endsWith('.css') ? 'body{margin:0}section{height:90vh;padding:20px}' : markup),
+      };
+    },
   };
   for (const [orientation, width, height] of [['landscape', 1920, 1080], ['portrait', 1080, 1920]] as const) {
     const folder = join(dir, orientation);
     mkdirSync(folder);
-    const result = await capturePage('https://fixture.org/', orientation, folder, '', transport);
+    const result = await capturePage('https://fixture.org/', orientation, folder, '', transport, orientation === 'portrait');
+    assert.equal(visited.includes('https://fixture.org/demo'), orientation === 'portrait');
+    assert.ok(!visited.some((url) => url.includes('elsewhere.example') || url.includes('/account/') || url.includes('/restricted/')));
     const { stdout } = await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
       'stream=width,height,avg_frame_rate,nb_frames', '-of', 'json', result.path]);
     const [stream] = JSON.parse(stdout).streams;
@@ -512,4 +522,117 @@ test('local scene matching combines shorter relevant stock clips and ignores unr
     duration: 4, license: asset.license, attribution: 'Fixture' };
   assert.equal(rankFootage({ items: [candidate], received: 1, rejected: {} },
     { text: 'smartphone', kind: 'broader' }, 19).items[0]?.id, 'short');
+});
+
+test('all-scenes discovery stages relevant footage, honors source permission, and assigns an approved batch', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'y4-footage-batch-'));
+  const db = new StudioDatabase(':memory:');
+  t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
+  const project = db.create({ title: 'Google Gemini and microphone', category: 'AI', notes: '' });
+  const ai = new AiService(db, { read: () => '', exists: () => false, secure: () => false }, {
+    models: async () => [], stream: async function* () { throw new Error('Unexpected Gemini request'); },
+  });
+  const scripts = new ScriptEngine(db, new ResearchData(db.db), ai);
+  const voice = new VoiceService(db, join(directory, 'voice'), {
+    check: async () => ({ voice: muuse, available: true, ffmpeg: true, ffprobe: true, message: 'fixture' }),
+    synthesize: async (_input, output) => { writeFileSync(output, 'audio'); },
+    process: async (_input, wav, mp3) => { writeFileSync(wav, 'audio'); writeFileSync(mp3, 'audio'); return 12; },
+  });
+  scripts.save(project.id, 0, { narration: { hook: 'Ma ogtahay Google Gemini?', body: 'Codka dabiiciga ahi wuu shaqaynayaa.',
+    close: 'La wadaag asxaabta.' }, onScreen: 'Y4 Follow Me', citations: { hook: [], body: [], close: [] } });
+  const revision = scripts.review(project.id, 1, 'approved').revision;
+  const take = await voice.generate(project.id, revision, false);
+  voice.review(project.id, take.id, 'approved');
+  const recordings: string[] = [];
+  const requests: string[] = [];
+  const media = new MediaService(db, join(directory, 'clips'), async (url, format, folder, _demo, navigate) => {
+    assert.equal(format, 'landscape');
+    assert.equal(navigate, true);
+    recordings.push(url);
+    const path = join(folder, 'record.mp4');
+    writeFileSync(path, 'recording');
+    return { path, title: 'Fixture' };
+  }, async (source, preview) => {
+    const value = readFileSync(source, 'utf8');
+    writeFileSync(preview, 'preview');
+    return { duration: value.includes('promo') ? 2 : 3, width: 1280, height: 720, codec: 'h264' };
+  }, {
+    search: async () => { throw new HttpRateLimit('120'); },
+    robots: async () => {},
+    response: async (url, _limit, allow, mime) => {
+      assert.ok(allow(new URL(url)));
+      requests.push(url);
+      if (url.includes('/products/gemini/')) {
+        assert.ok(mime?.('text/html'));
+        return { url, status: 200, type: 'text/html', bytes: Buffer.from(
+          '<a download href="https://other.example/cross.mp4">Promo</a><a download href="/promo.mp4">Download promotional trailer</a>') };
+      }
+      assert.ok(mime?.('video/mp4'));
+      return { url, status: 200, type: 'video/mp4', bytes: Buffer.from(url) };
+    },
+    enabled: () => true,
+    stock: async (provider, query) => {
+      requests.push(`${provider}:${query}`);
+      const pixel = provider === 'Pixabay';
+      const title = query === 'Google Gemini' && pixel ? 'Google Gemini screen recording tutorial' :
+        query === 'microphone recording' ? 'Microphone narration studio' : '';
+      const page = pixel ? 'https://pixabay.com/videos/id-125/' : 'https://www.pexels.com/video/studio-123/';
+      const download = pixel ? 'https://cdn.pixabay.com/video/1/' + query.replaceAll(' ', '-') + '.mp4' :
+        'https://videos.pexels.com/video-files/studio.mp4';
+      const items = title ? [{ id: provider + query, title, page, download, license: 'Fixture license',
+        attribution: 'Fixture producer', provider, duration: 3 }] : [];
+      return { items, received: items.length, rejected: {} };
+    },
+  });
+  const choices = media.state(project.id).officialSources;
+  assert.ok(choices.length >= 2);
+  await assert.rejects(media.findAll(project.id, take.id, [{ sourceId: choices[0].id, permission: '', allowPromo: false }]), /Confirm/);
+  await assert.rejects(media.findAll(project.id, randomUUID(), []), /narration changed/);
+
+  const discovering = media.findAll(project.id, take.id, []);
+  await assert.rejects(media.findAll(project.id, take.id, []), /Wait for/);
+  const discovered = await discovering;
+  assert.equal(recordings.length, 0);
+  assert.ok(requests.includes('Pixabay:Google Gemini demo'));
+  assert.ok(requests.includes('Pexels:microphone recording'));
+  assert.ok(discovered.scenes[2].notes.some((note) => /still need/.test(note)));
+  assert.deepEqual(discovered.state.scenes.map(({ covered }) => covered), [0, 0, 0]);
+  assert.equal(discovered.state.assets.length, 3);
+  assert.ok(discovered.state.assets.every(({ status }) => status === 'pending'));
+  const demo = discovered.state.assets.find(({ footageKind }) => footageKind === 'product-demo');
+  assert.ok(demo);
+  assert.ok(discovered.state.assets.some(({ footageKind }) => footageKind === 'stock'));
+  const calls = requests.length;
+  await media.findAll(project.id, take.id, []);
+  assert.equal(requests.length, calls, 'Repeated search and acquisition use persisted provider and file caches');
+  const rejected = media.reviewBatch(project.id, take.id, [demo.id], false);
+  assert.equal(rejected.assets.find(({ id }) => id === demo.id)?.status, 'rejected');
+
+  const authorized = await media.findAll(project.id, take.id, choices.map(({ id, url }) => ({
+    sourceId: id, permission: 'Publisher permission and attribution fixture', allowPromo: url.includes('/products/gemini/'),
+  })));
+  assert.equal(recordings.length, 1);
+  assert.ok(requests.includes('https://blog.google/promo.mp4'));
+  assert.ok(!requests.some((request) => request.includes('other.example')));
+  const staged = authorized.state.reviewClips.map(({ id }) => id);
+  assert.equal(staged.length, 4);
+  assert.throws(() => media.reviewBatch(project.id, take.id, [...staged, demo.id], true), /recommendations/);
+  assert.ok(staged.every((id) => media.state(project.id).assets.find((asset) => asset.id === id)?.status === 'pending'));
+  const final = media.reviewBatch(project.id, take.id, staged, true);
+  assert.ok(final.scenes.slice(0, 2).every((scene) => Math.abs(scene.covered - (scene.end - scene.start)) < 0.000001));
+  assert.equal(final.scenes[2].clips.length, 0);
+  assert.equal(final.reviewClips.length, 0);
+  assert.equal(final.scenes[0].clips.length, 2);
+  assert.deepEqual(final.scenes[0].clips.map(({ assetId }) => final.assets.find(({ id }) => assetId === id)?.footageKind).sort(),
+    ['authorized-promo', 'official-recording']);
+  assert.deepEqual(final.scenes[0].clips[0].framing, { landscape: 'cover', portrait: 'contain' });
+  assert.equal(final.scenes[1].clips.length, 2);
+  assert.deepEqual(media.state(project.id).scenes, final.scenes);
+  media.assign({ project: project.id, voice: take.id, scene: 1, assets: [] });
+  const manual = (await media.findAll(project.id, take.id, [])).state.scenes[1];
+  assert.equal(manual.mode, 'manual');
+  assert.equal(manual.clips.length, 0);
+  assert.deepEqual(suggestClips({ index: 0, start: 0, end: 4, narration: 'Ma ogtahay Gemini?' },
+    [{ ...final.assets[0], title: 'Gemini constellation tour' }, { ...final.assets[0], title: 'Artificial intelligence abstract' }]), []);
+  assert.deepEqual(sceneFootageQueries('La wadaag asxaabta.', 'Google Gemini'), []);
 });

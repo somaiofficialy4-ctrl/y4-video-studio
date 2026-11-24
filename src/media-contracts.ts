@@ -8,7 +8,7 @@ export interface MediaProviderStatus {
 }
 export type FootageProvider = typeof footageProviders[number];
 export type Rights = 'unverified' | 'user-authorized' | 'open-license' | 'provider-license';
-export type FootageKind = 'product-demo' | 'product-related' | 'stock';
+export type FootageKind = 'product-demo' | 'product-related' | 'stock' | 'official-recording' | 'authorized-promo';
 export interface MediaSearchAttempt {
   provider: FootageProvider; query: string; tier: 'exact' | 'broader' | 'manual';
   status: 'searched' | 'cached' | 'unavailable'; received: number; accepted: number;
@@ -20,7 +20,7 @@ export interface MediaDiscovery {
 export interface MediaAsset {
   id: string; project: string; title: string; source: string | null;
   kind: 'local' | 'download' | 'recording'; rights: Rights; license: string; provider?: FootageProvider;
-  footageKind?: FootageKind; sceneTargets?: string[]; description?: string;
+  footageKind?: FootageKind; sceneTargets?: string[]; batchTargets?: string[]; description?: string; downloadSource?: string;
   status: 'pending' | 'approved' | 'rejected'; duration: number; width: number; height: number; codec: string;
 }
 export interface MediaCandidate {
@@ -39,7 +39,22 @@ export interface SceneAssignment {
   project: string; voice: string; scene: number; assets: string[] | null;
 }
 export const maxSceneClips = 12;
+export interface OfficialFootageSource {
+  id: string; title: string; url: string; scenes: number[];
+}
+export interface FootageGrant {
+  sourceId: string; permission: string; allowPromo: boolean;
+}
+export interface FootageBatch {
+  state: MediaState;
+  scenes: { index: number; keywords: string[]; notes: string[] }[];
+}
+export const maxFootageGrants = 8;
+export const maxBatchReview = 24;
 export interface MediaState {
+  officialSources: OfficialFootageSource[];
+  reviewClips: { id: string; scenes: number[] }[];
+  scenesPending: { index: number; covered: number }[];
   assets: MediaAsset[]; assignable: string[]; scenes: MediaScene[]; voiceDuration: number | null; ready: boolean; voice: string | null;
 }
 export interface MediaProgress { message: string; received: number; total: number | null }
@@ -47,6 +62,8 @@ export interface MediaApi {
   state(project: string): Promise<MediaState>;
   plan(project: string): Promise<MediaState>;
   assign(input: SceneAssignment): Promise<MediaState>;
+  findAll(input: { project: string; voice: string; grants: FootageGrant[] }): Promise<FootageBatch>;
+  reviewBatch(input: { project: string; voice: string; ids: string[]; approve: boolean }): Promise<MediaState>;
   discover(project: string, scene?: number, keywords?: string): Promise<MediaDiscovery>;
   providers(): Promise<MediaProviderStatus[]>;
   saveProviderKey(provider: StockProvider, replace: boolean): Promise<MediaProviderStatus>;
@@ -60,7 +77,7 @@ export interface MediaApi {
   review(input: { project: string; id: string; approve: boolean; permission: string }): Promise<MediaAsset>;
 }
 export const mediaChannels = {
-  state: 'media:state', plan: 'media:plan', assign: 'media:assign', discover: 'media:discover', progress: 'media:progress', providerLink: 'media:provider-link',
+  state: 'media:state', plan: 'media:plan', assign: 'media:assign', findAll: 'media:find-all', reviewBatch: 'media:review-batch', discover: 'media:discover', progress: 'media:progress', providerLink: 'media:provider-link',
   providers: 'media:providers', saveProviderKey: 'media:provider-save',
   removeProviderKey: 'media:provider-remove', testProvider: 'media:provider-test', importVideo: 'media:import',
   download: 'media:download', record: 'media:record', review: 'media:review',

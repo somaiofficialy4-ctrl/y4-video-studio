@@ -6,9 +6,9 @@ import { captureFrames, encodeCapture } from './screencast.ts';
 
 const staticHosts = new Set(['www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'blogger.googleusercontent.com']);
 const acceptable = new Set(['document', 'stylesheet', 'script', 'font', 'image']);
-export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }) {
+export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }, navigate = false) {
   const requested = publicUrl(value);
-  const publicPath = (candidate: URL) => !/\/(?:login|signin|account|checkout|oauth)(?:\/|$)/i.test(candidate.pathname);
+  const publicPath = (candidate: URL) => !/\/(?:login|signin|account|checkout|oauth|register|signup|payment|logout)(?:\/|$)/i.test(candidate.pathname);
   if (!publicPath(requested)) throw new Error('Sign-in and payment pages cannot be recorded.');
   await transport.robots(requested);
   const first = await transport.response(requested.href, 3 * 1024 * 1024,
@@ -27,13 +27,15 @@ export async function capturePage(value: string, orientation: Orientation, folde
     const context = await browser.newContext({ viewport: size, serviceWorkers: 'block', acceptDownloads: false,
       deviceScaleFactor: 1, reducedMotion: 'no-preference' });
     await context.routeWebSocket('**/*', (socket) => { void socket.close(); });
+    let navigationTarget: URL | undefined;
     let requests = 0;
     let total = 0;
     await context.route('**/*', async (route) => {
       const request = route.request();
       const type = request.resourceType();
       const allow = (candidate: URL) => publicPath(candidate) &&
-        (candidate.origin === url.origin || (type !== 'document' && staticHosts.has(candidate.hostname)));
+        (candidate.origin === url.origin || (type !== 'document' && staticHosts.has(candidate.hostname))) &&
+        (!navigate || type !== 'document' || candidate.href === url.href || candidate.href === navigationTarget?.href);
       if (request.method() !== 'GET' || !acceptable.has(type) || ++requests > 80 || total >= 20 * 1024 * 1024) {
         await route.abort();
         return;
@@ -68,14 +70,43 @@ export async function capturePage(value: string, orientation: Orientation, folde
       recording = await captureFrames(page, size, async () => {
         // Select only an existing visible tab. Network routing still blocks submissions.
         if (tab) await tab.click({ timeout: 3000, noWaitAfter: true });
-        await page.evaluate(async () => {
+        const scroll = (steps: number) => page.evaluate(async (count) => {
           const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-          for (let step = 0; step < 5; step++) {
+          for (let step = 0; step < count; step++) {
             window.scrollBy({ top: Math.max(280, window.innerHeight * 0.65), behavior: 'smooth' });
             await delay(1350);
           }
-          await delay(650);
-        });
+        }, steps);
+        await scroll(navigate ? 2 : 5);
+        if (navigate) {
+          const links = await page.locator('a[href]:visible').evaluateAll((anchors) => anchors.slice(0, 100)
+            .filter((anchor) => !anchor.hasAttribute('download'))
+            .map((anchor) => ({ href: (anchor as HTMLAnchorElement).href, text: anchor.textContent ?? '' })));
+          const next = links.flatMap(({ href, text }) => {
+            try {
+              const target = publicUrl(href);
+              return target.origin === url.origin && target.pathname !== url.pathname && !target.search && !target.hash &&
+                publicPath(target) && /\b(?:demo|features|tutorial|documentation|docs|overview|walkthrough)\b/i.test(target.pathname + ' ' + text)
+                ? [target] : [];
+            } catch { return []; }
+          }).slice(0, 3);
+          for (const candidate of next) {
+            try {
+              await transport.robots(candidate);
+              navigationTarget = candidate;
+              break;
+            } catch { /* Continue scrolling when the linked page is restricted. */ }
+          }
+          if (navigationTarget) {
+            const response = await page.goto(navigationTarget.href, { waitUntil: 'domcontentloaded', timeout: 4250 });
+            const readable = await page.evaluate(() => document.body?.innerText.trim().length ?? 0);
+            if (!response?.ok() || readable < 60 || /access denied|sign in|sign-in|verify you are human/i.test(await page.title())) {
+              throw new Error('The website did not expose the public demonstration link.');
+            }
+          }
+          await scroll(3);
+        }
+        await page.waitForTimeout(650);
       });
     } finally { await context.close().catch(() => undefined); }
   } catch (error) {

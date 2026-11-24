@@ -2,8 +2,8 @@ import { topicTerms } from '../../research-relevance.ts';
 
 const concepts: [RegExp, string][] = [
   [/\b(?:caqliga macmalka|garaadka macmalka|sirdoonka macmalka|ai|gemini|chatgpt|copilot|claude|deepseek)\b/i, 'artificial intelligence'],
-  [/\b(?:sawir\w*|image generation)\b/i, 'image generation'],
-  [/\b(?:codka|codadka|cod|voiceover|narration)\b/i, 'microphone recording'],
+  [/\b(?:sawir\w*|image generat(?:ion|or))\b/i, 'image generation'],
+  [/\b(?:codka|codadka|cod|voiceover|narration|microphone)\b/i, 'microphone recording'],
   [/\b(?:tafatir\w*|montage|video editing)\b/i, 'video editing'],
   [/\b(?:amni\w*|weerar\w*|jabs\w*|cybersecurity)\b/i, 'cybersecurity'],
   [/\b(?:xogta|xog|database|server)\b/i, 'data center'],
@@ -17,6 +17,13 @@ const concepts: [RegExp, string][] = [
   [/\b(?:shaashad\w*|screen recording)\b/i, 'computer screen'],
   [/\b(?:fariin\w*|farriin\w*|sheeko\w*|chatbot)\b/i, 'chatbot'],
   [/\b(?:lacag\w*|qiimo\w*|ganacsi\w*|business)\b/i, 'business'],
+  [/\b(?:daruur\w*|cloud computing)\b/i, 'cloud computing'],
+  [/\b(?:shabakad\w*|network infrastructure)\b/i, 'network infrastructure'],
+  [/\b(?:furaha sirta|password)\b/i, 'password entry'],
+  [/\b(?:khariidad\w*|navigation map|gps)\b/i, 'digital map'],
+  [/\b(?:baytari\w*|battery charging)\b/i, 'battery charging'],
+  [/\b(?:sameecad\w*|headphones)\b/i, 'headphones'],
+  [/\b(?:luuqad\w*|turjumaad\w*|translation app)\b/i, 'language translation'],
   [/\b(?:ubax\w*|flowers?)\b/i, 'flowers'],
 ];
 const productNames = /\b(?:(?:Google )?Gemini(?: [23](?:\.\d)?)?|ChatGPT|Adobe Firefly|Firefly|Midjourney|Microsoft Copilot|Copilot|Claude|GTA (?:VI|6|V)|CapCut|DaVinci Resolve|Windows(?: 11| 10)?|Android|iPhone|Photoshop|Stable Diffusion|DeepSeek|ArtCraft|Notion|Canva|Perplexity|Blender|OBS Studio|Visual Studio Code|Linux)\b/gi;
@@ -63,6 +70,33 @@ export function footageQueries(topic: string, narration = '', manual = '', categ
   const exact: FootageQuery[] = products.map((product) => ({ text: product, kind: 'exact', product }));
   return [...exact, ...broader.map((text): FootageQuery => ({ text: text.slice(0, 100), kind: 'broader', product: products[0] }))]
     .filter((query) => Boolean(query.text)).slice(0, 3);
+}
+
+export function sceneProducts(narration: string, topic = ''): string[] {
+  const sceneTerms = new Set(searchWords(narration));
+  return uniq([...namedProducts(narration), ...footageQueries(topic, narration)
+    .flatMap(({ product }) => product && searchWords(product).every((word) => sceneTerms.has(word)) ? [product] : [])]).slice(0, 2);
+}
+
+// Project context can identify a product named in the scene. Search subjects still come from its narration.
+export function sceneFootageQueries(narration: string, topic: string): FootageQuery[] {
+  const products = sceneProducts(narration, topic);
+  const visuals = englishVisuals(narration).sort((a, b) => Number(a === 'artificial intelligence') - Number(b === 'artificial intelligence'));
+  const simpler: Record<string, string> = {
+    'video gaming': 'gaming', 'computer programming': 'coding', 'software interface': 'app interface',
+    'microphone recording': 'microphone', 'image generation': 'image generator', 'web browsing': 'browser',
+    'artificial intelligence': 'AI',
+  };
+  const product = products[0];
+  const focused = visuals[0];
+  return [
+    ...products.flatMap((name): FootageQuery[] => [
+      { text: [name, focused && focused !== 'artificial intelligence' ? focused : '', 'demo'].filter(Boolean).join(' '), kind: 'exact', product: name },
+      { text: name, kind: 'exact', product: name },
+    ]),
+    ...uniq([...visuals.slice(0, 3), ...visuals.slice(0, 2).map((visual) => simpler[visual] ?? '')])
+      .map((text): FootageQuery => ({ text, kind: 'broader', product })),
+  ];
 }
 
 export function searchWords(text: string): string[] {
