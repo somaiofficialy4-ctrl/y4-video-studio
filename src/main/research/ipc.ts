@@ -104,8 +104,8 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
         case 'plan_footage': {
           if (!media || conversation.projectId !== proposal.projectId) throw new Error('The footage proposal is unavailable.');
           const state = media.plan(proposal.projectId);
-          const missing = state.scenes.filter((scene) => !scene.landscape || !scene.portrait).length;
-          const result = `Planned ${state.scenes.length} scenes. ${missing} still need one or both footage orientations.`;
+          const missing = state.scenes.filter((scene) => scene.end - scene.start - scene.covered > 0.000001).length;
+          const result = `Planned ${state.scenes.length} scenes. ${missing} still need approved moving footage.`;
           research.data.finishAction(message, result);
           return { result, project: db.open(proposal.projectId) };
         }

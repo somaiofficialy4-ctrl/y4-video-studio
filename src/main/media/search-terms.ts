@@ -20,6 +20,7 @@ const concepts: [RegExp, string][] = [
   [/\b(?:ubax\w*|flowers?)\b/i, 'flowers'],
 ];
 const productNames = /\b(?:(?:Google )?Gemini(?: [23](?:\.\d)?)?|ChatGPT|Adobe Firefly|Firefly|Midjourney|Microsoft Copilot|Copilot|Claude|GTA (?:VI|6|V)|CapCut|DaVinci Resolve|Windows(?: 11| 10)?|Android|iPhone|Photoshop|Stable Diffusion|DeepSeek|ArtCraft|Notion|Canva|Perplexity|Blender|OBS Studio|Visual Studio Code|Linux)\b/gi;
+export const namedProducts = (text: string) => text.match(productNames) ?? [];
 const nonNames = new Set(['ma', 'la', 'ee', 'si', 'waa', 'waxaan', 'waxay', 'waxaa', 'waxa', 'haddii', 'marka', 'ugu',
   'sida', 'tani', 'adiga', 'adeegsiga', 'isticmaalka', 'barnaamijka', 'sawirka', 'samee', 'y4',
   'the', 'what', 'how', 'new', 'review', 'guide', 'demo', 'tutorial', 'technology', 'software', 'video', 'ai']);

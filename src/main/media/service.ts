@@ -7,9 +7,9 @@ import { publicUrl } from '../research/public-web.ts';
 import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
 import { approvedVersion } from '../voice/service.ts';
-import { stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
-import type { FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaScene, MediaState, Orientation } from '../../media-contracts.ts';
-import { matchScenes, planScenes, sceneKey } from './plan.ts';
+import { maxSceneClips, stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
+import type { FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaState, Orientation, SceneAssignment, SceneClip, SceneTiming } from '../../media-contracts.ts';
+import { eligibleClip, fitClips, planScenes, sceneKey, suggestClips } from './plan.ts';
 import { prepareVideo } from './video.ts';
 import { hostname, MediaHttpError, mediaRobots, publicResponse, type StockQuota } from './network.ts';
 import { commonsTerms, findCommons } from './discovery.ts';
@@ -35,7 +35,8 @@ function mayFallback(error: unknown): boolean {
 const describe = (error: unknown) => connectionError(error) ? 'The connection failed or timed out.' :
   error instanceof Error ? error.message : 'The operation failed.';
 
-type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind'>;
+type SavedScene = SceneTiming & { clips?: SceneClip[]; mode?: 'automatic' | 'manual' };
+type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description'>;
 type Recorder = (url: string, orientation: Orientation, folder: string, demo: string) => Promise<{ path: string; title: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
@@ -66,23 +67,82 @@ export class MediaService {
     if (typeof voice?.id !== 'string' || typeof voice.duration !== 'number') return null;
     return { script, voice: voice.id, duration: voice.duration };
   }
-  state(project: string): MediaState {
-    const { title } = this.db.open(project);
-    const assets = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? ORDER BY rowid DESC')
-      .all(project).map(({ payload }) => JSON.parse(String(payload)) as MediaAsset);
-    const approved = this.approved(project);
+  private savedPlan(project: string, voice: string | undefined): SavedScene[] | null {
     const plan = this.db.db.prepare('SELECT payload,voice FROM media_plans WHERE project=?').get(project);
-    const scenes = plan?.voice === approved?.voice && typeof plan?.payload === 'string'
-      ? matchScenes(JSON.parse(plan.payload) as MediaScene[], assets, title) : [];
-    return { assets, scenes, voiceDuration: approved?.duration ?? null, ready: !!approved };
+    return plan?.voice === voice && typeof plan?.payload === 'string'
+      ? JSON.parse(plan.payload) as SavedScene[] : null;
   }
+
+  private savePlan(project: string, voice: string, scenes: SavedScene[]) {
+    this.db.db.prepare(`INSERT INTO media_plans VALUES (?,?,?) ON CONFLICT(project)
+      DO UPDATE SET voice=excluded.voice,payload=excluded.payload`).run(project, voice, JSON.stringify(scenes));
+  }
+
+  private available(asset: MediaAsset) {
+    if (!eligibleClip(asset)) return false;
+    try {
+      this.previewFile(asset.id);
+      return true;
+    } catch { return false; }
+  }
+
+  state(project: string): MediaState {
+    this.db.open(project);
+    const available = new Set<string>();
+    const assets = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? ORDER BY rowid DESC')
+      .all(project).map(({ payload }) => {
+        const asset = JSON.parse(String(payload)) as MediaAsset;
+        if (this.available(asset)) available.add(asset.id);
+        return asset;
+      });
+    const approved = this.approved(project);
+    const eligible = assets.filter(({ id }) => available.has(id));
+    const scenes = (this.savedPlan(project, approved?.voice) ?? []).map(({ index, start, end, narration, clips, mode }) => {
+      const timing = { index, start, end, narration };
+      const current = (clips ?? []).filter(({ assetId }) => available.has(assetId));
+      const proposal = suggestClips(timing, eligible);
+      const suggestions = JSON.stringify(current) === JSON.stringify(proposal) ? [] : proposal;
+      return { ...timing, clips: current, suggestions, mode: mode ?? 'automatic' as const,
+        covered: current.reduce((sum, clip) => sum + clip.duration, 0) };
+    });
+    return { assets, scenes, assignable: [...available], voiceDuration: approved?.duration ?? null, ready: !!approved, voice: approved?.voice ?? null };
+  }
+
   plan(project: string): MediaState {
     this.db.open(project);
     const approved = this.approved(project);
     if (!approved) throw new Error('Approve the current script and its voiceover before planning scenes.');
-    const scenes = planScenes(approved.script, approved.duration);
-    this.db.db.prepare(`INSERT INTO media_plans VALUES (?,?,?) ON CONFLICT(project)
-      DO UPDATE SET voice=excluded.voice,payload=excluded.payload`).run(project, approved.voice, JSON.stringify(scenes));
+    const { assets, scenes } = this.state(project);
+    const current = new Map(scenes.map((scene) => [sceneKey(scene), scene]));
+    const eligible = assets.filter((asset) => this.available(asset));
+    this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration).map((timing) => {
+      const prior = current.get(sceneKey(timing));
+      return prior?.mode === 'manual' ? { ...timing, clips: prior.clips, mode: prior.mode } :
+        { ...timing, clips: suggestClips(timing, eligible), mode: 'automatic' };
+    }));
+    return this.state(project);
+  }
+
+  assign({ project, voice, scene, assets }: SceneAssignment): MediaState {
+    const approved = this.approved(project);
+    const plan = approved?.voice === voice ? this.savedPlan(project, voice) : null;
+    const target = plan?.find(({ index }) => index === scene);
+    if (!plan || !target) throw new Error('The scene plan changed. Reopen the Storyboard and try again.');
+    if (assets && (assets.length > maxSceneClips || new Set(assets).size !== assets.length)) {
+      throw new Error('Choose up to 12 distinct clips per scene.');
+    }
+    if (assets) {
+      const selected = assets.map((id) => this.asset(id));
+      if (selected.some((asset) => asset.project !== project || !this.available(asset))) {
+        throw new Error('Choose available, approved moving footage from this project.');
+      }
+      target.clips = fitClips(target, selected);
+      target.mode = 'manual';
+    } else {
+      target.clips = suggestClips(target, this.state(project).assets.filter((asset) => this.available(asset)));
+      target.mode = 'automatic';
+    }
+    this.savePlan(project, voice, plan);
     return this.state(project);
   }
   private discoveryKeys(project: string) {
@@ -90,7 +150,7 @@ export class MediaService {
     const scenes = this.state(project).scenes;
     const report = this.cache.reports(project).find(({ query }) => query && query !== 'Public links');
     const topic = commonsTerms(title).length ? title : report?.query ?? title;
-    const key = (narration = '') => 'commons-video:v2:' +
+    const key = (narration = '') => 'commons-video:v3:' +
       createHash('sha256').update(JSON.stringify([project, topic, narration])).digest('hex');
     return { topic, scenes, key, category };
   }
@@ -320,7 +380,7 @@ export class MediaService {
     const stock = stockLicense(clip?.provider);
     if (stock && (hostname(target) !== (clip?.provider === 'Pexels' ? 'videos.pexels.com' : 'cdn.pixabay.com') ||
         target.search || !/\.mp4$/i.test(target.pathname))) throw new Error('Invalid stock video rendition.');
-    const meta = { provider: clip?.provider, footageKind: clip?.footageKind, title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download' as const,
+    const meta = { provider: clip?.provider, footageKind: clip?.footageKind, description: clip?.description, title: clip?.title ?? title, source: clip?.page ?? target.href, kind: 'download' as const,
       rights: stockLicense(clip?.provider) ? 'provider-license' as const : clip ? 'open-license' as const : 'user-authorized' as const,
       license: clip ? `${clip.license} · ${clip.attribution}` : permission };
     const cacheKey = 'media-file:' + createHash('sha256').update(JSON.stringify([project, target.href,
@@ -373,11 +433,31 @@ export class MediaService {
     if (approve && asset.rights === 'unverified') throw new Error('Record reuse permission before approving this clip.');
     if (approve) this.preview(id);
     asset.status = approve ? 'approved' : 'rejected';
-    this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?').run(JSON.stringify(asset), id);
+    const approved = this.approved(project);
+    this.db.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?').run(JSON.stringify(asset), id);
+      if (approved) {
+        const plan = this.savedPlan(project, approved.voice);
+        if (approve && !plan) {
+          this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration));
+        } else if (!approve && plan?.some(({ clips }) => clips?.some(({ assetId }) => assetId === id))) {
+          for (const scene of plan) scene.clips = scene.clips?.filter(({ assetId }) => assetId !== id);
+          this.savePlan(project, approved.voice, plan);
+        }
+      }
+      this.db.db.exec('COMMIT');
+    } catch (error) {
+      this.db.db.exec('ROLLBACK');
+      throw error;
+    }
     return asset;
   }
   preview(id: string) {
     this.asset(id);
+    return this.previewFile(id);
+  }
+  private previewFile(id: string) {
     const folder = join(this.root, id);
     if (!lstatSync(this.root).isDirectory() || !lstatSync(folder).isDirectory()) throw new Error('Clip files are unavailable.');
     const path = join(folder, 'preview.mp4');

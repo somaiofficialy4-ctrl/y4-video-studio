@@ -142,3 +142,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .voice-player { width: 100%; max-width: 630px; }
 .voice-rate { accent-color: var(--sky); }
 .media-preview { display: block; width: min(100%, 700px); max-height: 58vh; background: #080f19; margin: 10px 0; }
+.scene-clips { padding-left: 24px; }
+.scene-clips li { margin-bottom: 12px; }
+.scene-preview { display: block; max-width: 100%; background: #080f19; margin: 8px 0; }
+.scene-preview.landscape { width: min(100%, 480px); aspect-ratio: 16 / 9; }
+.scene-preview.portrait { width: min(100%, 225px); aspect-ratio: 9 / 16; }
+.scene-preview.cover { object-fit: cover; }
+.scene-preview.contain { object-fit: contain; }

@@ -51,7 +51,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     async synthesize(_input, output) {
       const sample = process.env.Y4_VOICE_SMOKE_SAMPLE;
       if (sample) copyFileSync(sample, output);
-      else execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=1.2', output], { timeout: 7000 });
+      else execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=8', output], { timeout: 7000 });
     },
   } : audio);
   registerVoice(voice, handle);
@@ -182,7 +182,7 @@ async function launch(): Promise<void> {
         await waitFor(() => button('Save draft'));
         const narrative = [...document.querySelectorAll('.script-section textarea')];
         edit(narrative[0], 'Ma ogtahay waxa cusub?');
-        edit(narrative[1], 'Qodobkani wuxuu ka hadlayaa tijaabada.');
+        edit(narrative[1], 'Qodobkani wuxuu ka hadlayaa tijaabada muuqaalka.');
         edit(narrative[2], 'La wadaag asxaabtaada.');
         button('Save draft').click();
         await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Saved version 1 · draft');
@@ -211,16 +211,16 @@ async function launch(): Promise<void> {
       execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:duration=2',
         '-c:v', 'libx264', '-threads', '1', clip], { timeout: 9000 });
     }
-    const sample = await media.importVideo(fixtureProject.id, clip, 'Media playback fixture', null, '');
+    const sample = await media.importVideo(fixtureProject.id, clip, 'Tijaabada muuqaalka media playback fixture', null, '');
     const playback = await window.webContents.executeJavaScript(`
       (async () => {
-        async function waitFor(test) {
+        async function waitFor(test, label = 'Media playback interface') {
           for (let i = 0; i < 140; i++) {
             const value = test();
             if (value) return value;
             await new Promise(resolve => setTimeout(resolve, 30));
           }
-          throw new Error('Media playback interface did not become ready');
+          throw new Error(label + ' did not become ready');
         }
         const button = (title) => [...document.querySelectorAll('button')].find(node => node.textContent === title);
         button('Media Library').click();
@@ -236,7 +236,32 @@ async function launch(): Promise<void> {
         video.currentTime = 0.55;
         await waitFor(() => !video.seeking && Math.abs(video.currentTime - 0.55) < 0.05);
         if (!button('Approve clip').disabled || !document.body.textContent.includes('Reuse rights unverified')) throw new Error('Media rights gate was bypassed');
-        return 'Phase 5 verified scene planning, missing footage, video playback and seek, and reuse-rights gating';
+        const permission = [...document.querySelectorAll('label')].find(label =>
+          label.textContent.includes('Verified reuse permission')).querySelector('input');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(permission, 'Owned smoke fixture');
+        permission.dispatchEvent(new Event('input', { bubbles: true }));
+        (await waitFor(() => !button('Approve clip').disabled && button('Approve clip'))).click();
+        await waitFor(() => document.body.textContent.includes('Clip approved. Suggested for 1 scene.'), 'Approval suggestion');
+        (await waitFor(() => !button('Plan scenes').disabled && button('Plan scenes'))).click();
+        const row = await waitFor(() => [...document.querySelectorAll('article')].find(node =>
+          node.textContent.includes('Qodobkani') && node.querySelector('.scene-clips')), 'Automatic scene assignment');
+        if (!row.textContent.includes('Tijaabada muuqaalka media playback fixture')) throw new Error('Relevant coverage is missing');
+        button('Storyboard').click();
+        (await waitFor(() => button('Remove clip 1'), 'Manual removal')).click();
+        const choose = await waitFor(() => {
+          const scene = [...document.querySelectorAll('article')].find(node => node.textContent.includes('Qodobkani'));
+          return scene && [...scene.querySelectorAll('select')].find(node => [...node.options].some(option => option.value === '${sample.id}'));
+        }, 'Manual assignment');
+        choose.value = '${sample.id}'; choose.dispatchEvent(new Event('change', { bubbles: true }));
+        const framing = await waitFor(() => document.querySelector('article select option[value=portrait]')?.parentElement, 'Framing selector');
+        framing.value = 'portrait'; framing.dispatchEvent(new Event('change', { bubbles: true }));
+        const preview = await waitFor(() => document.querySelector('video.scene-preview.portrait'), 'Portrait preview');
+        preview.closest('details').open = true;
+        preview.muted = true;
+        await preview.play();
+        await waitFor(() => preview.currentTime > 0.15);
+        preview.pause();
+        return 'Phase 5 verified missing footage and coverage, playback and seek, rights gating, approval suggestions, manual reassignment, and portrait playback';
       })()
     `);
     console.log(playback);

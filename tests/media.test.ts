@@ -23,11 +23,12 @@ import { MediaProviderCredentials } from '../src/main/media/provider-credentials
 import { publicResponse } from '../src/main/media/network.ts';
 import { footageQueries } from '../src/main/media/search-terms.ts';
 import { rankFootage } from '../src/main/media/search-results.ts';
-import { matchScenes, sceneKey } from '../src/main/media/plan.ts';
+import { suggestClips, sceneKey } from '../src/main/media/plan.ts';
 
-test('scene plan tracks measured approved narration, rights, dimensions, and missing clips', async (t) => {
+test('scene assignments use approved narration, persist across reopen, and preserve manual edits', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'y4-media-test-'));
-  const db = new StudioDatabase(':memory:');
+  const databaseFile = join(dir, 'projects.sqlite');
+  const db = new StudioDatabase(databaseFile);
   t.after(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
   const project = db.create({ title: 'Gemini AI', category: 'AI', notes: '' });
   const ai = new AiService(db, { read: () => '', exists: () => false, secure: () => false }, {
@@ -56,23 +57,59 @@ test('scene plan tracks measured approved narration, rights, dimensions, and mis
   const initial = media.plan(project.id);
   assert.equal(initial.scenes.length, 3);
   assert.equal(initial.scenes.at(-1)?.end, 12);
-  assert.ok(initial.scenes.every((scene) => !scene.landscape && !scene.portrait));
+  assert.ok(initial.scenes.every((scene) => !scene.clips.length));
+  // Legacy plans contained timings and orientation placeholders, with no saved clip choices.
+  db.db.prepare('UPDATE media_plans SET payload=? WHERE project=?').run(JSON.stringify(initial.scenes.map(
+    ({ index, start, end, narration }) => ({ index, start, end, narration, landscape: null, portrait: null })
+  )), project.id);
   const path = join(dir, 'landscape.mp4');
   writeFileSync(path, 'landscape');
   const a = await media.importVideo(project.id, path, 'Gemini demo', null, '');
   assert.throws(() => media.review(project.id, a.id, true, ''), /permission/);
   media.review(project.id, a.id, true, 'Owned fixture');
-  assert.equal(media.state(project.id).scenes[0].landscape, a.id);
-  assert.equal(media.state(project.id).scenes[0].portrait, null);
+  const suggested = media.state(project.id);
+  assert.deepEqual(suggested.scenes[0].suggestions.map(({ assetId }) => assetId), [a.id]);
+  assert.equal(suggested.scenes[0].clips.length, 0);
+  assert.equal(suggested.scenes[2].suggestions.length, 0);
+  const planned = media.plan(project.id);
+  const first = planned.scenes[0];
+  assert.deepEqual(first.clips, [{ assetId: a.id, sourceIn: 0, duration: first.end - first.start,
+    framing: { landscape: 'cover', portrait: 'contain' } }]);
+  assert.equal(first.covered, first.end - first.start);
   assert.equal((await media.importVideo(project.id, path, 'Gemini demo', null, '')).id, a.id);
   assert.equal(readFileSync(path, 'utf8'), 'landscape');
   const portrait = join(dir, 'portrait.mp4');
   writeFileSync(portrait, 'portrait');
   const b = await media.importVideo(project.id, portrait, 'Gemini portrait', null, 'Owned fixture');
+  const edit = { project: project.id, voice: take.id, scene: 0 };
+  assert.throws(() => media.assign({ ...edit, assets: [b.id] }), /approved/);
   media.review(project.id, b.id, true, '');
-  assert.equal(media.state(project.id).scenes[0].portrait, b.id);
+  const manual = media.assign({ ...edit, assets: [b.id, a.id] }).scenes[0];
+  assert.equal(manual.mode, 'manual');
+  assert.deepEqual(manual.clips.map(({ assetId }) => assetId), [b.id, a.id]);
+  assert.deepEqual(manual.clips[0].framing, { landscape: 'contain', portrait: 'cover' });
+  assert.equal(manual.covered, first.covered);
+  assert.deepEqual(media.plan(project.id).scenes[0].clips, manual.clips);
+  const reopened = new StudioDatabase(databaseFile);
+  try {
+    const restarted = new MediaService(reopened, join(dir, 'clips'), async () => { throw new Error('Unexpected recording'); });
+    assert.deepEqual(restarted.state(project.id).scenes[0], media.state(project.id).scenes[0]);
+  } finally { reopened.close(); }
+  const other = db.create({ title: 'Other project', category: 'AI', notes: '' });
+  const foreign = await media.importVideo(other.id, portrait, 'Gemini portrait', null, 'Owned fixture');
+  media.review(other.id, foreign.id, true, '');
+  assert.throws(() => media.assign({ ...edit, assets: [foreign.id] }), /from this project/);
+  media.review(project.id, b.id, false, '');
+  const partial = media.state(project.id).scenes[0];
+  assert.ok(partial.covered > 0 && partial.covered < first.covered);
+  media.review(project.id, b.id, true, '');
+  assert.deepEqual(media.state(project.id).scenes[0].clips, partial.clips);
+  assert.equal(media.assign({ ...edit, assets: [] }).scenes[0].covered, 0);
+  assert.equal(media.plan(project.id).scenes[0].covered, 0, 'Replanning honors a manual removal');
+  assert.equal(media.assign({ ...edit, assets: null }).scenes[0].mode, 'automatic');
   scripts.save(project.id, approved.revision, script);
   assert.deepEqual(media.state(project.id).scenes, []);
+  assert.throws(() => media.assign({ ...edit, assets: [a.id] }), /plan changed/);
 });
 
 test('discovery accepts only relevant Commons videos with listed reusable licenses', () => {
@@ -458,20 +495,21 @@ test('search keeps product evidence distinct from generic stock and skips thrott
   assert.equal(demo.items[0]?.footageKind, 'product-demo');
 });
 
-test('a selected-scene stock clip needs approval and does not match another scene on generic project terms', () => {
-  const scenes = [
-    { index: 0, start: 0, end: 2, narration: 'Waxaan idin tusaynaa hordhaca.', landscape: null, portrait: null },
-    { index: 1, start: 2, end: 4, narration: 'La wadaag asxaabta.', landscape: null, portrait: null },
-  ];
-  const asset = { id: 'stock', project: 'fixture', title: 'Artificial intelligence abstract background',
+test('local scene matching combines shorter relevant stock clips and ignores unrelated targeted footage', () => {
+  const scene = { index: 0, start: 0, end: 19, narration: 'Telefoonka cusub wuxuu leeyahay codka dabiiciga ah.' };
+  const asset = { id: 'stock', project: 'fixture', title: 'Smartphone footage',
     source: 'https://pixabay.com/videos/id-125/', kind: 'download' as const, rights: 'provider-license' as const,
-    license: 'Pixabay Content License', footageKind: 'stock' as const, status: 'pending' as const,
-    width: 1280, height: 720, duration: 3, codec: 'h264', sceneTargets: [sceneKey(scenes[1])] };
-  assert.equal(matchScenes(scenes, [asset], 'Artificial intelligence')[1].landscape, null);
-  const assigned = matchScenes(scenes, [{ ...asset, status: 'approved' }], 'Artificial intelligence');
-  assert.equal(assigned[1].landscape, asset.id);
-  assert.equal(assigned[1].portrait, null);
-  assert.equal(matchScenes(scenes, [{ ...asset, status: 'approved', duration: 1 }], 'Artificial intelligence')[1].landscape, null);
-  assert.equal(matchScenes(scenes, [{ ...asset, status: 'approved' }], 'Artificial intelligence')[0].landscape, null,
-    'Generic footage does not fill an unrelated scene');
+    license: 'Pixabay Content License', footageKind: 'stock' as const, status: 'approved' as const,
+    width: 1280, height: 720, duration: 15, codec: 'h264', sceneTargets: [sceneKey(scene)] };
+  const unrelated = { ...asset, id: 'unrelated', title: 'Forest and river' };
+  const related = { ...asset, id: 'microphone', title: 'Studio footage', description: 'Microphone recording', duration: 5 };
+  assert.deepEqual(suggestClips(scene, [{ ...asset, status: 'pending' }, unrelated]), []);
+  assert.deepEqual(suggestClips(scene, [asset]).map(({ duration }) => duration), [15]);
+  const clips = suggestClips(scene, [asset, unrelated, related]);
+  assert.deepEqual(clips.map(({ assetId, duration }) => [assetId, duration]), [['stock', 14], ['microphone', 5]]);
+  assert.deepEqual(suggestClips({ ...scene, narration: 'La wadaag asxaabta.' }, [asset, related]), []);
+  const candidate = { id: 'short', title: asset.title, page: asset.source, download: asset.source,
+    duration: 4, license: asset.license, attribution: 'Fixture' };
+  assert.equal(rankFootage({ items: [candidate], received: 1, rejected: {} },
+    { text: 'smartphone', kind: 'broader' }, 19).items[0]?.id, 'short');
 });

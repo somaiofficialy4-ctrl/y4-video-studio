@@ -18,12 +18,11 @@ export function rankFootage(result: ProviderResults, query: FootageQuery, durati
     return reject(rejected, reason);
   };
   const items = result.items.flatMap((item) => {
-    if (item.duration !== undefined && item.duration + 0.15 < duration) return rejectClip(item, 'Shorter than the scene');
     const evidence = cleanTitle(item.title + ' ' + (item.description ?? ''));
     const score = searchRelevance(evidence, query);
     if (!score) return rejectClip(item, query.kind === 'exact' ? 'Exact product absent from metadata' : 'No matching visual keywords');
     const kind: FootageKind = score.demo ? 'product-demo' : score.product ? 'product-related' : 'stock';
-    return [{ item: { ...item, footageKind: kind }, score: score.matches + (score.demo ? 20 : 0) }];
+    return [{ item: { ...item, footageKind: kind }, score: score.matches + (score.demo ? 20 : 0) + (duration > 0 && (item.duration ?? 0) >= duration ? 1 : 0) }];
   }).sort((a, b) => b.score - a.score).map(({ item }) => item);
   return { ...result, items, rejected, rejectedClips };
 }

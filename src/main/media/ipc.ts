@@ -2,7 +2,7 @@ import { dialog, shell } from 'electron';
 import { basename } from 'node:path';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import { footageProviders, mediaChannels, orientations, stockProviders } from '../../media-contracts.ts';
+import { footageProviders, mediaChannels, maxSceneClips, orientations, stockProviders } from '../../media-contracts.ts';
 import { projectId, record } from '../validation.ts';
 import { bounded } from '../research/actions.ts';
 import { publicUrl } from '../research/public-web.ts';
@@ -61,6 +61,15 @@ export function registerMedia(media: MediaService, keys: MediaProviderCredential
   });
   handle(mediaChannels.state, (id) => media.state(projectId(id)));
   handle(mediaChannels.plan, (id) => media.plan(projectId(id)));
+  handle(mediaChannels.assign, (value) => {
+    const { project, voice, scene, assets } = record(value);
+    const index = sceneIndex(scene);
+    if (index === undefined || (assets !== null && (!Array.isArray(assets) || assets.length > maxSceneClips))) {
+      throw new Error('Choose a scene and a valid clip sequence.');
+    }
+    return media.assign({ project: projectId(project), voice: projectId(voice), scene: index,
+      assets: assets === null ? null : assets.map(projectId) });
+  });
   handle(mediaChannels.discover, (value) => {
     const input = record(value);
     return media.discover(projectId(input.project), sceneIndex(input.scene), searchKeywords(input.keywords));

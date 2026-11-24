@@ -20,21 +20,33 @@ export interface MediaDiscovery {
 export interface MediaAsset {
   id: string; project: string; title: string; source: string | null;
   kind: 'local' | 'download' | 'recording'; rights: Rights; license: string; provider?: FootageProvider;
-  footageKind?: FootageKind; sceneTargets?: string[];
+  footageKind?: FootageKind; sceneTargets?: string[]; description?: string;
   status: 'pending' | 'approved' | 'rejected'; duration: number; width: number; height: number; codec: string;
 }
 export interface MediaCandidate {
   id: string; title: string; page: string; download: string; license: string; attribution: string;
   provider?: FootageProvider; footageKind?: FootageKind; description?: string; width?: number; height?: number; duration?: number;
 }
-export interface MediaScene { index: number; start: number; end: number; narration: string; landscape: string | null; portrait: string | null }
+export interface SceneClip {
+  assetId: string; sourceIn: number; duration: number;
+  framing: Record<Orientation, 'cover' | 'contain'>;
+}
+export interface SceneTiming { index: number; start: number; end: number; narration: string }
+export interface MediaScene extends SceneTiming {
+  clips: SceneClip[]; suggestions: SceneClip[]; mode: 'automatic' | 'manual'; covered: number;
+}
+export interface SceneAssignment {
+  project: string; voice: string; scene: number; assets: string[] | null;
+}
+export const maxSceneClips = 12;
 export interface MediaState {
-  assets: MediaAsset[]; scenes: MediaScene[]; voiceDuration: number | null; ready: boolean;
+  assets: MediaAsset[]; assignable: string[]; scenes: MediaScene[]; voiceDuration: number | null; ready: boolean; voice: string | null;
 }
 export interface MediaProgress { message: string; received: number; total: number | null }
 export interface MediaApi {
   state(project: string): Promise<MediaState>;
   plan(project: string): Promise<MediaState>;
+  assign(input: SceneAssignment): Promise<MediaState>;
   discover(project: string, scene?: number, keywords?: string): Promise<MediaDiscovery>;
   providers(): Promise<MediaProviderStatus[]>;
   saveProviderKey(provider: StockProvider, replace: boolean): Promise<MediaProviderStatus>;
@@ -48,7 +60,7 @@ export interface MediaApi {
   review(input: { project: string; id: string; approve: boolean; permission: string }): Promise<MediaAsset>;
 }
 export const mediaChannels = {
-  state: 'media:state', plan: 'media:plan', discover: 'media:discover', progress: 'media:progress', providerLink: 'media:provider-link',
+  state: 'media:state', plan: 'media:plan', assign: 'media:assign', discover: 'media:discover', progress: 'media:progress', providerLink: 'media:provider-link',
   providers: 'media:providers', saveProviderKey: 'media:provider-save',
   removeProviderKey: 'media:provider-remove', testProvider: 'media:provider-test', importVideo: 'media:import',
   download: 'media:download', record: 'media:record', review: 'media:review',

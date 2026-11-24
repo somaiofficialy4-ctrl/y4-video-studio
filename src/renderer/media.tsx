@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import type { MediaApi, MediaAsset, MediaCandidate, MediaProgress, MediaSearchAttempt, FootageKind, MediaState, Orientation } from '../media-contracts.ts';
+import { maxSceneClips, type MediaScene, type MediaApi, type MediaAsset, type MediaCandidate, type MediaProgress, type MediaSearchAttempt, type FootageKind, type MediaState, type Orientation } from '../media-contracts.ts';
 import { narrationLimit } from '../voice-contracts.ts';
 
 declare global { interface Window { studioMedia: MediaApi } }
@@ -14,6 +14,74 @@ const footageLabel: Record<FootageKind, string> = {
   'product-related': 'Product mentioned · demonstration unverified',
   stock: 'Generic stock footage',
 };
+
+function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
+  scene: MediaScene; assets: MediaAsset[]; assignable: string[]; busy: boolean; storyboard: boolean;
+  assign: (assets: string[] | null) => void;
+}) {
+  const [format, setFormat] = useState<Orientation>('landscape');
+  const length = scene.end - scene.start;
+  const assigned = scene.clips.map(({ assetId }) => assetId);
+  const approved = assets.filter(({ id }) => assignable.includes(id));
+  const title = (id: string) => assets.find((asset) => asset.id === id)?.title ?? 'Unavailable clip';
+  const complete = length - scene.covered <= 0.000001;
+  const coverage = complete ? 'Assigned' : scene.clips.length ? 'Partially covered' : 'Missing approved moving footage';
+
+  function picker(label: string, index: number) {
+    return <label>{label}<select value="" disabled={busy} onChange={(event) => {
+      if (event.target.value) assign(index === assigned.length
+        ? [...assigned, event.target.value]
+        : assigned.map((id, position) => position === index ? event.target.value : id));
+    }}>
+      <option value="">Choose approved clip</option>
+      {approved.filter(({ id }) => !assigned.includes(id)).map(({ id, title, duration }) =>
+        <option key={id} value={id}>{title} · {duration.toFixed(2)} s</option>)}
+    </select></label>;
+  }
+
+  return <article className="research-row">
+    <h3>Scene {scene.index + 1} · {scene.start.toFixed(2)}–{scene.end.toFixed(2)} s</h3>
+    <p>{scene.narration}</p>
+    <p className={complete ? 'success' : 'muted'}><strong>{coverage}</strong> · {scene.covered.toFixed(2)} / {length.toFixed(2)} s
+      {scene.mode === 'manual' && ' · Manual'}</p>
+    {!!scene.clips.length && storyboard && <label>Preview framing<select value={format}
+      onChange={(event) => setFormat(event.target.value as Orientation)}>
+      <option value="landscape">Landscape · 16:9</option><option value="portrait">Portrait · 9:16</option>
+    </select></label>}
+    {!!scene.clips.length && <ol className="scene-clips">{scene.clips.map((clip, index) => <li key={clip.assetId}>
+      <p>{title(clip.assetId)} · source {clip.sourceIn.toFixed(2)}–{(clip.sourceIn + clip.duration).toFixed(2)} s</p>
+      {storyboard && <>
+        <details>
+          <summary>Preview clip</summary>
+          <video className={`scene-preview ${format} ${clip.framing[format]}`} controls muted preload="none"
+            src={`y4-media://preview/${clip.assetId}`}
+            onPlay={({ currentTarget: video }) => {
+              if (video.currentTime < clip.sourceIn || video.currentTime >= clip.sourceIn + clip.duration) {
+                video.currentTime = clip.sourceIn;
+              }
+            }}
+            onTimeUpdate={({ currentTarget: video }) => {
+              const end = clip.sourceIn + clip.duration;
+              if (!video.paused && video.currentTime >= end) {
+                video.pause();
+                video.currentTime = end;
+              }
+            }} />
+        </details>
+        {approved.some(({ id }) => !assigned.includes(id)) && picker(`Replace clip ${index + 1}`, index)}
+        <button className="secondary" disabled={busy} onClick={() => assign(assigned.filter((id) => id !== clip.assetId))}>
+          Remove clip {index + 1}</button>
+      </>}
+    </li>)}</ol>}
+    {storyboard && assigned.length < maxSceneClips && approved.some(({ id }) => !assigned.includes(id)) &&
+      picker(assigned.length ? 'Add another clip' : 'Assign clip', assigned.length)}
+    {!!scene.suggestions.length && <>
+      <p><strong>Suggested footage</strong> · {scene.suggestions.map(({ assetId }) => title(assetId)).join(' → ')} · {
+        scene.suggestions.reduce((sum, clip) => sum + clip.duration, 0).toFixed(2)} s</p>
+      <button className="secondary" disabled={busy} onClick={() => assign(null)}>Use suggested footage</button>
+    </>}
+  </article>;
+}
 
 export function MediaPage({ projects, initialProject, storyboard = false }: {
   projects: Project[]; initialProject: string; storyboard?: boolean;
@@ -96,11 +164,10 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
         <p className="error">Narration exceeds the {narrationLimit}-second footage budget. Shorten the script and approve a new take.</p>}
       {!state.ready && <p className="muted">Approve the current script and voiceover to plan scenes.</p>}
       {state.ready && !state.scenes.length && <p className="muted">Generate a scene plan to see which clips are needed.</p>}
-      {state.scenes.map((scene) => <article className="research-row" key={scene.index}>
-        <h3>{scene.start.toFixed(1)}–{scene.end.toFixed(1)} s</h3><p>{scene.narration}</p>
-        <p>Landscape · {state.assets.find(({ id }) => id === scene.landscape)?.title ?? 'Missing approved moving footage'}</p>
-        <p>Portrait · {state.assets.find(({ id }) => id === scene.portrait)?.title ?? 'Missing approved moving footage'}</p>
-      </article>)}
+      {state.scenes.map((scene) => <SceneFootage key={`${state.voice}/${scene.index}`} scene={scene} assets={state.assets} assignable={state.assignable}
+        busy={busy} storyboard={storyboard} assign={(assets) => void run(async () => {
+          if (state.voice) setState(await media.assign({ project, voice: state.voice, scene: scene.index, assets }));
+        })} />)}
     </section>}
     {!!project && !storyboard && <section className="card panel form">
       <div className="panel-heading"><h2>Acquire moving footage</h2>
@@ -183,7 +250,13 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
           onChange={(event) => setReuse(event.target.value)} /></label>}
         <div className="actions">
           <button className="primary" disabled={busy || clip.status === 'approved' || (clip.rights === 'unverified' && !reuse.trim())}
-            onClick={() => void run(async () => { await media.review({ project, id: clip.id, approve: true, permission: reuse }); setState(await media.state(project)); })}>Approve clip</button>
+            onClick={() => void run(async () => {
+              await media.review({ project, id: clip.id, approve: true, permission: reuse });
+              const next = await media.state(project);
+              setState(next);
+              const count = next.scenes.filter(({ suggestions }) => suggestions.some(({ assetId }) => assetId === clip.id)).length;
+              setNotice(count ? `Clip approved. Suggested for ${count} scene${count === 1 ? '' : 's'}.` : 'Clip approved.');
+            })}>Approve clip</button>
           <button className="secondary" disabled={busy || clip.status === 'rejected'}
             onClick={() => void run(async () => { await media.review({ project, id: clip.id, approve: false, permission: '' }); setState(await media.state(project)); })}>Reject clip</button>
         </div>
