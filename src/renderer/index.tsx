@@ -1,0 +1,252 @@
+import { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { FormEvent } from 'react';
+import { categories, modes } from '../contracts.ts';
+import type { Brief, Health, Project, Settings, StudioApi } from '../contracts.ts';
+import './studio.css';
+
+declare global {
+  interface Window { studio: StudioApi }
+}
+
+const navigation = {
+  Workspace: ['Dashboard', 'Create Video', 'Projects'],
+  Intelligence: ['AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
+  Production: ['Script Editor', 'Media Library', 'Voice Studio', 'Storyboard', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center'],
+  Studio: ['System Health', 'Settings'],
+} as const;
+
+type Page = (typeof navigation)[keyof typeof navigation][number];
+const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings']);
+const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
+const message = (error: unknown) => error instanceof Error
+  ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+  : 'The operation failed. Try again.';
+
+function App() {
+  const [page, setPage] = useState<Page>('Dashboard');
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [active, setActive] = useState<Project | null>(null);
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [mobileNav, setMobileNav] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    void window.studio.list().then(setProjects).catch((error: unknown) => setError(message(error)));
+  }, []);
+
+  function go(next: Page): void {
+    setPage(next);
+    setActive(null);
+    setError('');
+    setMobileNav(false);
+  }
+
+  async function open(id: string): Promise<void> {
+    setError('');
+    setPendingOpen(true);
+    try {
+      const project = await window.studio.open(id);
+      go('Projects');
+      setActive(project);
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setPendingOpen(false);
+    }
+  }
+
+  function remember(project: Project): void {
+    setProjects((current) => [project, ...(current ?? []).filter(({ id }) => id !== project.id)]);
+  }
+
+  function ProjectList({ recent = false }: { recent?: boolean }) {
+    if (!projects) return <p className="muted">Project list unavailable or still loading.</p>;
+    if (!projects.length) return <div className="empty">
+      <div className="empty-icon" aria-hidden="true">▱</div>
+      <h3>No projects yet</h3>
+      <p>Add a title, category, and brief for your first Somali video.</p>
+      <button className="secondary" onClick={() => go('Create Video')}>Create a project</button>
+    </div>;
+    return <ul className="project-list">{(recent ? projects.slice(0, 5) : projects).map((project) => (
+      <li key={project.id}><button disabled={pendingOpen} onClick={() => void open(project.id)}>
+        <span><strong>{project.title}</strong><small>{project.category}</small></span>
+        <span className="project-date">{dateFormat.format(new Date(project.updatedAt))} <span aria-hidden="true">↗</span></span>
+      </button></li>
+    ))}</ul>;
+  }
+
+  return <div className="shell">
+    <aside className={mobileNav ? 'sidebar expanded' : 'sidebar'}>
+      <div className="brand"><span className="brand-mark" aria-hidden="true">Y4</span><span>Y4 Video Studio</span></div>
+      <button className="menu secondary" aria-expanded={mobileNav} aria-controls="studio-nav" onClick={() => setMobileNav(!mobileNav)}>Menu</button>
+      <nav id="studio-nav" aria-label="Studio">
+        {Object.entries(navigation).map(([group, items]) => <div className="nav-group" key={group}>
+          <div className="nav-group-label">{group}</div>
+          {items.map((item) => <button key={item} data-future={!available.has(item)}
+            aria-current={page === item ? 'page' : undefined} onClick={() => go(item)}>{item}</button>)}
+        </div>)}
+      </nav>
+    </aside>
+    <main className="workspace">
+      <div className="topline"><span>Studio workspace</span><span className="local"><i /> Local storage</span></div>
+      <header className="page-header"><h1>{page}</h1>{(page === 'Dashboard' || (page === 'Projects' && !active)) &&
+        <button className="primary" onClick={() => go('Create Video')}><span aria-hidden="true">＋ </span>Create Video</button>}</header>
+      {error && <p className="error" role="alert">{error}</p>}
+      {page === 'Dashboard' && <>
+        <section className="hero">
+          <div className="hero-content">
+            <h2>Somali video workspace</h2>
+            <p>Outline an idea for a technology, AI, cybersecurity, software, or gaming video and save it to your studio.</p>
+          </div>
+        </section>
+        <div className="summary">
+          <div className="card metric"><span>Saved projects</span><strong>{projects?.length ?? '—'}</strong></div>
+          <div className="card metric"><span>Default production mode</span><strong className="metric-text">Approval</strong></div>
+          <button className="card metric health-link" onClick={() => go('System Health')}><span>Hardware and tools</span><strong className="metric-text">System Health ↗</strong></button>
+        </div>
+        <section className="card panel"><div className="panel-heading"><h2>Recent projects</h2>
+          {!!projects?.length && <button className="secondary" onClick={() => go('Projects')}>View all</button>}</div><ProjectList recent /></section>
+      </>}
+      {page === 'Create Video' && <BriefForm initial={emptyBrief} onSubmit={async (input) => {
+        const project = await window.studio.create(input);
+        remember(project);
+        go('Projects');
+        setActive(project);
+      }} />}
+      {page === 'Projects' && (active ? <>
+        <button className="secondary back" onClick={() => setActive(null)}>← All projects</button>
+        <BriefForm key={active.id} initial={active} editing onSubmit={async (input) => {
+          const saved = await window.studio.save({ ...input, id: active.id, revision: active.revision });
+          remember(saved);
+          setActive(saved);
+        }} />
+      </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
+      {page === 'Settings' && <StudioSettings />}
+      {page === 'System Health' && <SystemHealth />}
+      {!available.has(page) && <section className="card panel"><h2>Planned feature</h2>
+        <p className="muted">{page} will become available in a later phase.</p></section>}
+    </main>
+  </div>;
+}
+
+function BriefForm({ initial, onSubmit, editing = false }: {
+  initial: Brief; onSubmit: (input: Brief) => Promise<void>; editing?: boolean;
+}) {
+  const [draft, setDraft] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
+
+  async function submit(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await onSubmit(draft);
+      if (editing) setFeedback({ text: 'Project saved locally.', error: false });
+    } catch (error) {
+      setFeedback({ text: message(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="card panel form" onSubmit={(event) => void submit(event)}>
+    <h2>{editing ? 'Edit project brief' : 'Project brief'}</h2>
+    <fieldset disabled={busy}>
+      <label>Project title<input required maxLength={120} value={draft.title}
+        onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="Give your video a working title" /></label>
+      <label>Category<select value={draft.category}
+        onChange={(event) => setDraft({ ...draft, category: event.target.value as Brief['category'] })}>
+        {categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+      <label>Notes <span className="muted">(optional)</span><textarea value={draft.notes} rows={7} maxLength={12000}
+        onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+        placeholder="What should the audience learn or see?" /></label>
+      <button className="primary" type="submit">{busy ? 'Saving…' : editing ? 'Save project' : 'Create project'}</button>
+    </fieldset>
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'error' : 'success'}>{feedback.text}</p>}
+  </form>;
+}
+
+function StudioSettings() {
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
+  useEffect(() => {
+    void window.studio.getSettings().then(setSettings).catch((error: unknown) => {
+      setFeedback({ text: message(error), error: true });
+    });
+  }, []);
+
+  async function save(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!settings) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      setSettings(await window.studio.saveSettings(settings));
+      setFeedback({ text: 'Preferences saved locally.', error: false });
+    } catch (error) {
+      setFeedback({ text: message(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="card panel form" onSubmit={(event) => void save(event)}>
+    <h2>Production preferences</h2>
+    <p className="muted">These preferences apply when production and rendering become available.</p>
+    {settings && <fieldset disabled={busy}>
+      <label>Production mode<select value={settings.mode} onChange={(event) =>
+        setSettings({ ...settings, mode: event.target.value as Settings['mode'] })}>
+        {modes.map((mode) => <option key={mode}>{mode}</option>)}</select></label>
+      <label>Maximum rendering concurrency<select value={settings.renderConcurrency} onChange={(event) =>
+        setSettings({ ...settings, renderConcurrency: event.target.value === '1' ? 1 : 2 })}>
+        <option value="1">1 worker</option><option value="2">2 workers</option></select></label>
+      <button className="primary" type="submit">{busy ? 'Saving…' : 'Save preferences'}</button>
+    </fieldset>}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'error' : 'success'}>{feedback.text}</p>}
+  </form>;
+}
+
+function SystemHealth() {
+  const [health, setHealth] = useState<Health | null>(null);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+
+  async function refresh(): Promise<void> {
+    setBusy(true);
+    setError('');
+    try {
+      setHealth(await window.studio.health());
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => { void refresh(); }, []);
+  return <section className="card panel">
+    <div className="panel-heading"><h2>Local environment</h2><button className="secondary" disabled={busy}
+      onClick={() => void refresh()}>{busy ? 'Checking…' : 'Refresh'}</button></div>
+    {error && <p className="error" role="alert">{error}</p>}
+    {health && <>
+      <dl>
+        <dt>Platform</dt><dd>{health.platform}</dd>
+        <dt>Processor</dt><dd>{health.cpu} · {health.logicalCpus} available threads</dd>
+        <dt>Memory</dt><dd>{gib(health.totalMemory)} total · {gib(health.freeMemory)} free</dd>
+        <dt>Swap</dt><dd>{health.swap === null ? 'Unavailable' : gib(health.swap)}</dd>
+        <dt>Project storage</dt><dd>{gib(health.freeStorage)} available</dd>
+      </dl>
+      <h3>Dependency versions</h3>
+      <dl>{health.dependencies.map(({ name, version, requiredLater }) => <div className="dependency" key={name}>
+        <dt>{name}</dt><dd>{version ?? (requiredLater ? 'Unavailable · used in later phases' : 'Version unavailable')}</dd>
+      </div>)}</dl>
+    </>}
+  </section>;
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

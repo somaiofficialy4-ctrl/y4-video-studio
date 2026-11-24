@@ -1,0 +1,132 @@
+import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { channels } from '../contracts.ts';
+import { StudioDatabase } from './database.ts';
+import { inspectSystem } from './health.ts';
+import * as validate from './validation.ts';
+
+const smoke = process.argv.includes('--y4-smoke');
+const smokeDirectory = smoke ? mkdtempSync(join(tmpdir(), 'y4-smoke-')) : null;
+if (smokeDirectory) app.setPath('userData', smokeDirectory);
+app.disableHardwareAcceleration();
+
+let window: BrowserWindow | null = null;
+let database: StudioDatabase | undefined;
+const page = join(__dirname, 'index.html');
+const pageUrl = pathToFileURL(page).href;
+
+function registerHandlers(db: StudioDatabase, dataPath: string): void {
+  let pendingHealth: ReturnType<typeof inspectSystem> | undefined;
+  function handle(channel: string, action: (input: unknown) => unknown): void {
+    ipcMain.handle(channel, (event, value: unknown) => {
+      const frame = event.senderFrame;
+      if (event.sender !== window?.webContents || !frame || frame.parent || frame.url !== pageUrl) {
+        throw new Error('Untrusted request.');
+      }
+      return action(value);
+    });
+  }
+  handle(channels.list, () => db.list());
+  handle(channels.open, (id) => db.open(validate.projectId(id)));
+  handle(channels.create, (input) => db.create(validate.brief(input)));
+  handle(channels.save, (input) => db.save(validate.projectUpdate(input)));
+  handle(channels.getSettings, () => db.getSettings());
+  handle(channels.saveSettings, (input) => db.saveSettings(validate.settings(input)));
+  handle(channels.health, () => {
+    pendingHealth ??= inspectSystem(dataPath).finally(() => { pendingHealth = undefined; });
+    return pendingHealth;
+  });
+}
+
+async function launch(): Promise<void> {
+  const dataPath = app.getPath('userData');
+  database = new StudioDatabase(join(dataPath, 'studio.sqlite'));
+  registerHandlers(database, dataPath);
+
+  const desktopSession = session.fromPartition('y4-local');
+  desktopSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  desktopSession.setPermissionCheckHandler(() => false);
+  desktopSession.on('will-download', (event) => event.preventDefault());
+  window = new BrowserWindow({
+    width: 1280, height: 840, minWidth: 580, minHeight: 520,
+    show: false, autoHideMenuBar: true, backgroundColor: '#0d111a',
+    webPreferences: {
+      session: desktopSession, preload: join(__dirname, 'preload.cjs'),
+      contextIsolation: true, sandbox: true, nodeIntegration: false,
+      webSecurity: true, webviewTag: false, spellcheck: false,
+    },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
+  window.webContents.on('will-attach-webview', (event) => event.preventDefault());
+  window.once('ready-to-show', () => window?.show());
+  window.on('closed', () => { window = null; });
+  await window.loadFile(page);
+
+  if (smoke) {
+    const result = await window.webContents.executeJavaScript(`
+      (async () => {
+        if (typeof require !== 'undefined') throw new Error('Node exposed in renderer');
+        async function waitFor(read) {
+          for (let attempt = 0; attempt < 100; attempt++) {
+            const result = read();
+            if (result) return result;
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+          throw new Error('Expected interface state did not appear');
+        }
+        function button(label) {
+          return [...document.querySelectorAll('button')].find(button => button.textContent === label);
+        }
+        function edit(element, value) {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value').set.call(element, value);
+          element.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        await waitFor(() => document.querySelector('h1')?.textContent === 'Dashboard');
+        (await waitFor(() => button('Create Video'))).click();
+        const title = await waitFor(() => document.querySelector('input'));
+        edit(title, 'Desktop smoke test');
+        button('Create project').click();
+        await waitFor(() => button('Save project'));
+        edit(document.querySelector('textarea'), 'Verified');
+        button('Save project').click();
+        await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Project saved locally.');
+        button('← All projects').click();
+        (await waitFor(() => document.querySelector('.project-list button'))).click();
+        await waitFor(() => document.querySelector('textarea')?.value === 'Verified');
+        const settings = await window.studio.getSettings();
+        const health = await window.studio.health();
+        if ((await window.studio.list()).length !== 1 ||
+            settings.mode !== 'Approval' || !health.logicalCpus) throw new Error('IPC verification failed');
+        return 'Dashboard, navigation, project creation, listing, reopening, saving, settings and health verified';
+      })()
+    `);
+    console.log(result);
+    app.quit();
+  }
+}
+
+app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { database?.close(); });
+process.once('exit', () => {
+  if (smokeDirectory) rmSync(smokeDirectory, { recursive: true, force: true });
+});
+const ownsInstance = smoke || app.requestSingleInstanceLock();
+if (!ownsInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (window?.isMinimized()) window.restore();
+    window?.focus();
+  });
+  void app.whenReady().then(launch).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : 'Unknown startup error';
+    console.error(message);
+    if (!smoke && app.isReady()) dialog.showErrorBox('Y4 Video Studio could not start', message);
+    app.exit(1);
+  });
+}

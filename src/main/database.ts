@@ -1,0 +1,79 @@
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import type { Brief, Project, Settings } from '../contracts.ts';
+
+export class StudioDatabase {
+  private readonly db: DatabaseSync;
+
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    try {
+      this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL;');
+      const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
+      if (version === 0) {
+        this.db.exec(`
+          BEGIN IMMEDIATE;
+          CREATE TABLE projects (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, notes TEXT NOT NULL,
+            createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
+          ) STRICT;
+          CREATE INDEX projects_by_update ON projects(updatedAt DESC, id);
+          CREATE TABLE settings (
+            id INTEGER PRIMARY KEY CHECK(id = 1), mode TEXT NOT NULL,
+            renderConcurrency INTEGER NOT NULL CHECK(renderConcurrency IN (1, 2))
+          ) STRICT;
+          INSERT INTO settings VALUES (1, 'Approval', 2);
+          PRAGMA user_version = 1;
+          COMMIT;
+        `);
+      } else if (version !== 1) {
+        throw new Error('This database requires a different Y4 Video Studio version.');
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  list(): Project[] {
+    return this.db.prepare('SELECT * FROM projects ORDER BY updatedAt DESC, id').all() as unknown as Project[];
+  }
+
+  open(id: string): Project {
+    const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+    if (!row) throw new Error('Project could not be found.');
+    return row as unknown as Project;
+  }
+
+  create(input: Brief): Project {
+    const id = randomUUID();
+    const timestamp = new Date().toISOString();
+    this.db.prepare(`
+      INSERT INTO projects (id, title, category, notes, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, input.title, input.category, input.notes, timestamp, timestamp);
+    return this.open(id);
+  }
+
+  save(input: Brief & Pick<Project, 'id' | 'revision'>): Project {
+    const row = this.db.prepare(`
+      UPDATE projects SET title = ?, category = ?, notes = ?, updatedAt = ?, revision = revision + 1
+      WHERE id = ? AND revision = ? RETURNING *
+    `).get(input.title, input.category, input.notes, new Date().toISOString(), input.id, input.revision);
+    if (!row) throw new Error('This project changed. Reopen it before saving.');
+    return row as unknown as Project;
+  }
+
+  getSettings(): Settings {
+    return this.db.prepare('SELECT mode, renderConcurrency FROM settings WHERE id = 1').get() as unknown as Settings;
+  }
+
+  saveSettings(input: Settings): Settings {
+    this.db.prepare('UPDATE settings SET mode = ?, renderConcurrency = ? WHERE id = 1')
+      .run(input.mode, input.renderConcurrency);
+    return this.getSettings();
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

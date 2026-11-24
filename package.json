@@ -1,0 +1,33 @@
+{
+  "name": "y4-video-studio",
+  "productName": "Y4 Video Studio",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/main.cjs",
+  "engines": {
+    "node": "^24.0.0",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "node scripts/test.mjs",
+    "smoke": "npm run build && electron . --y4-smoke"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.2",
+    "@types/react": "19.2.13",
+    "@types/react-dom": "19.2.3",
+    "electron": "45.4.1",
+    "esbuild": "0.27.2",
+    "eslint": "10.15.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  }
+}
