@@ -8,14 +8,14 @@ const concepts: [RegExp, string][] = [
   [/\b(?:amni\w*|weerar\w*|jabs\w*|cybersecurity)\b/i, 'cybersecurity'],
   [/\b(?:xogta|xog|database|server)\b/i, 'data center'],
   [/\b(?:ciyaar\w*|gaming|gameplay)\b/i, 'video gaming'],
-  [/\b(?:telefoon\w*|moobeel\w*|mobile|smartphone)\b/i, 'smartphone'],
+  [/\b(?:telefoon\w*|moobeel\w*|mobile|smartphone|cell phone|mobile phone|handset)\b/i, 'smartphone'],
   [/\b(?:barnaamij\w*|app|software|interface)\b/i, 'software interface'],
   [/\b(?:kombiyuutar\w*|kombuyuutar\w*|computer|laptop)\b/i, 'computer'],
   [/\b(?:koodh\w*|scripting|coding|programming)\b/i, 'computer programming'],
   [/\b(?:websay[dht]\w*|mareeg\w*|website|browser)\b/i, 'web browsing'],
   [/\b(?:robot\w*|robotics)\b/i, 'robotics'],
   [/\b(?:shaashad\w*|screen recording)\b/i, 'computer screen'],
-  [/\b(?:fariin\w*|farriin\w*|sheeko\w*|chatbot)\b/i, 'chatbot'],
+  [/\b(?:fariin\w*|farriin\w*|sheeko\w*|kaaliye\w*|chatbot|chat bot|virtual assistant|ai assistant)\b/i, 'chatbot'],
   [/\b(?:lacag\w*|qiimo\w*|ganacsi\w*|business)\b/i, 'business'],
   [/\b(?:daruur\w*|cloud computing)\b/i, 'cloud computing'],
   [/\b(?:shabakad\w*|network infrastructure)\b/i, 'network infrastructure'],
@@ -104,19 +104,57 @@ export function searchWords(text: string): string[] {
 }
 
 export const cleanTitle = (value: string) => clean(value.replace(/[-.]/g, ' ')).toLowerCase();
-export function searchRelevance(evidence: string, query: FootageQuery) {
+const visualAliases = [
+  ['smartphone', /\b(?:smartphones?|smart phones?|phones?|handsets?|mobile phones?|cellphones?|cell phones?|iphone)\b/i],
+  ['chatbot', /\b(?:chatbots?|chat bots?|ai assistants?|virtual assistants?|conversational ai|chat interfaces?|voice assistants?|llm chats?)\b/i],
+  ['artificial intelligence', /\b(?:artificial intelligence|ai|machine learning|neural networks?|chatbots?|chat bots?|llms?)\b/i],
+  ['computer', /\b(?:computers?|laptops?|desktops?|workstations?)\b/i],
+] as const;
+const conflictingContext = [
+  /\b(?:underwater|fish|fishes|aquarium|ocean|marine wildlife|reef|sharks?|scuba)\b/i,
+  /\b(?:military|army|soldiers?|navy|armed forces|classroom|cadets?)\b/i,
+  /\b(?:manufactur\w*|factory|assembly line|industrial production|circuit board assembly)\b/i,
+  /\b(?:zodiac|astrology|constellations?|horoscopes?|astronauts?|nasa)\b/i,
+];
+
+const supportTerms = new Set(['video', 'recording', 'interface', 'generation', 'screen', 'demo', 'footage', 'background',
+  'assistant', 'intelligence', 'artificial', 'business', 'technology']);
+export const conflictingFootage = (expected: string, evidence: string) =>
+  conflictingContext.some((pattern) => pattern.test(evidence) && !pattern.test(expected));
+
+export function searchRelevance(evidence: string, query: FootageQuery, scene = '') {
+  const expected = query.text + ' ' + scene;
+  const digital = visualAliases.some(([, pattern]) => pattern.test(expected)) || !!query.product ||
+    englishVisuals(expected).some((visual) => visual !== 'flowers');
+  if (digital && conflictingFootage(expected, evidence)) return null;
+
   const terms = new Set(searchWords(evidence));
-  const keywords = [...new Set(searchWords(query.text))];
-  const matches = keywords.filter((word) => terms.has(word)).length;
+  const keywords = searchWords(query.text);
+  const matching = keywords.filter((word) => terms.has(word));
   const name = query.product ? cleanTitle(query.product) : '';
-  const product = !!name && (/^(?:google )?gemini$/.test(name)
-    ? /\bgemini\b/.test(evidence) && /\b(?:google|ai|deepmind|chatbot)\b/.test(evidence)
-    : (' ' + evidence + ' ').includes(' ' + name + ' '));
-  const supporting = new Set(['video', 'recording', 'interface', 'generation']);
-  const distinctive = keywords.filter((word) => !supporting.has(word));
-  const visualMatch = matches >= Math.min(keywords.length, 2) && matches > 0 ||
-    (query.kind === 'broader' && distinctive.length === 1 && terms.has(distinctive[0]));
-  if (query.kind === 'exact' ? !product : !visualMatch) return null;
+  const product = !!name && (/^(?:google )?gemini(?: \d.*)?$/.test(name)
+    ? /\bgemini\b/.test(evidence) && /\b(?:google|ai|artificial intelligence|deepmind|chatbot|chat bot|demo|tutorial|walkthrough|screen recording)\b/.test(evidence) &&
+      searchWords(name).filter((word) => /^\d/.test(word)).every((word) => terms.has(word))
+    : searchWords(name).length > 0 && searchWords(name).every((word) => terms.has(word)));
+  const groups = visualAliases.filter(([, pattern]) => pattern.test(query.text));
+  const visualGroups = groups.filter(([, pattern]) => pattern.test(evidence));
+  const informative = keywords.filter((word) => !supportTerms.has(word));
+  const partial = informative.length === 1 && terms.has(informative[0]);
+  const visualMatch = groups.length ? visualGroups.length > 0 : partial || matching.length >= 2 ||
+    (keywords.length === 1 && matching.length === 1 && query.kind === 'manual');
+  if (query.kind === 'exact' ? !product : !product && !visualMatch) return null;
   const demo = product && /\b(demo\w*|tutorial|walkthrough|gameplay|screen recording|how to|hands on)\b/i.test(evidence);
-  return { matches, product, demo };
+  return { matches: matching.length + visualGroups.length * 3 + (product ? 8 : 0), product, demo };
+}
+
+export function searchAlternatives(query: string): string[] {
+  const alternatives: string[] = [];
+  if (visualAliases[0][1].test(query)) alternatives.push('mobile phone screen', 'smartphone app tutorial');
+  if (visualAliases[1][1].test(query)) alternatives.push('chat interface screen recording', 'virtual assistant demo');
+  if (!alternatives.length && visualAliases[2][1].test(query)) alternatives.push('AI chat interface', 'AI software screen recording');
+  if (!alternatives.length && query.trim()) {
+    const subject = query.replace(/\b(?:demo|tutorial|footage|screen recording)\b/gi, '').trim();
+    if (subject) alternatives.push((subject + ' screen recording').slice(0, 100), (subject + ' walkthrough').slice(0, 100));
+  }
+  return alternatives.filter((value) => cleanTitle(value) !== cleanTitle(query));
 }

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { request as httpRequest } from 'node:http';
+import { Duplex } from 'node:stream';
 import { randomUUID } from "node:crypto";
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -20,7 +22,7 @@ import { requestWithCooldown } from '../src/main/media/throttle.ts';
 import { capturePage } from '../src/main/media/record.ts';
 import { findStock, readStock } from '../src/main/media/stock.ts';
 import { MediaProviderCredentials } from '../src/main/media/provider-credentials.ts';
-import { publicResponse } from '../src/main/media/network.ts';
+import { mediaMaxHeaderSize, publicResponse } from '../src/main/media/network.ts';
 import { footageQueries, sceneFootageQueries } from '../src/main/media/search-terms.ts';
 import { rankFootage } from '../src/main/media/search-results.ts';
 import { suggestClips, sceneKey } from '../src/main/media/plan.ts';
@@ -330,7 +332,7 @@ test('Wikimedia download 429 falls back to a licensed stock clip pending review 
   assert.equal(asset.status, 'pending');
   assert.equal(asset.rights, 'provider-license');
   assert.equal(asset.license, 'Pixabay Content License · Creator on Pixabay');
-  assert.deepEqual(calls, ['upload.wikimedia.org', 'Pexels:forest waterfall', 'Pixabay:forest waterfall', 'cdn.pixabay.com']);
+  assert.deepEqual(calls, ['Pexels:forest waterfall', 'Pixabay:forest waterfall', 'upload.wikimedia.org', 'cdn.pixabay.com']);
   assert.equal((await media.download(project.id, requested.id, null, '', '')).id, asset.id);
   await assert.rejects(media.download(project.id, null, requested.download, 'Direct', 'Authorized'), /HTTP 429/);
   assert.equal(calls.length, 4);
@@ -635,4 +637,115 @@ test('all-scenes discovery stages relevant footage, honors source permission, an
   assert.deepEqual(suggestClips({ index: 0, start: 0, end: 4, narration: 'Ma ogtahay Gemini?' },
     [{ ...final.assets[0], title: 'Gemini constellation tour' }, { ...final.assets[0], title: 'Artificial intelligence abstract' }]), []);
   assert.deepEqual(sceneFootageQueries('La wadaag asxaabta.', 'Google Gemini'), []);
+});
+
+test('search ranks all configured providers, accepts meaningful smartphone matches and filters unrelated or rejected clips', async (t) => {
+  const db = new StudioDatabase(':memory:');
+  t.after(() => db.close());
+  const root = mkdtempSync(join(tmpdir(), 'y4-search-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = db.create({ title: 'Smartphone AI assistant', category: 'AI', notes: '' }).id;
+  const candidate = (id: string, title: string, provider?: 'Pixabay' | 'Pexels') => ({
+    id, title, page: `https://example.org/${id}`, download: `https://example.org/${id}.mp4`,
+    license: 'Fixture license', attribution: 'Fixture creator', provider, duration: 10,
+  });
+  const device = candidate('phone', 'Handset, touchscreen, user', 'Pixabay');
+  const demo = candidate('assist', 'Mobile phone voice assistant chat interface', 'Pexels');
+  const factory = candidate('factory', 'Smartphone manufacturing factory assembly line');
+  const shallow = candidate('commons', 'Smartphone footage');
+  const queries: string[] = [];
+  const media = new MediaService(db, root, async () => { throw new Error('Unexpected recording'); },
+    async (_file, preview) => { writeFileSync(preview, 'proxy'); return { duration: 10, width: 1280, height: 720, codec: 'h264' }; }, {
+      search: async (query) => { queries.push('Commons:' + query); return [factory, shallow]; },
+      robots: async () => { throw new Error('Unexpected robots check'); },
+      response: async () => { throw new Error('Unexpected download'); },
+      enabled: () => true,
+      stock: async (provider, query) => {
+        queries.push(provider + ':' + query);
+        return { items: provider === 'Pixabay' ? [device] : [demo] };
+      },
+    });
+  const first = await media.discover(project, undefined, 'smartphone AI assistant');
+  assert.equal(queries.length, 3);
+  assert.equal(first.items[0].id, demo.id);
+  assert.ok(first.items.some(({ id }) => id === device.id));
+  assert.ok(!first.items.some(({ id }) => id === factory.id));
+  assert.ok(first.alternatives?.includes('mobile phone screen'));
+  const local = join(root, 'clip.mp4');
+  writeFileSync(local, 'source');
+  const imported = await media.importVideo(project, local, 'Unusable handset clip', device.page, 'Fixture reuse permission');
+  media.review(project, imported.id, false, '');
+  const retry = await media.discover(project, undefined, 'mobile phone screen');
+  assert.ok(!retry.items.some(({ id }) => id === device.id));
+  assert.ok(retry.diagnostics.some(({ rejected }) => rejected['Previously rejected in this project'] === 1));
+  const unrelated = candidate('chatbird', 'Tropical bird with computer background');
+  assert.equal(rankFootage({ items: [unrelated], received: 1, rejected: {} }, { text: 'chatbot', kind: 'manual' }, 0).items.length, 0);
+});
+
+test('AI scenes reject underwater and military clips even with copied topic keywords', () => {
+  const base = { id: 'fixture', project: 'fixture', source: null, title: '', kind: 'local' as const,
+    rights: 'user-authorized' as const, status: 'approved' as const, license: 'Fixture', duration: 20, width: 1280, height: 720, codec: 'h264' };
+  const scene = { index: 0, start: 0, end: 10, narration: 'Ma ogtahay Google Gemini iyo AI ganacsi?' };
+  const fish = { ...base, id: 'fish', title: 'Underwater fish, artificial intelligence, Gemini' };
+  const military = { ...base, id: 'army', title: 'Military classroom AI briefing, Google Gemini business' };
+  const product = { ...base, id: 'demo', title: 'Google Gemini screen recording demo', footageKind: 'product-demo' as const };
+  assert.deepEqual(suggestClips(scene, [fish, military, product]).map(({ assetId }) => assetId), ['demo']);
+});
+
+test('HTTP parser rejects the default-sized header overflow, accepts 26 KiB within the media limit, and rejects excessive headers', async () => {
+  async function readHeader(size: number, limit?: number) {
+    return new Promise<number | undefined>((resolve, reject) => {
+      const socket = new Duplex({
+        read() {},
+        write(_chunk, _encoding, done) {
+          this.push('HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Fixture: ' + 'x'.repeat(size) + '\r\n\r\n');
+          done();
+        },
+      });
+      const req = httpRequest({ host: 'fixture.org', createConnection: () => socket, maxHeaderSize: limit }, (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  }
+  await assert.rejects(readHeader(26 * 1024), { code: 'HPE_HEADER_OVERFLOW' });
+  assert.equal(await readHeader(26 * 1024, mediaMaxHeaderSize), 200);
+  await assert.rejects(readHeader(65 * 1024, mediaMaxHeaderSize), { code: 'HPE_HEADER_OVERFLOW' });
+  await assert.rejects(capturePage('https://fixture.org/', 'landscape', tmpdir(), '', {
+    robots: async () => {},
+    response: async () => { throw Object.assign(new Error('Parse Error: Header overflow'), { code: 'HPE_HEADER_OVERFLOW' }); },
+  }), /more than 64 KiB/);
+});
+
+test('sandboxed website recorder rejects login, consent, error and blank pages before encoding', {
+  skip: process.env.Y4_VERIFY_RECORDING !== '1', timeout: 90_000,
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'y4-web-rejection-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [html, error] of [
+    ['<title>Welcome</title><main><h1>Sign in</h1><input type=password></main>', /requires sign-in/],
+    ['<title>Public page</title><dialog open>Cookie consent required</dialog>', /cookie or consent dialog/],
+    ['<title>404 Not Found</title><main>Page not found.</main>', /displayed an error page/],
+    ['<title>Public page</title><main> </main>', /enough readable public content/],
+  ] as const) {
+    await assert.rejects(capturePage('https://fixture.org/', 'landscape', dir, '', {
+      robots: async () => {}, response: async (url) => ({ url, status: 200, bytes: Buffer.from(html), type: 'text/html' }),
+    }), error);
+    assert.throws(() => lstatSync(join(dir, 'source.mp4')), { code: 'ENOENT' });
+  }
+});
+
+test('public website capture respects robots and verifies native output', {
+  skip: process.env.Y4_VERIFY_PUBLIC_RECORDING !== '1', timeout: 90_000,
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'y4-public-recording-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const progress: string[] = [];
+  const result = await capturePage('https://www.gnu.org/licenses/gpl-3.0.en.html', 'landscape', dir, '', undefined, false,
+    (message) => progress.push(message));
+  assert.ok(lstatSync(result.path).size > 0);
+  assert.match(result.title, /GNU General Public License/i);
+  assert.ok(progress.some((item) => item.includes('FFprobe')));
 });

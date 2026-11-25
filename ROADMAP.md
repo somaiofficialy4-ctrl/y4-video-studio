@@ -55,6 +55,8 @@ Flow and the Developer API describe Google’s position on generated-output owne
 - **Workflow fix.** Claim-level research starts from the imported wording, prioritizes official passages and supports manual evidence and four saved verdicts. Unchanged originals reuse the current revision. Draft Preview uses the saved revision and supports local production testing while blocking approval and output.
 - **Acceptance.** A ready Somali script reaches Voice Studio without a Gemini text-generation request. Source files and old drafts are preserved. Withdrawn evidence stops downstream use. Imported projects use existing moving-footage, Flow, design and timeline workflows. Video Preview plays the saved approved composition with existing proxies. Formal preview approval and the Export Center remain in later phases.
 
+- **Media maintenance.** Scene-aware footage matching and cross-provider ranking, retry suggestions, bounded public recording preflight and validation, and built-in branding for a Follow Me-only closing scene. Phase boundaries remain unchanged.
+
 ### Phase 7B.2 · Advanced Automatic Video Editing · approval required
 
 **Dependencies** · Phase 7B.1 verification and user approval.

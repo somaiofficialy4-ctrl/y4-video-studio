@@ -45,7 +45,7 @@ export class FlowService {
   private scriptContext(project: string) {
     const brief = this.studio.open(project);
     const script = approvedVersion(this.studio, project);
-    return { brief, script, scenes: script ? planScenes(script, 60) : [] };
+    return { brief, script, scenes: script ? planScenes(script, 60).filter((scene) => !scene.branding) : [] };
   }
 
   private authenticScenes(project: string) {

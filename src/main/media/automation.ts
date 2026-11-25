@@ -1,3 +1,4 @@
+import { compareFootage } from './search-results.ts';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { load } from 'cheerio';
@@ -15,6 +16,7 @@ export function officialFootageSources(scenes: SceneTiming[], reports: ResearchR
   const saved = reports.flatMap(({ sources }) => sources.filter(({ kind }) => kind === 'official'));
   const offers = new Map<string, OfficialFootageSource>();
   for (const scene of scenes) {
+    if (scene.branding) continue;
     const sources = [...saved, ...publisherSeeds(scene.narration)];
     for (const { title, url } of sources) {
       if (sceneMatchScore(scene.narration, title) < 20) continue;
@@ -57,7 +59,7 @@ export async function stageSearchCandidates(input: {
 }): Promise<void> {
   const deferred = new Map<string, MediaCandidate>();
   async function stageDeferred() {
-    for (const candidate of deferred.values()) {
+    for (const candidate of [...deferred.values()].sort(compareFootage)) {
       if (!input.canStage()) break;
       await input.stage(candidate);
     }
@@ -66,16 +68,19 @@ export async function stageSearchCandidates(input: {
   for (const query of input.queries) {
     if (!input.canStage()) break;
     if (query.kind === 'broader' && deferred.size) await stageDeferred();
+    const combined = new Map<string, MediaCandidate>();
     for (const provider of input.providers) {
-      if (!input.canStage()) break;
-      const candidates = await input.search(query, provider);
-      for (const candidate of candidates) {
-        const evidence = [candidate.title, candidate.description].filter(Boolean).join(' ');
-        if (!sceneMatchScore(input.narration, evidence)) continue;
-        if (query.kind === 'exact' && candidate.footageKind !== 'product-demo') deferred.set(candidate.id, candidate);
-        else await input.stage(candidate);
-        if (!input.canStage()) break;
+      for (const item of await input.search(query, provider)) {
+        const previous = combined.get(item.id);
+        if (!previous || compareFootage(item, previous) < 0) combined.set(item.id, item);
       }
+    }
+    for (const candidate of [...combined.values()].sort(compareFootage)) {
+      if (!input.canStage()) break;
+      const evidence = [candidate.title, candidate.description].filter(Boolean).join(' ');
+      if (!sceneMatchScore(input.narration, evidence)) continue;
+      if (query.kind === 'exact' && candidate.footageKind !== 'product-demo') deferred.set(candidate.id, candidate);
+      else await input.stage(candidate);
     }
   }
   await stageDeferred();

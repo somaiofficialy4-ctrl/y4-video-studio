@@ -39,6 +39,7 @@ function sequenceScene(scene: MediaScene, assets: Map<string, MediaAsset>, issue
   let cursor = scene.start;
   const from = frame(scene.start);
   const end = Math.min(totalFrames, frame(scene.end));
+  if (scene.branding) return { index: scene.index, from, frames: Math.max(0, end - from), clips: [], branding: true };
   const clips: DesignClip[] = [];
   for (const clip of scene.clips) {
     const asset = assets.get(clip.assetId);

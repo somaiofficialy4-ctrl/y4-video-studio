@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import { sections, wordCount } from '../../research-contracts.ts';
-import { maxSceneClips, type MediaAsset, type SceneClip, type SceneTiming } from '../../media-contracts.ts';
-import { englishVisuals, namedProducts, sceneProducts, searchWords } from './search-terms.ts';
+import { isFollowMe, maxSceneClips, type MediaAsset, type SceneClip, type SceneTiming } from '../../media-contracts.ts';
+import { conflictingFootage, englishVisuals, namedProducts, sceneProducts, searchRelevance, cleanTitle, searchWords } from './search-terms.ts';
 
 export function planScenes(script: ScriptVersion, duration: number): SceneTiming[] {
   const texts = sections.flatMap((key) => {
@@ -17,7 +17,8 @@ export function planScenes(script: ScriptVersion, duration: number): SceneTiming
   let start = 0;
   return texts.map((narration, index) => {
     const end = index === texts.length - 1 ? duration : start + duration * wordCount(narration) / total;
-    const scene = { index, start, end, narration };
+    const scene = { index, start, end, narration,
+      ...(index === texts.length - 1 && isFollowMe(narration) ? { branding: true } : {}) };
     start = end;
     return scene;
   });
@@ -37,21 +38,19 @@ const terms = (text: string) => searchWords(text).filter((term) => !generic.has(
 
 export function sceneMatchScore(narration: string, evidenceText: string): number {
   const products = sceneProducts(narration).map((name) => name.toLowerCase());
+  if ((products.length || englishVisuals(narration).length) && conflictingFootage(narration, evidenceText)) return 0;
   const explicitAI = /\b(?:ai|artificial intelligence|caqliga macmalka|garaadka macmalka|sirdoonka macmalka)\b/i.test(narration);
   const ambiguousGemini = /\b(?:constellation|zodiac|horoscope|nasa|astronaut)\b/i;
   if (products.some((name) => name.includes('gemini')) && ambiguousGemini.test(evidenceText) && !ambiguousGemini.test(narration)) return 0;
   const suppliedProducts = namedProducts(evidenceText).map((name) => name.toLowerCase());
   const words = new Set(terms(narration));
-  const evidence = new Set(searchWords(evidenceText));
-  const product = products.some((name) => {
-    const tokens = searchWords(name.replace(/^google /, ''));
-    return tokens.length > 0 && tokens.every((token) => evidence.has(token));
-  });
+  const product = products.some((name) =>
+    searchRelevance(cleanTitle(evidenceText), { text: name, kind: 'exact', product: name }, narration)?.product);
   if (products.length && suppliedProducts.length && !product) return 0;
   const suppliedVisuals = englishVisuals(evidenceText);
   const visualMatches = englishVisuals(narration).filter((phrase) =>
-    (phrase !== 'artificial intelligence' || !products.length || explicitAI) &&
-    (suppliedVisuals.includes(phrase) || searchWords(phrase).every((word) => evidence.has(word))));
+    (phrase !== 'business' || !products.length) && (phrase !== 'artificial intelligence' || !products.length || explicitAI) &&
+    (suppliedVisuals.includes(phrase) || searchRelevance(cleanTitle(evidenceText), { text: phrase, kind: 'broader' }, narration)));
   const overlap = terms(evidenceText).filter((word) => words.has(word)).length;
   if (!product && !visualMatches.length && overlap < 2) return 0;
   return (product ? 20 : 0) + visualMatches.reduce((sum, phrase) =>
@@ -59,6 +58,7 @@ export function sceneMatchScore(narration: string, evidenceText: string): number
 }
 
 export function suggestClips(scene: SceneTiming, assets: MediaAsset[]): SceneClip[] {
+  if (scene.branding) return [];
   const candidates = assets.flatMap((asset) => {
     if (!eligibleClip(asset)) return [];
     if (asset.flow) return asset.flow.sceneKey === sceneKey(scene) ? [{ asset, score: -1 }] : [];

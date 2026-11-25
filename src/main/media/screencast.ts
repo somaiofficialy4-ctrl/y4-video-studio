@@ -45,7 +45,10 @@ export async function captureFrames(page: Page, size: { width: number; height: n
     await session.detach().catch(() => undefined);
   }
   if (exceeded) throw new Error('The website recording exceeded its frame memory budget.');
-  if (frames.size < 2) throw new Error('Chrome did not capture moving frames.');
+  const first = frames.get(0);
+  if (!first || ![...frames.values()].some((frame) => !frame.equals(first))) {
+    throw new Error('Chrome did not capture moving frames. Choose a scrollable page or a public demonstration tab.');
+  }
   return { frames, count: Math.min(maxFrames, end) };
 }
 

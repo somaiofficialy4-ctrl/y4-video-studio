@@ -1,3 +1,4 @@
+import { isBrandingScene } from '../timeline/planning.ts';
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Project } from '../contracts.ts';
@@ -77,7 +78,8 @@ function Editor({ project }: { project: string }) {
   const clip = scene?.clips.find(({ id }) => id === clipId);
   const current = playhead < outroStart ? content?.scenes.find(({ from, frames }) =>
     from <= playhead && playhead < from + frames) : undefined;
-  const visible = current?.clips.find(({ from, frames, asset }) => from <= playhead && playhead < from + frames &&
+  const branded = !!content && !!current && isBrandingScene(content, current.index);
+  const visible = branded ? undefined : current?.clips.find(({ from, frames, asset }) => from <= playhead && playhead < from + frames &&
     state?.assets.some(({ id }) => id === asset));
   const videoTime = visible ? (visible.trim + playhead - visible.from) / fps : 0;
   useEffect(() => {
@@ -144,7 +146,7 @@ function Editor({ project }: { project: string }) {
             {visible ? <video ref={video} muted preload="metadata" onLoadedMetadata={(event) => { event.currentTarget.currentTime = videoTime; }}
               style={{ objectFit: visible.framing[format] }}
               src={`y4-media://design/clip/${project}/${visible.asset}`} />
-              : <p>{playhead >= outroStart ? 'Follow Me' : 'No moving footage at the playhead'}</p>}
+              : <p>{playhead >= outroStart || branded ? 'Follow Me'  : 'No moving footage at the playhead'}</p>}
           </div>
           {visible && <p>{state.assets.find(({ id }) => id === visible.asset)?.generated ? 'AI-generated illustration' : 'Approved moving footage'}</p>}
           {state.narrationUrl && <div><audio ref={audio} aria-label="Approved timeline narration" controls preload="metadata" src={state.narrationUrl}
@@ -177,6 +179,7 @@ function Editor({ project }: { project: string }) {
             <label><input name="motion" type="checkbox" defaultChecked={scene.motion} /> Enable scene motion graphics</label>
             <button disabled={busy}>Save scene</button>
           </form>
+          {isBrandingScene(content, scene.index) ? <p>The branded Follow Me outro needs no external footage.</p> : <>
           <label>Clip <select value={clip?.id ?? ''} onChange={(event) => setClipId(event.target.value)}>
             <option value="">Add approved clip</option>
             {scene.clips.map(({ id, asset }, index) => <option key={id} value={id}>{index + 1} · {state.assets.find((item) => item.id === asset)?.title ?? 'Missing footage'}</option>)}
@@ -198,6 +201,7 @@ function Editor({ project }: { project: string }) {
                 onClick={() => void change({ kind: 'remove', scene: scene.index, clip: clip.id })}>Remove clip</button>}
             </div>
           </form>
+          </>}
         </section>
       </div>
     </>}

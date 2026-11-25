@@ -11,13 +11,15 @@ import { layouts, transitionAt } from '../src/design/visuals.ts';
 import { DesignService } from '../src/main/design/service.ts';
 import { mediaResponse } from '../src/main/design/files.ts';
 import { StudioDatabase } from '../src/main/database.ts';
-import { sceneKey } from '../src/main/media/plan.ts';
+import { planScenes, sceneKey } from '../src/main/media/plan.ts';
 import { MediaService } from '../src/main/media/service.ts';
 import { ResearchData } from '../src/main/research/data.ts';
 import { TimelineService } from '../src/main/timeline/service.ts';
 import { VoiceService } from '../src/main/voice/service.ts';
 import type { MediaAsset } from '../src/media-contracts.ts';
 import { muuse } from '../src/voice-contracts.ts';
+import type { ScriptVersion } from '../src/research-contracts.ts';
+import { projectTimeline, reviewTimeline, toFrame } from '../src/timeline/planning.ts';
 
 test('Local recommendations use the topic, narration, and assigned demonstrations', () => {
   const project = { title: 'Interfaces', category: 'Technology' as const, notes: '' };
@@ -188,4 +190,19 @@ test('Local composition files support bounded range playback', async (t) => {
   assert.equal(await suffix.text(), 'ef');
   assert.equal(mediaResponse(file, new Request('http://localhost/', { headers: { range: 'bytes=8-' } })).status, 416);
   assert.equal(mediaResponse(file, new Request('http://localhost/', { method: 'HEAD' })).body, null);
+});
+
+test('a final Follow Me scene uses branding without requiring footage in Storyboard or Timeline', () => {
+  const scenes = planScenes({ narration: { hook: 'Ma ogtahay?', body: 'Waxaan eegaynaa shaqada.', close: 'Follow Me' } } as ScriptVersion, 59);
+  assert.equal(scenes.at(-1)?.branding, true);
+  const storyboard = sequenceStoryboard({ voice: 'voice', voiceDuration: 59, assignable: [], assets: [], ready: true, officialSources: [], reviewClips: [], scenesPending: [],
+    scenes: scenes.map((scene) => ({ ...scene, clips: [], suggestions: [], covered: 0, mode: 'automatic' })) });
+  assert.equal(storyboard.scenes.at(-1)?.branding, true);
+  assert.equal(storyboard.issues.some((issue) => issue.includes('Scene 3')), false);
+  const timeline = { source: { script: 1, voice: 'voice', storyboard: 'fixture' }, narrationFrames: toFrame(59),
+    scenes: scenes.map((scene) => ({ index: scene.index, narration: scene.narration, from: toFrame(scene.start),
+      frames: toFrame(scene.end) - toFrame(scene.start), clips: [], motion: true })) };
+  assert.equal(projectTimeline(timeline, new Map()).at(-1)?.branding, true);
+  assert.equal(reviewTimeline(timeline, new Map(), 'voice', 1, 59).some(({ message }) => message.includes('Scene 3')), false);
+  assert.equal(outroStart, 1740);
 });

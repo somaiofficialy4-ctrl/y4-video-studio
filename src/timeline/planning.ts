@@ -1,9 +1,13 @@
 import { fps, outroStart, totalFrames, type DesignScene } from '../design/contracts.ts';
 import { provenance } from '../design/planning.ts';
-import type { MediaAsset } from '../media-contracts.ts';
+import { isFollowMe, type MediaAsset } from '../media-contracts.ts';
 import type { TimelineContent, TimelineIssue } from './contracts.ts';
 
 export const toFrame = (seconds: number) => Math.round(seconds * fps);
+export const isBrandingScene = (content: TimelineContent, index: number) => {
+  const last = content.scenes.at(-1);
+  return last?.index === index && isFollowMe(last.narration);
+};
 export const sourceFrames = (seconds: number) => Math.floor(seconds * fps + 0.001);
 
 export function reviewTimeline(content: TimelineContent, assets: ReadonlyMap<string, MediaAsset>, voice: string | null,
@@ -30,6 +34,7 @@ export function reviewTimeline(content: TimelineContent, assets: ReadonlyMap<str
     if (scene.from < sceneEnd) add('overlap', `${name} overlaps a prior scene.`);
     if (end > totalFrames || scene.from < 0 || scene.frames < 1) add('bounds', `${name} is outside the 1,800-frame project.`);
     sceneEnd = Math.max(sceneEnd, end);
+    if (isBrandingScene(content, scene.index)) continue;
     if (!scene.clips.length) add('missing', `${name} has no moving footage.`);
     let cursor = scene.from;
     let placedUntil = scene.from;
@@ -58,11 +63,12 @@ export function projectTimeline(content: TimelineContent, assets: ReadonlyMap<st
   // Invalid edits remain visible in the editor. Give the Design Studio player a bounded,
   // non-overlapping projection until the user resolves those diagnostics.
   let until = 0;
-  return content.scenes.flatMap((scene) => {
+  return content.scenes.flatMap<DesignScene>((scene) => {
     const from = Math.max(scene.from, until, 0);
     const end = Math.min(totalFrames, scene.from + scene.frames);
     if (end <= from) return [];
     until = end;
+    if (isBrandingScene(content, scene.index)) return [{ index: scene.index, from, frames: end - from, clips: [], branding: true }];
     let cursor = from;
     const clips = [...scene.clips].sort((a, b) => a.from - b.from).flatMap((clip) => {
       const asset = assets.get(clip.asset);

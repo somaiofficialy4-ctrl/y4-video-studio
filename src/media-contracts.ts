@@ -20,7 +20,7 @@ export interface MediaSearchAttempt {
   rejected: Record<string, number>; rejectedClips?: { title: string; reason: string }[]; message?: string;
 }
 export interface MediaDiscovery {
-  items: MediaCandidate[]; note: string; diagnostics: MediaSearchAttempt[];
+  items: MediaCandidate[]; alternatives?: string[]; note: string; diagnostics: MediaSearchAttempt[];
 }
 export interface MediaAsset {
   id: string; project: string; title: string; source: string | null;
@@ -29,14 +29,15 @@ export interface MediaAsset {
   status: 'pending' | 'approved' | 'rejected'; duration: number; width: number; height: number; codec: string;
 }
 export interface MediaCandidate {
-  id: string; title: string; page: string; download: string; license: string; attribution: string;
+  id: string; title: string; page: string; download: string; license: string; attribution: string; relevance?: number;
   provider?: FootageProvider; footageKind?: FootageKind; description?: string; width?: number; height?: number; duration?: number;
 }
 export interface SceneClip {
   assetId: string; sourceIn: number; duration: number;
   framing: Record<Orientation, 'cover' | 'contain'>;
 }
-export interface SceneTiming { index: number; start: number; end: number; narration: string }
+export const isFollowMe = (text: string) => /^follow me[.!]?$/i.test(text.trim());
+export interface SceneTiming { index: number; start: number; end: number; narration: string; branding?: boolean }
 export interface MediaScene extends SceneTiming {
   clips: SceneClip[]; suggestions: SceneClip[]; mode: 'automatic' | 'manual'; covered: number;
 }

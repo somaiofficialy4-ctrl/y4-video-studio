@@ -10,8 +10,9 @@ const generalAgent = 'Y4VideoStudio/0.1.0 (public media acquisition)';
 const wikimediaAgent = 'Y4VideoStudio/0.1.0 (public media acquisition' +
   (contact && /^(?:https:\/\/[^\s()]+|[^\s@()]+@[^\s@()]+)$/.test(contact) && /^[\x21-\x7e]+$/.test(contact)
     ? '; ' + contact : '') + ')';
-export const web = PublicWeb.forAgent(generalAgent);
-const wikimediaWeb = PublicWeb.forAgent(wikimediaAgent);
+export const mediaMaxHeaderSize = 64 * 1024;
+export const web = PublicWeb.forAgent(generalAgent, mediaMaxHeaderSize);
+const wikimediaWeb = PublicWeb.forAgent(wikimediaAgent, mediaMaxHeaderSize);
 export const hostname = (url: URL) => url.hostname.replace(/\.$/, '');
 export const isWikimedia = (url: URL) => ['commons.wikimedia.org', 'upload.wikimedia.org'].includes(hostname(url));
 
@@ -53,7 +54,7 @@ export async function publicResponse(value: string, maxBytes: number, allow: (ur
     const response = await new Promise<{ status: number; bytes: Buffer; type: string; redirect?: string; csp?: string; quota?: StockQuota }>((resolve, reject) => {
       const target = new URL(url);
       if (auth?.provider === 'Pixabay') target.searchParams.set('key', auth.key);
-      const req = request(target, { agent: false, family: 4, signal,
+      const req = request(target, { agent: false, family: 4, signal, maxHeaderSize: mediaMaxHeaderSize,
         lookup: (_name, _options, callback) => callback(null, addresses[0], 4),
         headers: { 'User-Agent': isWikimedia(url) ? wikimediaAgent : generalAgent, 'Accept-Encoding': 'identity',
           ...(auth?.provider === 'Pexels' ? { Authorization: auth.key } : {}) },

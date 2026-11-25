@@ -183,6 +183,11 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
 
 function Scene({ scene, props }: { scene: DesignScene; props: DesignCompositionProps }) {
   const { fps } = useVideoConfig();
+  const frame = useCurrentFrame();
+  if (scene.branding && scene.from + frame >= outroStart) return null;
+  if (scene.branding) return <AbsoluteFill style={{ background: 'white', justifyContent: 'center', alignItems: 'center' }}>
+    {props.manifest.logo && <Img src={props.manifest.logo} alt="Y4" style={{ width: '26%', height: '23%', objectFit: 'contain' }} />}
+  </AbsoluteFill>;
   const shot = scene.motion === false ? { ...props, settings: { ...props.settings, motion: 0 } } : props;
   let cursor = scene.from;
   const takes = [];

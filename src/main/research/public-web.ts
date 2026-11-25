@@ -55,9 +55,9 @@ const downloadLimit = 1_500_000;
 const decoders = new Map([['br', brotliDecompressSync], ['gzip', gunzipSync], ['deflate', inflateSync]]);
 const defaultResolve: ResolvePublic = async (host) => (await lookup(host, { all: true, family: 4 }))
   .map(({ address }) => address);
-const requestWithAgent = (userAgent: string): RequestPublic => (url, address, signal) => new Promise((resolve, reject) => {
+const requestWithAgent = (userAgent: string, maxHeaderSize?: number): RequestPublic => (url, address, signal) => new Promise((resolve, reject) => {
   const req = request(url, {
-    agent: false, family: 4, signal,
+    agent: false, family: 4, signal, maxHeaderSize,
     lookup: (_host, _options, callback) => callback(null, address, 4),
     headers: { 'User-Agent': userAgent, Accept: 'text/html, application/rss+xml, application/atom+xml, text/plain, application/json, application/xml', 'Accept-Encoding': 'gzip, br, deflate' },
   }, (response) => {
@@ -155,8 +155,8 @@ export class PublicWeb {
     }
   }
 
-  static forAgent(userAgent: string): PublicWeb {
-    return new PublicWeb(defaultResolve, requestWithAgent(userAgent), userAgent.split('/')[0], true);
+  static forAgent(userAgent: string, maxHeaderSize?: number): PublicWeb {
+    return new PublicWeb(defaultResolve, requestWithAgent(userAgent, maxHeaderSize), userAgent.split('/')[0], true);
   }
 
   async assertAllowed(value: string): Promise<void> {

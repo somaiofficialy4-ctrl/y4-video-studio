@@ -42,6 +42,10 @@ function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
     </select></label>;
   }
 
+  if (scene.branding) return <article className="research-row">
+    <h3>Scene {scene.index + 1} · Y4 outro</h3>
+    <p>Follow Me · Uses the original Y4 logo and animated outro. No external footage needed.</p>
+  </article>;
   return <article className="research-row">
     <h3>Scene {scene.index + 1} · {scene.start.toFixed(2)}–{scene.end.toFixed(2)} s</h3>
     <p>{scene.narration}</p>
@@ -185,6 +189,7 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
   const [project, setProject] = useState(initialProject || projects[0]?.id || '');
   const [state, setState] = useState<MediaState | null>(null);
   const [keywords, setKeywords] = useState('');
+  const [alternatives, setAlternatives] = useState<string[]>([]);
   const [diagnostics, setDiagnostics] = useState<MediaSearchAttempt[]>([]);
   const [items, setItems] = useState<MediaCandidate[]>([]);
   const [notice, setNotice] = useState('');
@@ -236,12 +241,18 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
   const providers = [...new Set(items.flatMap(({ provider }) => provider ? [provider] : []))];
   const clip = state?.assets.find(({ id }) => id === selected);
   const savedProvider = clip?.provider;
+  function search(query: string) {
+    void run(async () => {
+      const next = await media.discover(project, scene, query);
+      setItems(next.items); setDiagnostics(next.diagnostics); setAlternatives(next.alternatives ?? []); setNotice(next.note);
+    });
+  }
 
   return <div className="ai-stack">
     <DraftWarning project={project} />
     <section className="card panel">
       <label>Project<select value={project} disabled={busy} onChange={(event) => {
-        setProject(event.target.value); setSearchScene(''); setKeywords(''); setDiagnostics([]); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
+        setProject(event.target.value); setSearchScene(''); setKeywords(''); setDiagnostics([]); setAlternatives([]); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
       }}>
         <option value="">Select a project</option>
         {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
@@ -257,7 +268,7 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     {state && <section className="card panel">
       <div className="panel-heading"><h2>Scene footage</h2>
         <button className="primary" disabled={!state.ready || busy}
-          onClick={() => void run(async () => { setState(await media.plan(project)); setSearchScene(''); setItems([]); setDiagnostics([]); })}>Plan scenes</button></div>
+          onClick={() => void run(async () => { setState(await media.plan(project)); setSearchScene(''); setItems([]); setDiagnostics([]); setAlternatives([]); })}>Plan scenes</button></div>
       {state.voiceDuration != null && <p className="muted">Estimated segment boundaries use {state.voiceDuration.toFixed(2)} seconds of approved narration.</p>}
       {state.voiceDuration !== null && state.voiceDuration > narrationLimit &&
         <p className="error">Narration exceeds the {narrationLimit}-second footage budget. Shorten the script and approve a new take.</p>}
@@ -270,22 +281,23 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     </section>}
     {!!project && !storyboard && <section className="card panel form">
       <div className="panel-heading"><h2>Acquire moving footage</h2>
-        <button className="secondary" disabled={busy} onClick={() => void run(async () => {
-          const next = await media.discover(project, scene, keywords.trim());
-          setItems(next.items); setDiagnostics(next.diagnostics); setNotice(next.note);
-        })}>Discover footage</button></div>
+        <button className="secondary" disabled={busy} onClick={() => search(keywords.trim())}>Discover footage</button></div>
       {!!state?.scenes.length && <label>Search footage for<select value={searchScene} disabled={busy} onChange={(event) => {
-        setSearchScene(event.target.value); setItems([]); setDiagnostics([]); setNotice('');
+        setSearchScene(event.target.value); setItems([]); setDiagnostics([]); setAlternatives([]); setNotice('');
       }}>
         <option value="">Whole project</option>
-        {state.scenes.map(({ index, start, end }) => <option key={index} value={index}>
+        {state.scenes.filter(({ branding }) => !branding).map(({ index, start, end }) => <option key={index} value={index}>
           Scene {index + 1} · {start.toFixed(1)}–{end.toFixed(1)} s
         </option>)}
       </select></label>}
       <label>Manual English keywords (optional)<input value={keywords} maxLength={100} disabled={busy}
         placeholder="e.g. smartphone app tutorial" onChange={(event) => {
-          setKeywords(event.target.value); setItems([]); setDiagnostics([]); setNotice('');
+          setKeywords(event.target.value); setItems([]); setDiagnostics([]); setAlternatives([]); setNotice('');
         }} /></label>
+      {!!alternatives.length && <div className="actions" aria-label="Alternative footage searches">
+        {alternatives.map((query) => <button key={query} className="secondary" disabled={busy}
+          onClick={() => { setKeywords(query); search(query); }}>Retry with {query}</button>)}
+      </div>}
       {!!diagnostics.length && <details>
         <summary>Search diagnostics ({diagnostics.length})</summary>
         {diagnostics.map((attempt, index) => <div className="research-row" key={index}>

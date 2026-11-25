@@ -45,6 +45,7 @@ export interface DesignScene {
   frames: number;
   clips: DesignClip[];
   motion?: boolean;
+  branding?: boolean;
 }
 export interface DesignManifest {
   title: string;

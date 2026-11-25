@@ -77,7 +77,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   registerVoice(voice, handle);
   const providerKeys = new MediaProviderCredentials(dataPath, safeStorage, smoke ? {} : undefined);
   media = new MediaService(db, join(dataPath, 'media'),
-    (url, orientation, folder, demo, navigate) => capturePage(url, orientation, folder, demo, undefined, navigate), undefined,
+    (url, orientation, folder, demo, navigate, progress) => capturePage(url, orientation, folder, demo, undefined, navigate, progress), undefined,
     smokeDirectory ? {
       search: async (query) => query === 'smartphone' ? [{
         id: 'smoke-smartphone', title: 'Smartphone footage fixture', page: 'https://commons.wikimedia.org/wiki/File:Smoke.webm',

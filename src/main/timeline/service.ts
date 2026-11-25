@@ -8,7 +8,7 @@ import { workingVersion } from '../content/preview.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { provenance, sequenceStoryboard } from '../../design/planning.ts';
 import { totalFrames } from '../../design/contracts.ts';
-import { projectTimeline, reviewTimeline, sourceFrames, toFrame } from '../../timeline/planning.ts';
+import { isBrandingScene, projectTimeline, reviewTimeline, sourceFrames, toFrame } from '../../timeline/planning.ts';
 import type { TimelineContent, TimelineEdit, TimelineState } from '../../timeline/contracts.ts';
 
 type Head = { version: number; epoch: number; redo: string };
@@ -164,6 +164,8 @@ export class TimelineService {
         following.from += delta;
         for (const clip of following.clips) clip.from += delta;
       }
+    } else if (edit.kind !== 'remove' && isBrandingScene(content, scene.index)) {
+      throw new Error('The branded Follow Me outro needs no external footage.');
     } else if (edit.kind === 'add') {
       const asset = this.assets(media).get(edit.asset);
       if (!asset || (asset.flow && asset.flow.sceneKey !== sceneKey(scene))) throw new Error('Choose approved footage for this scene.');
