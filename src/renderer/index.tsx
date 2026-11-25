@@ -169,15 +169,16 @@ function App() {
         openMedia={(id) => production('Media Library', id)} openStoryboard={(id) => production('Storyboard', id)} />}
       {page === 'Design Studio' && <DesignPage projects={projects ?? []} initialProject={productionProject}
         openStoryboard={(id) => production('Storyboard', id)} />}
-      {page === 'Timeline Editor' && <TimelinePage projects={projects ?? []} initialProject={productionProject}
+      {page === 'Timeline Editor' && <TimelinePage projects={projects ?? []} initialProject={productionProject} selectProject={setProductionProject}
         openDesign={(id) => production('Design Studio', id)} openStoryboard={(id) => production('Storyboard', id)} />}
-      {page === 'Storyboard' && <MediaPage projects={projects ?? []} initialProject={productionProject} storyboard />}
+      {page === 'Storyboard' && <MediaPage projects={projects ?? []} initialProject={productionProject} storyboard selectProject={setProductionProject}
+        openTimeline={(id) => production('Timeline Editor', id)} />}
       {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
       {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} imported={contentResearch} returnToContent={() => go('Content Import')} />}
       {page === 'Script Editor' && <ScriptPage projects={projects ?? []} initialProject={productionProject}
         openResearch={(id) => production('Research Center', id)} openVoice={(id) => production('Voice Studio', id)}
         openContent={(id) => production('Content Import', id)} />}
-      {page === 'Voice Studio' && <VoicePage projects={projects ?? []} initialProject={productionProject}
+      {page === 'Voice Studio' && <VoicePage projects={projects ?? []} initialProject={productionProject} selectProject={setProductionProject}
         openScript={(id) => production('Script Editor', id)} />}
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}

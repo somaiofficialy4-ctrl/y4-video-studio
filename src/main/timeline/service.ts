@@ -4,7 +4,8 @@ import type { MediaService } from '../media/service.ts';
 import type { MediaState } from '../../media-contracts.ts';
 import { maxSceneClips } from '../../media-contracts.ts';
 import { sceneKey } from '../media/plan.ts';
-import { workingVersion } from '../content/preview.ts';
+import { ResearchData } from '../research/data.ts';
+import { canPreviewScript, workingVersion } from '../content/preview.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { provenance, sequenceStoryboard } from '../../design/planning.ts';
 import { previewTiming } from '../../design/timing.ts';
@@ -56,6 +57,24 @@ export class TimelineService {
     return { epoch: head.epoch, scenes: projectTimeline(content, assets), issues };
   }
 
+  private storyboardImport(project: string, revision: number | undefined, media: MediaState):
+    { blocker: string } | { revision: number; voice: string; duration: number } {
+    if (revision === undefined) {
+      const script = new ResearchData(this.studio.db).latest(project);
+      return { blocker: canPreviewScript(script)
+        ? 'Enable Draft Preview Mode for the current revision in Content Import.'
+        : 'Timeline import requires a current approved script or a complete Somali imported script eligible for Draft Preview.' };
+    }
+    if (!media.voice) return { blocker: 'Accept a take for the current script in Voice Studio.' };
+    if (media.voiceDuration === null || !Number.isFinite(media.voiceDuration) || media.voiceDuration <= 0) {
+      return { blocker: 'The accepted take has no valid measured duration. Choose another saved take in Voice Studio.' };
+    }
+    try { this.voice.workingFile(project, media.voice); }
+    catch { return { blocker: 'The accepted take’s WAV file is unavailable. Restore it or choose another saved take in Voice Studio.' }; }
+    if (!media.scenes.length) return { blocker: 'Plan scenes in Storyboard for the currently accepted take.' };
+    return { revision, voice: media.voice, duration: media.voiceDuration };
+  }
+
   state(project: string): TimelineState {
     const media = this.media.state(project);
     const script = workingVersion(this.studio, project)?.revision;
@@ -72,11 +91,13 @@ export class TimelineService {
         narrationUrl = `y4-media://design/voice/${project}/${content.source.voice}`;
       } catch { issues.push({ code: 'narration', message: 'The approved narration audio is unavailable.' }); }
     }
+    const eligibility = this.storyboardImport(project, script, media);
+    const importBlocker = 'blocker' in eligibility ? eligibility.blocker : null;
     return {
       version: head?.version ?? null, epoch: head?.epoch ?? 0, content, issues, previewScenes,
       preview: previewTiming(media.voiceDuration, previewScenes),
       canUndo: saved?.parent != null, canRedo: !!head && (JSON.parse(head.redo) as number[]).length > 0,
-      canImport: !!script && !!media.voice && media.scenes.length > 0,
+      canImport: importBlocker === null, importBlocker,
       storyboardChanged: !!content && storyboardDigest(media) !== content.source.storyboard,
       narrationUrl,
       hasLogo: typeof this.studio.db.prepare('SELECT logo FROM project_designs WHERE project=?').get(project)?.logo === 'string',
@@ -133,13 +154,12 @@ export class TimelineService {
   private import(project: string): TimelineContent {
     const script = workingVersion(this.studio, project);
     const media = this.media.state(project);
-    if (!script || !media.voice || media.voiceDuration === null || !media.scenes.length) {
-      throw new Error('Approve narration and plan scenes in Storyboard before importing.');
-    }
+    const eligibility = this.storyboardImport(project, script?.revision, media);
+    if ('blocker' in eligibility) throw new Error(eligibility.blocker);
     const { scenes } = sequenceStoryboard(media);
     return {
-      source: { script: script.revision, voice: media.voice, storyboard: storyboardDigest(media) },
-      narrationFrames: toFrame(media.voiceDuration),
+      source: { script: eligibility.revision, voice: eligibility.voice, storyboard: storyboardDigest(media) },
+      narrationFrames: toFrame(eligibility.duration),
       scenes: scenes.map((scene, index) => ({
         index: scene.index, from: scene.from, frames: scene.frames, narration: media.scenes[index].narration, motion: true,
         clips: scene.clips.map(({ id, from, frames, trim, framing }, slot) => ({

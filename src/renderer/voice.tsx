@@ -39,8 +39,8 @@ function Listen({ project, id, label, sample = false }: { project: string; id: s
   </div>;
 }
 
-export function VoicePage({ projects, initialProject, openScript }: {
-  projects: Project[]; initialProject: string; openScript: (id: string) => void;
+export function VoicePage({ projects, initialProject, selectProject, openScript }: {
+  projects: Project[]; initialProject: string; selectProject: (id: string) => void; openScript: (id: string) => void;
 }) {
   const [project, setProject] = useState(initialProject || projects[0]?.id || '');
   const [state, setState] = useState<VoiceState | null>(null);
@@ -117,6 +117,15 @@ export function VoicePage({ projects, initialProject, openScript }: {
   }
   const take = state?.versions.find(({ id }) => id === selected);
   const busy = working || running || !!state?.busy;
+  const busyReason = busy ? 'Wait for the current Voice Studio operation.' : null;
+  const reviewReason = busyReason ?? (take?.outdated ? 'This take belongs to a different script revision. Select a take for the current script.' : null);
+  const acceptReason = reviewReason ?? (take?.status === 'approved'
+    ? state?.draftPreview ? 'This take is already in use for Draft Preview. You can import its planned scenes in Timeline Editor.'
+      : 'This take is already approved for the current script.'
+    : null);
+  const rejectReason = reviewReason ?? (take?.status === 'rejected' ? 'This take is already rejected.' : null);
+  const exportReason = busyReason ?? (state?.draftPreview
+    ? 'Audio export requires factual and rights verification and approval of the imported script.' : null);
   const geminiReady = !!state?.preferredGemini && JSON.stringify(state.preferredGemini) === JSON.stringify(gemini);
   const canGenerate = provider === 'gemini' ? geminiReady && confirmed : rate === state?.rate;
   function generate(forceReview: boolean, fresh = false) {
@@ -179,7 +188,7 @@ export function VoicePage({ projects, initialProject, openScript }: {
         {check.message} FFmpeg {check.ffmpeg ? 'available' : 'missing'}. FFprobe {check.ffprobe ? 'available' : 'missing'}.</p>}
       <fieldset disabled={busy}>
         <label>Project<select value={project} onChange={(event) => {
-          setProject(event.target.value); setState(null); choose(''); setComparison(''); setConfirmed(false); setError(''); setNotice('');
+          setProject(event.target.value); selectProject(event.target.value); setState(null); choose(''); setComparison(''); setConfirmed(false); setError(''); setNotice('');
         }}>
           <option value="">Select a project</option>{projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}</select></label>
         {state && <label>Voice provider<select value={provider} onChange={(event) => {
@@ -270,20 +279,21 @@ export function VoicePage({ projects, initialProject, openScript }: {
         <p>{take.duration.toFixed(2)} seconds · {take.voice} · {take.model ?? `Edge TTS · ${percent(take.rate)} rate`} · {take.outdated ? 'Outdated script' : take.status}</p>
         <p className={take.duration < narrationTarget || take.duration > narrationLimit ? 'error' : 'muted'}>
           {take.duration < narrationTarget || take.duration > narrationLimit
-            ? 'Design Studio requires 58–60 seconds. Adjust delivery or the script and review another take.'
+            ? 'Final production requires a 58–60 second take. Draft editing can use this take.'
             : 'Fits the production window. The branded outro begins at 58 seconds.'}</p>
         {audio && <audio className="voice-player" key={audio} controls preload="metadata" src={audio}
       onPlay={(event) => soloPlayback(event.currentTarget)}
           onError={() => setPlaybackError('This audio file could not be played.')} />}
         {playbackError && <p className="error" role="alert">{playbackError}</p>}
         <div className="actions">
-          <button className="primary" disabled={busy || take.outdated || take.status === 'approved'}
+          <button className="primary" disabled={!!acceptReason} aria-describedby={acceptReason ? "voice-accept-reason" : undefined}
             onClick={() => review('approved')}>{state.draftPreview ? 'Use Voiceover in Draft Preview' : 'Approve Voiceover'}</button>
-          <button className="secondary" disabled={busy || take.outdated || take.status === 'rejected'}
+          <button className="secondary" disabled={!!rejectReason} title={rejectReason ?? undefined}
             onClick={() => review('rejected')}>Reject Voiceover</button>
-          {(['wav', 'mp3'] as const).map((format) => <button className="secondary" disabled={busy || !!state.draftPreview} key={format}
+          {(['wav', 'mp3'] as const).map((format) => <button className="secondary" disabled={!!exportReason} title={exportReason ?? undefined} key={format}
             onClick={() => exportVoice(format)}>Export {format.toUpperCase()}</button>)}
         </div>
+        {acceptReason && <p id="voice-accept-reason" className="muted">{acceptReason}</p>}
       </div>}
       {state.versions.length > 1 && <label>Compare with<select value={comparison} onChange={(event) => setComparison(event.target.value)}>
         <option value="">Select another take</option>{state.versions.filter(({ id }) => id !== selected).map((version) =>

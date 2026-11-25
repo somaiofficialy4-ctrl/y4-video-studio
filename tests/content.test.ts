@@ -217,13 +217,14 @@ test('Draft Preview enables local production modules while blocking final approv
   const voice = new VoiceService(db, join(dir, 'voice'), {
     check: async () => ({ voice: muuse, available: true, ffmpeg: true, ffprobe: true, message: 'fixture' }),
     synthesize: async (_input, output) => { synthesis++; writeFileSync(output, 'raw'); },
-    process: async (_input, wav, mp3) => { writeFileSync(wav, 'voice'); writeFileSync(mp3, 'voice'); return 58; },
+    process: async (_input, wav, mp3) => { writeFileSync(wav, 'voice'); writeFileSync(mp3, 'voice'); return 38.6; },
   });
   const media = new MediaService(db, join(dir, 'media'), async () => { throw new Error('unexpected recording'); });
   const timeline = new TimelineService(db, media, voice);
   const design = new DesignService(db, media, voice, join(dir, 'brand'), undefined, timeline);
   const request = { project, scriptRevision: draft.revision, forceReview: false, provider: 'edge' as const, confirmed: false };
   await assert.rejects(voice.generateSelected(request), /Approve the latest script/);
+  assert.match(timeline.state(project).importBlocker!, /Enable Draft Preview Mode/);
   invoke(contentChannels.enablePreview, { project, revision: draft.revision });
   assert.equal(content.state(project).preview, true);
   const reopened = new StudioDatabase(path);
@@ -234,6 +235,7 @@ test('Draft Preview enables local production modules while blocking final approv
   assert.equal(voice.state(project).draftPreview, true);
   await assert.rejects(voice.generateSelected({ ...request, provider: 'gemini' }), /Explicitly approve/);
   await assert.rejects(voice.generate(project, draft.revision, false), /Approve the latest script/);
+  assert.match(timeline.state(project).importBlocker!, /Accept a take/);
   const take = await voice.generateSelected(request);
   assert.equal((await voice.generateSelected(request)).id, take.id);
   assert.equal(synthesis, 1);
@@ -242,8 +244,18 @@ test('Draft Preview enables local production modules while blocking final approv
   assert.throws(() => voice.approvedFile(project, take.id), /Approve/);
   assert.throws(() => voice.assertExportable(project, take.id), /cannot be exported/);
   assert.equal(db.db.prepare('SELECT calibrationApprovedAt FROM voice_versions WHERE id=?').get(take.id)?.calibrationApprovedAt, null);
+  const blocked = timeline.state(project);
+  assert.equal(blocked.canImport, false);
+  assert.match(blocked.importBlocker!, /Plan scenes/);
+  assert.throws(() => timeline.change(project, 0, 'import'), { message: blocked.importBlocker! });
   assert.equal(media.plan(project).voice, take.id);
-  assert.equal(timeline.change(project, 0, 'import').content?.source.script, draft.revision);
+  assert.equal(timeline.state(project).canImport, true);
+  assert.equal(timeline.state(project).importBlocker, null);
+  const imported = timeline.change(project, 0, 'import');
+  assert.equal(imported.content?.source.script, draft.revision);
+  assert.equal(imported.content?.narrationFrames, 1158);
+  assert.ok(imported.narrationUrl);
+  assert.ok(imported.issues.some(({ message }) => /38.60 s.*58–60/.test(message)));
   const studio = design.state(project);
   assert.equal(studio.draftPreview, true);
   assert.ok(studio.manifest.narration);

@@ -23,6 +23,7 @@ export interface TimelineState {
   canUndo: boolean;
   canRedo: boolean;
   canImport: boolean;
+  importBlocker: string | null;
   storyboardChanged: boolean;
   content: TimelineContent | null;
   preview: PreviewTiming;

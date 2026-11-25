@@ -76,6 +76,13 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         button(pageName).click();
         await waitFor(() => document.querySelector('h1')?.textContent === pageName &&
           document.querySelector('.draft-preview-warning')?.textContent === warning, pageName + ' draft warning');
+        if (pageName === 'Storyboard') {
+          (await waitFor(() => button('Open Timeline Editor'), 'Storyboard timeline shortcut')).click();
+          await waitFor(() => document.querySelector('h1')?.textContent === 'Timeline Editor' &&
+            [...document.querySelectorAll('select')].some(node => node.value === project) &&
+            button('Import Storyboard')?.disabled &&
+            document.querySelector('#timeline-import-reason')?.textContent.includes('Accept a take'), 'Draft import prerequisite');
+        }
         if (pageName === 'Design Studio') {
           await waitFor(() => button('Approve design')?.disabled && button('Render three-second proof')?.disabled, 'Draft render gate');
         }

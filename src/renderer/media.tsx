@@ -184,8 +184,9 @@ function FootageAutomation({ project, state, busy, run, onState }: {
   </section>;
 }
 
-export function MediaPage({ projects, initialProject, storyboard = false }: {
+export function MediaPage({ projects, initialProject, storyboard = false, selectProject, openTimeline }: {
   projects: Project[]; initialProject: string; storyboard?: boolean;
+  selectProject?: (id: string) => void; openTimeline?: (id: string) => void;
 }) {
   const [project, setProject] = useState(initialProject || projects[0]?.id || '');
   const [state, setState] = useState<MediaState | null>(null);
@@ -264,11 +265,14 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     <DraftWarning project={project} />
     <section className="card panel">
       <label>Project<select value={project} disabled={busy} onChange={(event) => {
-        setProject(event.target.value); setSearchScene(''); setKeywords(''); setDiagnostics([]); setAlternatives([]); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
+        setProject(event.target.value); selectProject?.(event.target.value); setSearchScene(''); setKeywords(''); setDiagnostics([]); setAlternatives([]); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');
       }}>
         <option value="">Select a project</option>
         {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
       </select></label>
+      {storyboard && project && openTimeline && <div className="actions">
+        <button className="secondary" onClick={() => openTimeline(project)}>Open Timeline Editor</button>
+      </div>}
       {busy && <p className="muted" role="status"> {progress?.message ?? 'Working on media…'}
         {!!progress?.received && ` ${(progress.received / 1048576).toFixed(1)} MiB`}
         {!!progress?.total && ` of ${(progress.total / 1048576).toFixed(1)} MiB`}</p>}

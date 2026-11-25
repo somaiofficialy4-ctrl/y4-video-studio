@@ -13,14 +13,15 @@ const seconds = (frames: number) => (frames / fps).toFixed(2);
 const errorText = (error: unknown) => String(error instanceof Error ? error.message : error)
   .replace(/^Error invoking remote method '[^']+': Error: /, '');
 
-export function TimelinePage({ projects, initialProject, openDesign, openStoryboard }: {
-  projects: Project[]; initialProject: string; openDesign: (id: string) => void; openStoryboard: (id: string) => void;
+export function TimelinePage({ projects, initialProject, selectProject, openDesign, openStoryboard }: {
+  projects: Project[]; initialProject: string; selectProject: (id: string) => void; openDesign: (id: string) => void; openStoryboard: (id: string) => void;
 }) {
-  const [project, setProject] = useState(initialProject);
+  const [selected, setSelected] = useState<string>();
+  const project = selected ?? (initialProject || projects[0]?.id || '');
   return <div className="ai-panel">
     <DraftWarning project={project} />
     <section className="card panel">
-      <label>Project <select value={project} onChange={(event) => setProject(event.target.value)}>
+      <label>Project <select value={project} onChange={(event) => { setSelected(event.target.value); selectProject(event.target.value); }}>
         <option value="">Choose a project</option>
         {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
       </select></label>
@@ -28,6 +29,7 @@ export function TimelinePage({ projects, initialProject, openDesign, openStorybo
         <button className="secondary" onClick={() => openStoryboard(project)}>Open Storyboard</button>
         <button className="secondary" onClick={() => openDesign(project)}>Open Design Studio</button>
       </div>}
+      {!project && <p className="muted">Choose a project to load its Storyboard and timeline revisions.</p>}
     </section>
     {project && <Editor key={project} project={project} />}
   </div>;
@@ -88,6 +90,14 @@ function Editor({ project }: { project: string }) {
     if (video.current?.readyState && Math.abs(video.current.currentTime - videoTime) > 0.025) video.current.currentTime = videoTime;
   }, [videoTime, visible?.id]);
 
+  const importReason = busy ? 'Wait for the current timeline operation.' :
+    error && !state ? 'Timeline data could not be loaded.' :
+      state ? state.importBlocker : 'Loading the project’s Storyboard and timeline.';
+  const undoReason = busy ? importReason : state?.canUndo ? null :
+    state ? 'There is no earlier revision to undo.' : importReason;
+  const redoReason = busy ? importReason : state?.canRedo ? null :
+    state ? 'There is no undone revision to redo.' : importReason;
+
   function timing(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -98,15 +108,15 @@ function Editor({ project }: { project: string }) {
     <section className="card panel">
       <div className="panel-heading"><h2>Timeline revisions</h2><span>{state?.version ? `Revision ${state.version}` : 'No timeline saved'}</span></div>
       <div className="actions">
-        <button disabled={!state?.canImport || busy} onClick={() => {
+        <button disabled={!!importReason} aria-describedby={importReason ? "timeline-import-reason" : undefined} onClick={() => {
           if (!content || window.confirm('Import the current Storyboard as a new revision? Your current timing remains in history.')) void change('import');
         }}>{content ? 'Reimport Storyboard' : 'Import Storyboard'}</button>
-        <button className="secondary" disabled={!state?.canUndo || busy} onClick={() => void change('undo')}>Undo</button>
-        <button className="secondary" disabled={!state?.canRedo || busy} onClick={() => void change('redo')}>Redo</button>
+        <button className="secondary" disabled={!!undoReason} title={undoReason ?? undefined} onClick={() => void change('undo')}>Undo</button>
+        <button className="secondary" disabled={!!redoReason} title={redoReason ?? undefined} onClick={() => void change('redo')}>Redo</button>
       </div>
       {error && <p role="alert">{error}</p>}
       {state && <p className="muted">{seconds(previewFrames)} s preview · Outro at {seconds(outroFrom)} s</p>}
-      {state && !content && <p className="muted">Approve narration and plan scenes in Storyboard before importing.</p>}
+      {importReason && <p className="muted" id="timeline-import-reason">{importReason}</p>}
       {state?.storyboardChanged && <p className="muted">Storyboard assignments or scene timing changed. Reimport to use the current Storyboard.</p>}
       {!!state?.history.length && <details><summary>Revision history</summary><ol>
         {state.history.map(({ version, parent, operation }) => <li key={version}>Revision {version} · {operation}{parent !== null && ` · from ${parent}`}</li>)}
