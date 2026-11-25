@@ -1,3 +1,4 @@
+import { flowChannels, type FlowApi } from './flow-contracts.ts';
 import { mediaChannels } from './media-contracts.ts';
 import type { MediaApi } from './media-contracts.ts';
 import { voiceChannels } from './voice-contracts.ts';
@@ -96,3 +97,16 @@ const media: MediaApi = {
   review: (input) => ipcRenderer.invoke(mediaChannels.review, input),
 };
 contextBridge.exposeInMainWorld('studioMedia', media);
+
+
+const flow: FlowApi = {
+  state: (project) => ipcRenderer.invoke(flowChannels.state, project),
+  credits: () => ipcRenderer.invoke(flowChannels.credits),
+  configure: (input) => ipcRenderer.invoke(flowChannels.configure, input),
+  prepare: (input) => ipcRenderer.invoke(flowChannels.prepare, input),
+  approve: (input) => ipcRenderer.invoke(flowChannels.approve, input),
+  open: (input) => ipcRenderer.invoke(flowChannels.open, input),
+  settle: (input) => ipcRenderer.invoke(flowChannels.settle, input),
+  importMedia: (input) => ipcRenderer.invoke(flowChannels.importMedia, input),
+};
+contextBridge.exposeInMainWorld('studioFlow', flow);

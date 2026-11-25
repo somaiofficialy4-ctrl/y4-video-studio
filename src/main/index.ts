@@ -1,3 +1,6 @@
+import { flowUrl } from '../flow-contracts.ts';
+import { FlowService } from './flow/service.ts';
+import { registerFlow } from './flow/ipc.ts';
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session } from 'electron';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -68,6 +71,10 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
         bytes: readFileSync(process.env.Y4_MEDIA_SMOKE_CLIP ?? join(smokeDirectory, 'video-fixture.mp4')) }),
     } : undefined, providerKeys);
   registerMedia(media, providerKeys, handle);
+  registerFlow(new FlowService(db, media), handle, smokeDirectory ? {
+    open: async (url) => { if (url !== flowUrl) throw new Error('Unexpected Flow URL.'); },
+    pick: async () => ({ canceled: false, filePaths: [join(smokeDirectory, 'flow-fixture.png')] }),
+  } : undefined);
   registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
     url,
     type: 'application/rss+xml',
@@ -283,6 +290,51 @@ async function launch(): Promise<void> {
       })()
     `);
     console.log(playback);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=white:s=320x180', '-frames:v', '1', '-threads', '1',
+      '-update', '1', join(smokeDirectory, 'flow-fixture.png')], { timeout: 9000 });
+    const flowSmoke = await window.webContents.executeJavaScript(`
+      (async () => {
+        const project = '${fixtureProject.id}';
+        const api = window.studioFlow;
+        const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent === label);
+        async function waitFor(read) {
+          for (let i = 0; i < 120; i++) {
+            const value = read();
+            if (value) return value;
+            await new Promise(resolve => setTimeout(resolve, 30));
+          }
+          throw new Error('Flow smoke interface did not become ready.');
+        }
+        button('Google Flow Studio').click();
+        await waitFor(() => button('Prepare prompt and estimate'));
+        const state = await api.state(project);
+        if (state.scenes.length !== 3 || (await api.credits()).balance !== null) throw new Error('Flow defaults failed.');
+        const draft = { project, revision: state.revision, scene: null, purpose: 'thumbnail',
+          model: 'banana-lite', seconds: 0, resolution: '360p', visualDirection: '' };
+        const estimate = await api.prepare(draft);
+        if (estimate.credits !== 0 || !estimate.prompt.includes('Ma ogtahay')) throw new Error('Flow prompt estimate failed.');
+        let rejected = false;
+        try { await api.approve({ ...draft, credits: 0 }); } catch { rejected = true; }
+        if (!rejected) throw new Error('Flow confirmation gate failed.');
+        const job = await api.approve({ ...draft, credits: 0, confirmed: true });
+        const target = { project, id: job.id };
+        await api.open(target);
+        await api.settle({ ...target, used: true });
+        if (!await api.importMedia({ ...target, authorized: true })) throw new Error('Flow fixture import failed.');
+        const asset = (await window.studioMedia.state(project)).assets.find(item => item.flow?.requestId === job.id);
+        if (!asset || asset.status !== 'pending') throw new Error('Flow import provenance failed.');
+        button('Open Media Library').click();
+        const select = await waitFor(() => [...document.querySelectorAll('select')].find(node =>
+          [...node.options].some(option => option.value === asset.id)));
+        select.value = asset.id;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        await waitFor(() => document.querySelector('img.media-preview')?.naturalWidth === 854);
+        button('Approve media').click();
+        await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Media approved.');
+        return 'Flow Studio verified prompt pricing, explicit approval, browser handoff stub, local PNG import, preview and review without contacting Google';
+      })()
+    `);
+    console.log(flowSmoke);
     app.quit();
   }
 }

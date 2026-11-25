@@ -116,3 +116,35 @@ The desktop smoke test needs a graphical display. It launches the packaged front
 - The sidebar uses a text Y4 monogram until the original branding asset is supplied. Planned production screens display their current status.
 
 See [MASTER_SPEC.md](MASTER_SPEC.md) for requirements and [ROADMAP.md](ROADMAP.md) for phase boundaries.
+
+## Google Flow Studio
+
+Google Flow Studio is an assisted workflow for an existing Google AI Plus subscription. It prepares video, scene illustration, and thumbnail prompts locally from the latest approved script. It uses the same scene splitting as Storyboard and can prepare prompts before voice approval. Approved Muuse narration still supplies Storyboard timing. Authentic, authorized website recordings and product demonstrations take precedence. A generated clip is labeled as an AI illustration and can fill a gap in its intended scene. Its clip ID and trim are shared across both orientations.
+
+Google documents the [Flow web application](https://labs.google/fx/tools/flow) and [supported regions](https://support.google.com/flow/answer/16353544?hl=en), including Uganda. We found no documented public API for generating with a consumer Flow subscription, fetching its balance, or collecting its downloads. Gemini Developer API media pricing applies separately. Google has retired the Veo preview models in that API. The app uses the official Flow browser page, an ordinary clipboard handoff and a local file picker. Strict Free Mode continues to govern the existing Gemini API. Flow Studio never calls a generation endpoint or initiates a purchase. [Gemini API pricing](https://aistudio.google.com/docs/pricing) · [Gemini API lifecycle](https://aistudio.google.com/docs/deprecations)
+
+### Google AI Plus estimates
+
+Verified November 25, 2026. Costs are per output. The Flow prompt box is the source of truth for charges and availability. [Flow credits](https://support.google.com/flow/answer/16526234?hl=fr-ca) · [Flow models](https://support.google.com/flow/answer/16352836?hl=en) · [Flow image quotas](https://support.google.com/flow/answer/16729550?hl=en)
+
+| Flow model | Supported in Studio | Estimated credits |
+| --- | --- | --- |
+| Nano Banana 2 Lite | Image or thumbnail, default | 0 |
+| Nano Banana 2.1 | Image or thumbnail | 0 |
+| Nano Banana Pro | Image or thumbnail | 0 |
+| Gemini Omni 1.2 Flash | 3–15 seconds, 360p or 720p | 1 or 3 per second through 10 seconds, then 2 or 6 per additional second |
+| Veo 3.1 Lite | 4, 6 or 8 seconds | 10 |
+| Veo 3.1 Fast | 4, 6 or 8 seconds, retires December 5, 2026 | 20 |
+| Veo 3.1 Quality | 8 seconds, retires December 5, 2026 | 100 |
+
+Google documents a daily credit pool and 200 additional credits per billing cycle for Plus. Images have separate daily limits. Local allowances use UTC calendar days and months and start at 20 daily and 200 monthly. They are shared across local projects. A positive-cost approval reserves its estimate until recorded as used or released. The available balance starts unknown. Recording a generation deducts the estimate locally. Settle outstanding approvals first, then enter a fresh balance whenever the provider changes it. The credit manager cannot see or control what the user does independently in the browser. Estimates cover basic generation only. Flow edits and upscaling can have different costs.
+
+### Manual verification
+
+1. Open a project, approve its Somali script, and use Voice Studio to create and approve its Muuse narration. Plan scenes in Storyboard and look for authorized real footage first.
+2. In **Google Flow Studio**, choose a scene video, scene illustration, or project thumbnail. Start with Nano Banana 2 Lite for a zero-credit thumbnail. For video, read the current credit balance from the Flow profile and enter it in the Credit Manager. Set daily and monthly allowances.
+3. Prepare a prompt, review one output's estimated cost, explicitly approve it, then choose **Copy prompt and open Flow**. Sign in to the Plus account in the browser. In the standard prompt box, choose the reviewed model, duration and resolution where applicable, set the output count to one, and paste the prompt. Compare the displayed cost before selecting Generate. If the cost differs, release the unused approval and leave generation unsubmitted. An approval can be released without ever generating.
+4. After generation, choose **Record generation**, confirm reuse permission, and import the downloaded file. Choose the correct approval for the file you downloaded. Open **Media Library** to preview and approve or reject it. Use **Prepare regeneration** to make a new prompt and approval for another attempt. PNG, JPEG, and WebP images up to 20 MB and MP4, MOV, WebM, and MKV video up to 200 MB are accepted subject to local validation. Original downloads are preserved.
+5. For a generated video, check the intended scene in Storyboard and compare landscape and portrait framing. Automatic assignment preserves authentic footage priority and manual clip assignments. Scene illustrations and thumbnails are reviewed assets and stay out of the moving-footage sequence.
+
+Automated verification uses isolated local fixtures and a stubbed handoff. Rendering the final 60-second, 1080p landscape and portrait compositions, adding the original Y4 logo and “Follow Me” outro, and producing platform exports remain in later phases. Flow prompts preserve the white, faceless style and specify silent visuals for Muuse narration without music or bottom subtitles.

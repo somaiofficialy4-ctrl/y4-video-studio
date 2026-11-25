@@ -24,7 +24,7 @@ function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
   const [format, setFormat] = useState<Orientation>('landscape');
   const length = scene.end - scene.start;
   const assigned = scene.clips.map(({ assetId }) => assetId);
-  const approved = assets.filter(({ id }) => assignable.includes(id));
+  const approved = assets.filter(({ id, flow }) => assignable.includes(id) && (!flow || flow.scene === scene.index));
   const title = (id: string) => assets.find((asset) => asset.id === id)?.title ?? 'Unavailable clip';
   const complete = length - scene.covered <= 0.000001;
   const coverage = complete ? 'Assigned' : scene.clips.length ? 'Partially covered' : 'Missing approved moving footage';
@@ -329,20 +329,25 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
       </fieldset>
     </section>}
     {state && !storyboard && <section className="card panel">
-      <h2>Saved clips</h2>
-      {!state.assets.length && <p className="muted">No moving footage saved for this project.</p>}
-      {state.assets.length > 0 && <label>Preview clip<select value={selected} onChange={(event) => { setSelected(event.target.value); setReuse(''); }}>
-        <option value="">Select a clip</option>{state.assets.map((asset) => <option key={asset.id} value={asset.id}>{asset.title}</option>)}
+      <h2>Saved media</h2>
+      {!state.assets.length && <p className="muted">No media saved for this project.</p>}
+      {state.assets.length > 0 && <label>Preview media<select value={selected} onChange={(event) => { setSelected(event.target.value); setReuse(''); }}>
+        <option value="">Select media</option>{state.assets.map((asset) => <option key={asset.id} value={asset.id}>{asset.title}</option>)}
       </select></label>}
       {clip && <article className="research-row">
-        <h3>{clip.title}</h3><p>{clip.kind} · {clip.duration.toFixed(2)} seconds · {clip.width} × {clip.height} · {clip.codec}</p>
+        <h3>{clip.title}</h3><p>{clip.flow ? 'Google Flow generated illustration' : clip.kind} ·
+          {clip.duration > 0 && ` ${clip.duration.toFixed(2)} seconds ·`} {clip.width} × {clip.height} · {clip.codec}</p>
+        {clip.flow && <p>{clip.flow.scene === null ? 'Project thumbnail' : `Scene ${clip.flow.scene + 1}`} · Script revision {clip.flow.revision}</p>}
         <p>{clip.status} · {clip.rights === 'unverified' ? 'Reuse rights unverified' : clip.license}</p>
         {clip.footageKind && <p>{footageLabel[clip.footageKind]}</p>}
         {clip.source && <p className="source-url">{clip.source}</p>}
         {savedProvider && <button className="secondary" disabled={busy}
           onClick={() => void run(() => media.providerLink(savedProvider))}>Footage provided by {savedProvider}</button>}
-        <video className="media-preview" key={clip.id} controls muted preload="metadata" src={`y4-media://preview/${clip.id}`}
-          onError={() => setError('The stored video preview could not be played.')} />
+        {clip.flow && clip.flow.purpose !== 'video' ?
+          <img className="media-preview" alt="Generated illustration" src={`y4-media://preview/${clip.id}`}
+            onError={() => setError('The stored image preview could not be displayed.')} /> :
+          <video className="media-preview" key={clip.id} controls muted preload="metadata" src={`y4-media://preview/${clip.id}`}
+            onError={() => setError('The stored video preview could not be played.')} />}
         {clip.rights === 'unverified' && <label>Verified reuse permission<input maxLength={800} value={reuse}
           onChange={(event) => setReuse(event.target.value)} /></label>}
         <div className="actions">
@@ -352,10 +357,10 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
               const next = await media.state(project);
               setState(next);
               const count = next.scenes.filter(({ suggestions }) => suggestions.some(({ assetId }) => assetId === clip.id)).length;
-              setNotice(count ? `Clip approved. Suggested for ${count} scene${count === 1 ? '' : 's'}.` : 'Clip approved.');
-            })}>Approve clip</button>
+              setNotice(count ? `Clip approved. Suggested for ${count} scene${count === 1 ? '' : 's'}.` : clip.flow ? 'Media approved.' : 'Clip approved.');
+            })}>{clip.flow ? 'Approve media' : 'Approve clip'}</button>
           <button className="secondary" disabled={busy || clip.status === 'rejected'}
-            onClick={() => void run(async () => { await media.review({ project, id: clip.id, approve: false, permission: '' }); setState(await media.state(project)); })}>Reject clip</button>
+            onClick={() => void run(async () => { await media.review({ project, id: clip.id, approve: false, permission: '' }); setState(await media.state(project)); })}>{clip.flow ? 'Reject media' : 'Reject clip'}</button>
         </div>
       </article>}
     </section>}

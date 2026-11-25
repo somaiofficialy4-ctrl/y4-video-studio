@@ -1,3 +1,8 @@
+import type { FlowModel, FlowPurpose } from './flow-contracts.ts';
+
+export interface FlowOrigin {
+  requestId: string; revision: number; scene: number | null; sceneKey: string | null; purpose: FlowPurpose; model: FlowModel;
+}
 export const orientations = ['landscape', 'portrait'] as const;
 export type Orientation = typeof orientations[number];
 export const stockProviders = ['Pexels', 'Pixabay'] as const;
@@ -19,7 +24,7 @@ export interface MediaDiscovery {
 }
 export interface MediaAsset {
   id: string; project: string; title: string; source: string | null;
-  kind: 'local' | 'download' | 'recording'; rights: Rights; license: string; provider?: FootageProvider;
+  kind: 'local' | 'download' | 'recording' | 'generated'; flow?: FlowOrigin; rights: Rights; license: string; provider?: FootageProvider;
   footageKind?: FootageKind; sceneTargets?: string[]; batchTargets?: string[]; description?: string; downloadSource?: string;
   status: 'pending' | 'approved' | 'rejected'; duration: number; width: number; height: number; codec: string;
 }

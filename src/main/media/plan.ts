@@ -61,6 +61,7 @@ export function sceneMatchScore(narration: string, evidenceText: string): number
 export function suggestClips(scene: SceneTiming, assets: MediaAsset[]): SceneClip[] {
   const candidates = assets.flatMap((asset) => {
     if (!eligibleClip(asset)) return [];
+    if (asset.flow) return asset.flow.sceneKey === sceneKey(scene) ? [{ asset, score: -1 }] : [];
     const relevance = sceneMatchScore(scene.narration, [asset.title, asset.description].filter(Boolean).join(' '));
     if (!relevance) return [];
     const priority = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' ? 60 :

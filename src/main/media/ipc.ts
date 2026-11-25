@@ -134,13 +134,13 @@ export function previewResponse(media: MediaService, request: Request): Response
   try {
     const url = new URL(request.url);
     if (url.hostname !== 'preview' || url.search || url.hash || request.method !== 'GET') return new Response(null, { status: 404 });
-    const { path, size } = media.preview(url.pathname.slice(1));
+    const { path, size, contentType } = media.preview(url.pathname.slice(1));
     const range = request.headers.get('range');
     const match = range ? /^bytes=(\d+)-(\d*)$/.exec(range) : null;
     const start = match ? Number(match[1]) : 0;
     const end = match?.[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
     if ((range && !match) || start > end || start >= size) return new Response(null, { status: 416 });
-    const headers: Record<string, string> = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes',
+    const headers: Record<string, string> = { 'Content-Type': contentType, 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes',
       'Content-Length': String(end - start + 1), 'Cache-Control': 'no-store' };
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
     return new Response(Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream<Uint8Array>,

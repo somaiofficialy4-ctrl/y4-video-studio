@@ -1,3 +1,5 @@
+import { flowModels, flowUrl } from '../../flow-contracts.ts';
+import { imageFormats, prepareImage } from './image.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createReadStream, lstatSync } from 'node:fs';
@@ -8,7 +10,7 @@ import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
 import { approvedVersion } from '../voice/service.ts';
 import { maxBatchReview, maxSceneClips, stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
-import type { FootageBatch, FootageGrant, FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaState, OfficialFootageSource, Orientation, SceneAssignment, SceneClip, SceneTiming } from '../../media-contracts.ts';
+import type { FlowOrigin, FootageBatch, FootageGrant, FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaState, OfficialFootageSource, Orientation, SceneAssignment, SceneClip, SceneTiming } from '../../media-contracts.ts';
 import { eligibleClip, fitClips, planScenes, sceneKey, suggestClips } from './plan.ts';
 import { prepareVideo } from './video.ts';
 import { hostname, MediaHttpError, mediaRobots, publicResponse, type StockQuota } from './network.ts';
@@ -37,7 +39,7 @@ const describe = (error: unknown) => connectionError(error) ? 'The connection fa
   error instanceof Error ? error.message : 'The operation failed.';
 
 type SavedScene = SceneTiming & { clips?: SceneClip[]; mode?: 'automatic' | 'manual' };
-type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource'>;
+type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource' | 'flow'>;
 type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean) => Promise<{ path: string; title: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
@@ -98,7 +100,7 @@ export class MediaService {
 
   private playable(asset: MediaAsset) {
     try {
-      this.previewFile(asset.id);
+      this.previewFile(asset.id, !!asset.flow && asset.flow.purpose !== 'video');
       return true;
     } catch { return false; }
   }
@@ -106,10 +108,11 @@ export class MediaService {
   state(project: string): MediaState {
     this.db.open(project);
     const available = new Set<string>();
+    const revision = approvedVersion(this.db, project)?.revision;
     const assets = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? ORDER BY rowid DESC')
       .all(project).map(({ payload }) => {
         const asset = JSON.parse(String(payload)) as MediaAsset;
-        if (this.available(asset)) available.add(asset.id);
+        if ((!asset.flow || asset.flow.revision === revision) && this.available(asset)) available.add(asset.id);
         return asset;
       });
     const approved = this.approved(project);
@@ -165,7 +168,8 @@ export class MediaService {
     }
     if (assets) {
       const selected = assets.map((id) => this.asset(id));
-      if (selected.some((asset) => asset.project !== project || !this.available(asset))) {
+      if (selected.some((asset) => asset.project !== project || !this.available(asset) ||
+        (asset.flow && (asset.flow.revision !== approved?.script.revision || asset.flow.sceneKey !== sceneKey(target))))) {
         throw new Error('Choose available, approved moving footage from this project.');
       }
       target.clips = fitClips(target, selected);
@@ -532,6 +536,27 @@ export class MediaService {
         return path;
       });
   }
+  importFlow(project: string, selected: string, flow: FlowOrigin, validate: () => unknown) {
+    this.assertAcquisitionIdle();
+    const image = flow.purpose !== 'video';
+    const maxBytes = image ? 20 * 1024 * 1024 : maxFile;
+    const extension = extname(selected).toLowerCase();
+    if (image ? !imageFormats.has(extension) : !supportedExtensions.includes(extension)) {
+      throw new Error('Choose a supported downloaded Flow file.');
+    }
+    const target = flow.scene === null ? 'Thumbnail' : `Scene ${flow.scene + 1}`;
+    return this.acquire(project, {
+      title: `AI illustration · ${target} · ${flowModels[flow.model].label}`, source: flowUrl, kind: 'generated',
+      rights: 'user-authorized', license: 'User confirmed reuse permission for this Google Flow output.', flow,
+    }, async (folder) => {
+      const stat = await lstat(selected);
+      if (!stat.isFile() || stat.size < 1 || stat.size > maxBytes) throw new Error('Choose a regular file within the import size limit.');
+      const path = join(folder, 'source' + extension);
+      await copyFile(selected, path);
+      return path;
+    }, false, validate);
+  }
+
   async download(project: string, candidateId: string | null, url: string | null, title: string, permission: string, scene?: number, keywords = '') {
     this.assertAcquisitionIdle();
     let context: DiscoveryContext | undefined;
@@ -649,36 +674,41 @@ export class MediaService {
       asset.license = permission;
     }
     if (approve && asset.rights === 'unverified') throw new Error('Record reuse permission before approving this clip.');
+    if (approve && asset.flow && asset.flow.revision !== approvedVersion(this.db, project)?.revision) {
+      throw new Error('This output belongs to a previous script approval.');
+    }
     if (approve) this.preview(id);
     asset.status = approve ? 'approved' : 'rejected';
     const approved = this.approved(project);
     this.atomic(() => {
       this.db.db.prepare('UPDATE media_items SET payload=? WHERE id=?').run(JSON.stringify(asset), id);
-      if (approved) {
+      if (approved && (!asset.flow || asset.flow.purpose === 'video')) {
         const plan = this.savedPlan(project, approved.voice);
         if (approve && !plan) {
           this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration));
-        } else if (approve && plan && asset.batchTargets?.some((key) => plan.some((scene) => sceneKey(scene) === key))) {
+          if (asset.flow) this.applyAutomaticAssignments(project, approved.voice);
+        } else if (approve && plan && (asset.flow || asset.batchTargets?.some((key) => plan.some((scene) => sceneKey(scene) === key)))) {
           this.applyAutomaticAssignments(project, approved.voice);
         } else if (!approve && plan?.some(({ clips }) => clips?.some(({ assetId }) => assetId === id))) {
           for (const scene of plan) scene.clips = scene.clips?.filter(({ assetId }) => assetId !== id);
           this.savePlan(project, approved.voice, plan);
+          if (asset.flow) this.applyAutomaticAssignments(project, approved.voice);
         }
       }
     });
     return asset;
   }
   preview(id: string) {
-    this.asset(id);
-    return this.previewFile(id);
+    const { flow } = this.asset(id);
+    return this.previewFile(id, !!flow && flow.purpose !== 'video');
   }
-  private previewFile(id: string) {
+  private previewFile(id: string, image = false) {
     const folder = join(this.root, id);
     if (!lstatSync(this.root).isDirectory() || !lstatSync(folder).isDirectory()) throw new Error('Clip files are unavailable.');
-    const path = join(folder, 'preview.mp4');
+    const path = join(folder, image ? 'preview.png' : 'preview.mp4');
     const info = lstatSync(path);
     if (!info.isFile() || info.size < 1) throw new Error('Clip is unavailable.');
-    return { path, size: info.size };
+    return { path, size: info.size, contentType: image ? 'image/png' : 'video/mp4' };
   }
   private asset(id: string): MediaAsset {
     const row = this.db.db.prepare('SELECT payload FROM media_items WHERE id=?').get(projectId(id));
@@ -690,7 +720,7 @@ export class MediaService {
         (asset.footageKind === meta.footageKind && asset.downloadSource === meta.downloadSource));
   }
   private async acquire(project: string, meta: MediaOrigin,
-    stage: (folder: string, meta: Pick<MediaAsset, 'title'>) => Promise<string>, batch = false) {
+    stage: (folder: string, meta: Pick<MediaAsset, 'title'>) => Promise<string>, batch = false, validate?: () => unknown) {
     this.db.open(project);
     if (this.busy || (this.batch && !batch) || (this.transfer && meta.kind !== 'download')) throw new Error('Wait for the current media operation to finish.');
     this.busy = true;
@@ -708,6 +738,8 @@ export class MediaService {
       const hash = createHash('sha256');
       for await (const data of createReadStream(source)) hash.update(data);
       let digest = hash.digest('hex');
+      if (meta.flow) digest = createHash('sha256').update(JSON.stringify([digest, meta.flow.requestId])).digest('hex');
+      validate?.();
       const lookup = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? AND hash=?');
       const duplicate = lookup.get(project, digest);
       if (typeof duplicate?.payload === 'string') {
@@ -724,12 +756,15 @@ export class MediaService {
         const authorized = lookup.get(project, digest);
         if (typeof authorized?.payload === 'string') return JSON.parse(authorized.payload) as MediaAsset;
       }
-      const metadata = await this.processor(source, join(folder, 'preview.mp4'));
+      const metadata = meta.flow && meta.flow.purpose !== 'video'
+        ? await prepareImage(source, join(folder, 'preview.png'))
+        : await this.processor(source, join(folder, 'preview.mp4'));
       const id = randomUUID();
       const asset: MediaAsset = { ...meta, ...metadata, project, id, status: 'pending' };
       const destination = join(this.root, id);
       await rename(folder, destination);
       published = destination;
+      validate?.();
       this.db.db.prepare('INSERT INTO media_items VALUES (?,?,?,?)').run(id, project, digest, JSON.stringify(asset));
       return asset;
     } catch (error) {

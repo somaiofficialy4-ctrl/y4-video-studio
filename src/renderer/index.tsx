@@ -7,6 +7,7 @@ import { Assistant, GeminiSettings, MemoryPage, UsagePage } from './ai.tsx';
 import { MediaProvidersSettings } from './media-providers.tsx';
 import { ResearchPage, ScriptPage, TrendingPage } from './research.tsx';
 import { VoicePage } from './voice.tsx';
+import { FlowPage } from './flow.tsx';
 import { MediaPage } from './media.tsx';
 import './studio.css';
 
@@ -17,13 +18,13 @@ declare global {
 const navigation = {
   Workspace: ['Dashboard', 'Create Video', 'Projects'],
   Intelligence: ['AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
-  Production: ['Script Editor', 'Media Library', 'Voice Studio', 'Storyboard', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center'],
+  Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center'],
   Studio: ['System Health', 'Settings'],
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
 const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage',
-  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard']);
+  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -51,7 +52,7 @@ function App() {
     setMobileNav(false);
   }
 
-  function production(next: 'Research Center' | 'Script Editor' | 'Voice Studio' | 'Media Library' | 'Storyboard', projectId: string) {
+  function production(next: 'Research Center' | 'Script Editor' | 'Voice Studio' | 'Media Library' | 'Storyboard' | 'Google Flow Studio', projectId: string) {
     setProductionProject(projectId);
     go(next);
   }
@@ -138,13 +139,16 @@ function App() {
         <div className="actions ai-panel"><button className="secondary" onClick={() => production('Research Center', active.id)}>Research project</button>
           <button className="secondary" onClick={() => production('Script Editor', active.id)}>Edit script</button>
           <button className="secondary" onClick={() => production('Voice Studio', active.id)}>Open Voice Studio</button>
-          <button className="secondary" onClick={() => production('Media Library', active.id)}>Open Media Library</button></div>
+          <button className="secondary" onClick={() => production('Media Library', active.id)}>Open Media Library</button>
+          <button className="secondary" onClick={() => production('Google Flow Studio', active.id)}>Open Google Flow Studio</button></div>
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
       {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
         onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}
         openVoice={(id) => production('Voice Studio', id)} openMedia={(id) => production('Media Library', id)} />}
       {page === 'Media Library' && <MediaPage projects={projects ?? []} initialProject={productionProject} />}
+      {page === 'Google Flow Studio' && <FlowPage projects={projects ?? []} initialProject={productionProject}
+        openMedia={(id) => production('Media Library', id)} openStoryboard={(id) => production('Storyboard', id)} />}
       {page === 'Storyboard' && <MediaPage projects={projects ?? []} initialProject={productionProject} storyboard />}
       {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
       {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} />}
