@@ -1,3 +1,4 @@
+import { TimelinePage } from './timeline.tsx';
 import { DesignPage } from './design.tsx';
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -25,7 +26,7 @@ const navigation = {
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
 const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage',
-  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio']);
+  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -53,7 +54,7 @@ function App() {
     setMobileNav(false);
   }
 
-  function production(next: 'Research Center' | 'Script Editor' | 'Voice Studio' | 'Media Library' | 'Storyboard' | 'Google Flow Studio' | 'Design Studio', projectId: string) {
+  function production(next: 'Research Center' | 'Script Editor' | 'Voice Studio' | 'Media Library' | 'Storyboard' | 'Google Flow Studio' | 'Design Studio' | 'Timeline Editor', projectId: string) {
     setProductionProject(projectId);
     go(next);
   }
@@ -142,7 +143,8 @@ function App() {
           <button className="secondary" onClick={() => production('Voice Studio', active.id)}>Open Voice Studio</button>
           <button className="secondary" onClick={() => production('Media Library', active.id)}>Open Media Library</button>
           <button className="secondary" onClick={() => production('Google Flow Studio', active.id)}>Open Google Flow Studio</button>
-          <button className="secondary" onClick={() => production('Design Studio', active.id)}>Open Design Studio</button></div>
+          <button className="secondary" onClick={() => production('Design Studio', active.id)}>Open Design Studio</button>
+          <button className="secondary" onClick={() => production('Timeline Editor', active.id)}>Open Timeline Editor</button></div>
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
       {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
@@ -153,6 +155,8 @@ function App() {
         openMedia={(id) => production('Media Library', id)} openStoryboard={(id) => production('Storyboard', id)} />}
       {page === 'Design Studio' && <DesignPage projects={projects ?? []} initialProject={productionProject}
         openStoryboard={(id) => production('Storyboard', id)} />}
+      {page === 'Timeline Editor' && <TimelinePage projects={projects ?? []} initialProject={productionProject}
+        openDesign={(id) => production('Design Studio', id)} openStoryboard={(id) => production('Storyboard', id)} />}
       {page === 'Storyboard' && <MediaPage projects={projects ?? []} initialProject={productionProject} storyboard />}
       {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
       {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} />}

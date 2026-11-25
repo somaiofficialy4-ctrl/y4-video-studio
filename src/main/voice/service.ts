@@ -1,3 +1,4 @@
+import { speechHash, speechStyle } from './speech-profile.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync, mkdirSync, mkdtempSync, openSync, fstatSync, readFileSync, readdirSync, closeSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -178,16 +179,10 @@ export class VoiceService {
   private async makeAudio<T>(project: string, spec: VoiceSpec, fresh: boolean, save: (asset: Asset) => T): Promise<T> {
     if (this.job) throw new Error('Another voiceover is running. Wait or cancel it first.');
     const { settings, rate, text, sample } = spec;
-    const style = settings ? [
-      'Speak natural Somali as a professional male technology news presenter. Use clear, conversational pacing and brief natural pauses.',
-      'Read the transcript verbatim. Preserve Somali glottal stops such as da’da. Pronounce English technology terms and brand names naturally in English.',
-      sample ? 'Read this short audition at natural speed.' : 'Aim naturally for about 58 seconds when the text permits. Preserve every word.',
-      settings.style && 'Delivery preference: ' + settings.style,
-      settings.pronunciation && 'Pronunciation guidance: ' + settings.pronunciation,
-      'Record only the narrator. No music, effects, added speech, or vocal tags.',
-    ].filter(Boolean).join(' ') : '';
-    const hash = hashInput(settings ? ['gemini-tts-v1', geminiTtsModel, settings.voice, text, style, sample] :
-      sample ? ['edge-sample-v1', muuse, rate, text] : ['edge-tts-muuse-v1', muuse, rate, text]);
+    const style = settings ? speechStyle(settings, sample) : '';
+    const profile = settings && !sample ? speechHash(settings.voice, '', style, false) : null;
+    const hash = settings ? speechHash(settings.voice, text, style, sample) :
+      sample ? hashInput(['edge-sample-v1', muuse, rate, text]) : hashInput(['edge-tts-muuse-v1', muuse, rate, text]);
     const existing = this.db.db.prepare('SELECT asset,duration,provider,model,voice FROM voice_assets WHERE project=? AND hash=?')
       .get(project, hash) as Asset | undefined;
     if (!fresh && existing && this.fileIsAvailable(existing.asset)) {
@@ -235,10 +230,10 @@ export class VoiceService {
       const file: Asset = { asset, duration, voice: settings?.voice ?? muuse,
         provider: settings ? 'gemini' : 'edge', model: settings ? geminiTtsModel : null };
       return this.transaction(() => {
-        if (existing) this.db.db.prepare('UPDATE voice_assets SET hash=? WHERE project=? AND hash=?')
-          .run('replaced-' + existing.asset, project, hash);
-        this.db.db.prepare('INSERT INTO voice_assets(project,hash,asset,duration,provider,model,voice) VALUES (?,?,?,?,?,?,?)')
-          .run(project, hash, asset, duration, file.provider, file.model, file.voice);
+        if (existing) this.db.db.prepare('UPDATE voice_assets SET hash=?,calibrationProfile=COALESCE(calibrationProfile,?) WHERE project=? AND hash=?')
+          .run('replaced-' + existing.asset, profile, project, hash);
+        this.db.db.prepare('INSERT INTO voice_assets(project,hash,asset,duration,provider,model,voice,calibrationProfile) VALUES (?,?,?,?,?,?,?,?)')
+          .run(project, hash, asset, duration, file.provider, file.model, file.voice, profile);
         return save(file);
       });
     } catch (error) {
@@ -259,7 +254,9 @@ export class VoiceService {
     return this.transaction(() => {
       if (decision === 'approved') this.db.db.prepare(
         "UPDATE voice_versions SET status='preview' WHERE project=? AND status='approved'").run(project);
-      this.db.db.prepare('UPDATE voice_versions SET status=? WHERE project=? AND id=?').run(decision, project, id);
+      this.db.db.prepare(`UPDATE voice_versions SET status=?,
+        calibrationApprovedAt=CASE WHEN ?='approved' THEN ? ELSE calibrationApprovedAt END WHERE project=? AND id=?`)
+        .run(decision, decision, Date.now(), project, id);
       return this.version({ ...row, status: decision }, revision);
     });
   }
@@ -279,7 +276,7 @@ export class VoiceService {
 
   private addVersion(project: string, scriptRevision: number, file: Asset, rate: number): VoiceVersion {
     const row: VersionRow = { ...file, id: randomUUID(), scriptRevision, rate, status: 'preview', created: Date.now() };
-    this.db.db.prepare('INSERT INTO voice_versions VALUES (?,?,?,?,?,?,?)')
+    this.db.db.prepare('INSERT INTO voice_versions(id,project,scriptRevision,asset,rate,status,created) VALUES (?,?,?,?,?,?,?)')
       .run(row.id, project, scriptRevision, file.asset, rate, row.status, row.created);
     return this.version(row, scriptRevision);
   }

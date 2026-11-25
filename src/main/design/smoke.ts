@@ -139,9 +139,52 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       document.querySelector('.design-screen button[aria-label="Pause video"]')?.click();
       const approved = await api.state(project);
       if (approved.approval !== 'approved' || approved.settings.template !== 'demo') throw new Error('Design was not persisted.');
-      return approved.revision;
+      button('Timeline Editor').click();
+      await waitFor(() => document.querySelector('h1')?.textContent === 'Timeline Editor', 'Timeline page');
+      change(await waitFor(() => select(project), 'Timeline project'), project);
+      const importButton = await waitFor(() => {
+        const message = document.querySelector('[role=alert]')?.textContent;
+        if (message) throw new Error('Timeline could not load: ' + message);
+        const node = button('Import Storyboard');
+        return node && !node.disabled && node;
+      }, 'Storyboard import');
+      importButton.click();
+      await waitFor(() => document.body.textContent.includes('Timing checks passed.'), 'Timeline import diagnostics');
+      const timeline = window.studioTimeline;
+      const imported = await timeline.state(project);
+      if (imported.content.scenes[0].clips.length !== 2 ||
+        [...document.querySelectorAll('.timeline-tracks b')].map(node => node.textContent).join(',') !==
+          'Narration,Video footage,Motion graphics,Branding and outro' ||
+        (await api.state(project)).approval !== 'outdated') throw new Error('Timeline tracks or approval invalidation missing.');
+      const timelineAudio = await waitFor(() => document.querySelector('[aria-label="Approved timeline narration"]'), 'Timeline narration control');
+      await waitFor(() => timelineAudio.readyState > 0, 'Timeline narration metadata');
+      document.querySelector('[aria-label="Scene 1 clip 2"]').click();
+      await waitFor(() => timelineAudio.currentTime > 1.5, 'Timeline seek');
+      change(select('portrait'), 'portrait');
+      await waitFor(() => document.querySelector('.timeline-preview.portrait video')?.readyState > 0, 'Portrait proxy seek');
+      const frameCount = document.querySelector('input[name=frames]');
+      const motion = document.querySelector('input[name=motion]');
+      if (Number(frameCount.value) !== imported.content.scenes[0].frames || !motion.checked) throw new Error('Timeline timing controls incorrect.');
+      motion.click();
+      button('Save scene').click();
+      (await waitFor(() => button('Undo')?.disabled === false && button('Undo'), 'Undo saved scene')).click();
+      (await waitFor(() => button('Redo')?.disabled === false && button('Redo'), 'Redo saved scene')).click();
+      await waitFor(() => document.querySelector('input[name=motion]')?.checked === false && !button('Undo').disabled, 'Restored scene edit');
+      const edited = await timeline.state(project);
+      if (edited.content.scenes[0].motion || edited.issues.length ||
+        JSON.stringify(edited.content.scenes.map(({ from, frames, clips }) => [from, frames, clips])) !==
+          JSON.stringify(imported.content.scenes.map(({ from, frames, clips }) => [from, frames, clips]))) {
+        throw new Error('Motion edit changed approved timing.');
+      }
+      button('Open Design Studio').click();
+      (await waitFor(() => button('Approve design')?.disabled === false && button('Approve design'), 'Updated design approval')).click();
+      await waitFor(() => document.body.textContent.includes('Design approved.'), 'Reapproved edited design');
+      const updated = await api.state(project);
+      if (updated.approval !== 'approved' || updated.manifest.scenes[0].motion !== false) throw new Error('Design missed timeline content.');
+      return updated.revision;
     })()
   `);
+  console.log('Phase 7A verified Storyboard import, four timing tracks, proxy seeking, persistent edits, undo/redo and Design Studio reapproval');
   for (const format of ['landscape', 'portrait'] as const) {
     const request = JSON.stringify({ project: motionProject.id, revision: Number(motionSmoke), format });
     const result: { url: string } = await window.webContents.executeJavaScript(`window.studioDesign.renderProof(${request})`);

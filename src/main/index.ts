@@ -1,3 +1,5 @@
+import { TimelineService } from './timeline/service.ts';
+import { registerTimeline } from './timeline/ipc.ts';
 import { registerDesign } from './design/ipc.ts';
 import { DesignService } from './design/service.ts';
 import { ProofEngine } from './design/render.ts';
@@ -87,7 +89,9 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     } : undefined, providerKeys);
   registerMedia(media, providerKeys, handle);
   proofEngine = new ProofEngine(join(__dirname, 'motion'));
-  design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine);
+  const timeline = new TimelineService(db, media, voice);
+  registerTimeline(timeline, handle);
+  design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine, timeline);
   registerDesign(design, handle, smokeDirectory ? async () => ({
     canceled: false, filePaths: [join(smokeDirectory, 'design-logo.png')],
   }) : undefined);

@@ -244,7 +244,7 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice }
       {!projectId && <p className="muted">Select a saved project to edit its script.</p>}
       {projectId && !loaded && !error && <p className="muted">Loading script history…</p>}
       {loaded && <fieldset disabled={busy}>
-        <p className="muted">{latest ? `Version ${latest.revision} · ${latest.state}` : 'No saved draft'} · {words} words · ~{estimatedSeconds(full)} seconds spoken · 60-second video target</p>
+        <p className="muted">{latest ? `Version ${latest.revision} · ${latest.state}` : 'No saved draft'} · {words} words · ~{estimatedSeconds(full, loaded.timing.wordsPerMinute)} seconds estimated · 58-second narration target</p>
         <label>AI editing instructions<textarea rows={2} maxLength={1500} value={instruction}
           onChange={(event) => setInstruction(event.target.value)} placeholder="Example: Qoraalka ka dhig mid kooban." /></label>
         <button className="secondary" type="button" onClick={() => void run(() => generate(null))}>{words ? 'Rewrite draft with Gemini' : 'Draft with Gemini'}</button>
@@ -280,7 +280,11 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice }
           {latest?.state === 'approved' && !dirty && <button className="secondary" type="button"
             onClick={() => openVoice(projectId)}>Open Voice Studio</button>}
         </div>
-        <p className="muted">Timing uses 126 words per minute. Actual narration timing will be measured in the voice phase.</p>
+        <p className="muted">{loaded.timing.wordsPerMinute} words/min · {loaded.timing.basis === 'fallback'
+          ? `fallback estimate (${loaded.timing.samples}/2 qualifying Charon recordings)`
+          : `median of ${loaded.timing.samples} approved Charon recordings (${loaded.timing.basis === 'project' ? 'this project' : 'matching settings'})`}</p>
+        {loaded.timing.measured && <p className="muted">Last approved take · {loaded.timing.measured.duration.toFixed(2)} s measured ·
+          {' '}{loaded.timing.measured.voice} · script revision {loaded.timing.measured.revision}</p>}
       </fieldset>}
     </section>
     {loaded && <section className="card panel"><h2>Version history</h2>

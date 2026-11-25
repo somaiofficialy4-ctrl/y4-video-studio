@@ -4,15 +4,15 @@ Y4 Video Studio is a local-first desktop workspace for faceless Somali Tech & AI
 
 ## Current release and roadmap
 
-Phases 1–6.1 ship secure local projects and SQLite, Gemini chat and memory, public research and claim review, Somali script versions, measured voice takes, Media Library and Storyboard, assisted Google Flow and credit tracking, and Design Studio with short landscape and portrait proofs. Gemini Charon is the user-tested preference, with Muuse available as a manual fallback. The Script Editor still estimates narration at a fixed 126 words per minute.
+Phases 1–6.1 ship secure local projects and SQLite, Gemini chat and memory, public research and claim review, Somali script versions, measured voice takes, Media Library and Storyboard, assisted Google Flow and credit tracking, and Design Studio with short landscape and portrait proofs. Gemini Charon is the user-tested preference, with Muuse available as a manual fallback. Phase 7A adds locally calibrated narration estimates and the versioned Timeline Editor.
 
-Planned work starts with measured narration estimates and the Smart Timeline in Phase 7, followed by production review and preview in Phase 8 and manual publishing packages in Phase 9. Cloud backup, subscription management, Growth Intelligence, connected analytics, and the installer follow. The first usable publishing release will rely on local features and manual upload. [Phase status and acceptance criteria](ROADMAP.md#existing-repository-audit) · [Product specification](MASTER_SPEC.md)
+Automatic editing is the next Phase 7 milestone, followed by production review and preview in Phase 8 and manual publishing packages in Phase 9. Cloud backup, subscription management, Growth Intelligence, connected analytics, and the installer follow. The first usable publishing release will rely on local features and manual upload. [Phase status and acceptance criteria](ROADMAP.md#existing-repository-audit) · [Product specification](MASTER_SPEC.md)
 
 Google AI Plus is an optional browser entitlement. Strict Free Mode uses a separate no-billing Gemini project. The roadmap covers assisted Deep Research and Flow, account-specific credit limits, regional and rights checks, and Drive backup with a local restore path. Local projects, approved media and takes remain usable after expiry. [Google capability matrix](ROADMAP.md#google-integration-decisions)
 
 Analytics is planned with authoritative provider data when an OAuth connection is permitted and CSV/manual entry on all four platforms. One original can have multiple posts. Period views and lifetime totals for a publication cohort will have separate labels. [Dashboard implementation plan](ROADMAP.md#phase-11--growth-intelligence-and-social-media-analytics)
 
-This roadmap update is documentation only. Phase 7 remains at the approval checkpoint.
+Phase 7A is implemented. Advanced automatic editing and Phase 8 each require authorization.
 
 ## Run on Kali Linux x86_64
 
@@ -51,7 +51,7 @@ The app defaults to 20 requests per UTC day and 3 per rolling minute, with confi
 - **Trending Topics** reads publisher RSS and Hacker News on demand and caches up to ten suggestions for 24 hours. **Refresh feeds** requests fresh feed data. A front-page label identifies activity on Hacker News. The other cards are recent publisher suggestions. Feed dates and community submission dates are identified separately. Select **Create project** to save a topic with its source links.
 - **Research Center** searches public news and software indexes (GDELT, Hacker News, and GitHub), follows matching publisher and category links, and fetches the actual article or product page before using it as evidence. Enter a Somali or English topic by itself, or optionally supply up to three public HTTPS links. Open **Retrieval diagnostics** to inspect discovery, redirects, and exclusions. **Research again** reruns an older or empty report without deleting it. Review source excerpts, provenance, and claims, and mark a claim checked only after verifying it yourself. **Analyze with Gemini** is optional and produces a separate citation-checked synthesis. A missing publication date is shown as unknown.
 - **AI Assistant** can find saved General Research and project reports by title, topic, Research ID, or a reference such as “baaritaankii hore” or “the previous research.” Saved findings and source citations appear with the report. Ask “Generate a Somali script using the saved Google Gemini AI research” to propose a draft without running research again. Approve the action to reuse the owning project or create and link one when needed. After the draft saves, open **Script Editor** and approve the script separately.
-- **Script Editor** supports opening, body and closing sections, citations outside narration, minimal on-screen notes, whole-draft and section-only AI revisions, approval/rejection, and version history with restore-as-draft. Generated scripts always enter as drafts. Each script targets a 60-second video with the branded Follow Me outro. The editor estimates narration at 126 words per minute, and exact audio measurement belongs to Phase 4.
+- **Script Editor** supports opening, body and closing sections, citations outside narration, minimal on-screen notes, whole-draft and section-only AI revisions, approval/rejection, and version history with restore-as-draft. Generated scripts always enter as drafts. Each script targets a 60-second video with the branded Follow Me outro. The editor shows an estimate for the current draft and the actual duration of the recorded approved take separately.
 
 Feed downloads and public search use no Gemini quota. Optional synthesis, script generation, and conversations use the selected model and share the existing local limits, cache, and quota pause. Y4 does not silently change the selected model. Source dates and claims are limited to the evidence retrieved. Marked verification records the editor’s check. AI analysis and draft citations are validated against saved source IDs, and the editor still reviews whether each source supports the wording.
 
@@ -114,7 +114,7 @@ Website recording uses sandboxed system Google Chrome and FFmpeg. The headless v
 
 Approving a clip shows local suggestions for matching scenes. If approved narration has no scene plan yet, approval prepares the scene timings so suggestions are visible immediately. Use **Plan scenes** to save automatic matches, or **Use suggested footage** to apply a single suggestion. Storyboard lets you choose, add, replace, and remove approved clips. Replanning preserves manual sequences for the current approved voice take. Rejecting a clip removes it from the plan and updates coverage.
 
-The planner trims from the beginning of each clip, balances cuts within the available source durations, and leaves uncovered time visible when relevant footage runs out. Matching uses saved titles and available descriptions, narration terms, and a local Somali/English visual vocabulary. Review each suggestion for visual relevance. Composition and frame-accurate editing remain in the motion and timeline phases.
+The planner trims from the beginning of each clip, balances cuts within the available source durations, and leaves uncovered time visible when relevant footage runs out. Matching uses saved titles and available descriptions, narration terms, and a local Somali/English visual vocabulary. Review each suggestion for visual relevance. Import the planned sequence into Timeline Editor for frame-accurate adjustments.
 
 ## Verification
 
@@ -176,11 +176,11 @@ Automated Flow verification uses isolated local fixtures and a stubbed handoff. 
 
 ## Phase 6 · Design Studio
 
-Design Studio recommends a template locally from the brief, approved Somali script, and assigned demonstration footage. It includes six layout previews and controls for template, transition, motion, brand accents, and logo placement. Saving a design records its settings in the project database. Approval is tied to the current design, logo, script, narration and ordered storyboard clips. A change to those production inputs requires fresh review.
+Design Studio recommends a template locally from the brief, approved Somali script, and assigned demonstration footage. It includes six layout previews and controls for template, transition, motion, brand accents, and logo placement. Saving a design records its settings in the project database. Approval is tied to the current design, logo, script, narration and ordered footage. For projects with a timeline, the active timeline and its editing history also govern approval. A change to those production inputs requires fresh review.
 
 Both compositions use 1,800 frames at 30 FPS, with 1920 × 1080 landscape and 1080 × 1920 portrait layouts. They share the same source clips, in-points, narration, and scene boundaries. The final two seconds carry the animated original logo and “Follow Me”. A 58–60 second narration keeps any speech-free ending within the branded outro. Studio reports short or long narration and uncovered footage. Approved footage continues behind the outro until the assigned footage ends. The composition adds no music, subtitles, replacement stills, repeat loops, or narration time stretching.
 
-The interactive preview plays the existing FFmpeg proxies. The three-second motion proof uses the original approved opening footage, Remotion for visuals, and system FFmpeg to mux the approved narration. It renders at 768 × 432 landscape or 432 × 768 portrait in sandboxed Chrome or Chromium. Only one proof renders at a time, using CPU encoding, one Remotion worker, one video extraction thread, an 80 MiB frame cache, and two encoder threads. The full final export workflow, clip editing, and production preview approvals are reserved for later phases. [Remotion Free License eligibility](https://www.remotion.dev/docs/license/faq)
+The interactive preview plays the existing FFmpeg proxies. The three-second motion proof uses the original approved opening footage, Remotion for visuals, and system FFmpeg to mux the approved narration. It renders at 768 × 432 landscape or 432 × 768 portrait in sandboxed Chrome or Chromium. Only one proof renders at a time, using CPU encoding, one Remotion worker, one video extraction thread, an 80 MiB frame cache, and two encoder threads. Clip timing is editable in Timeline Editor. The full final export workflow and production preview approvals are reserved for later phases. [Remotion Free License eligibility](https://www.remotion.dev/docs/license/faq)
 
 ### Launch and test
 
@@ -207,3 +207,27 @@ npm run smoke
 ```
 
 Optionally run `Y4_VERIFY_FULL_DESIGN=1 npm run smoke` to encode and verify the complete 60-second Full HD landscape fixture. It uses local test media, takes longer than the normal smoke suite, and discards the fixture video afterward.
+
+
+## Phase 7A · Narration timing and Timeline Editor
+
+Script Editor targets about 58 seconds of natural speech. Its estimate uses the median of up to nine recent measured, approved full Charon takes with the same synthesis model and delivery/pronunciation guidance. It prefers at least two project matches and otherwise looks for compatible recordings in the local library. If fewer than two qualify, it labels the 126 words/minute fallback. Auditions, rejected takes, duplicate assets and outliers are excluded. The measured take remains linked to its original script revision. Existing voice preferences, audio and the manual Muuse fallback are preserved.
+
+Timeline Editor saves integer frames at 30 FPS in SQLite. Each Storyboard import captures the script revision, the approved narration, and the scene and clip sequence. Undo and redo survive restart. A new edit after undo starts a new branch, and earlier revisions remain in history. An unchanged reimport leaves the current editing revision in place. Changes to Storyboard leave the saved timeline intact and offer explicit reimport. Projects without an imported timeline continue to use Storyboard for Design Studio.
+
+The four tracks show approved narration, editable moving footage, per-scene motion, and branding. Scene-length changes shift later scenes and their clips. Clip start frames are measured from the start of the project. Source in-points are measured from the start of the source file. The playhead seeks the approved audio and a single muted video proxy. Both orientations use the same timing. The proxy view is for source inspection. Design Studio shows the motion template and original logo, with “Follow Me” at frame 1740. Missing footage, gaps, overlaps, invalid source bounds and narration mismatches must be resolved before approval. Saving an edit, undoing or redoing it requires fresh Design Studio approval.
+
+### Manual verification with existing local media
+
+```sh
+cd /home/kali/Projects/y4-video-studio
+npm start
+```
+
+1. Open **Script Editor** for an existing approved Charon project. Check the words/minute, sample count, draft estimate and measured take. Edit wording locally to see the estimate change toward 58 seconds. Use saved recordings to avoid provider requests.
+2. In **Storyboard**, use the existing approved 58–60 second narration and assign enough approved moving footage for full coverage. Include two clips in one scene. Save or approve a design with the original Y4 logo in **Design Studio**.
+3. Open **Timeline Editor**, select the same project and choose **Import Storyboard**. Check the four tracks and the order of both clips. Click a clip or move **Timeline playhead** and check the source proxy and audio seek. Switch **Orientation** and confirm the frame stays the same.
+4. Select a clip, increase **Clip start frame** by one, then choose **Save clip**. Inspect the gap, overlap or bounds diagnostics. Choose **Undo**, then **Redo**. Close and relaunch the app to confirm the revision and history persist. Undo again to restore the valid sequence.
+5. Toggle **Enable scene motion graphics** and save. Open **Design Studio**. Confirm the previous design approval is outdated, reapprove, and use **Opening** and **Outro** in both orientations. Check that the original logo and “Follow Me” appear at 58 seconds. Render a three-second proof in each orientation if desired.
+
+Advanced automatic editing, the full production preview and export remain at later checkpoints.

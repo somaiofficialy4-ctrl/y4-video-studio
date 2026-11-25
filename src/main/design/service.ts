@@ -1,3 +1,4 @@
+import type { TimelineService } from '../timeline/service.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
@@ -19,7 +20,7 @@ export class DesignService {
   private logoBusy = false;
 
   constructor(private readonly studio: StudioDatabase, private readonly media: MediaService,
-    private readonly voice: VoiceService, private readonly folder: string, private readonly engine?: ProofEngine) {}
+    private readonly voice: VoiceService, private readonly folder: string, private readonly engine?: ProofEngine, private readonly timeline?: TimelineService) {}
 
   private row(project: string) {
     return this.studio.db.prepare('SELECT revision,settings,logo,approval FROM project_designs WHERE project=?').get(project) as
@@ -39,7 +40,11 @@ export class DesignService {
     const row = this.row(project);
     const script = approvedVersion(this.studio, project);
     const storyboard = this.media.state(project);
-    const { scenes, issues, narrationFrames, assets } = sequenceStoryboard(storyboard);
+    const baseline = sequenceStoryboard(storyboard);
+    const timeline = this.timeline?.projection(project, storyboard, script?.revision);
+    const { narrationFrames, assets } = baseline;
+    const scenes = timeline?.scenes ?? baseline.scenes;
+    const issues = timeline ? timeline.issues.map(({ message }) => message) : baseline.issues;
     const files = new Map<string, LocalMedia>();
     const sourceIssues = new Set<string>();
     for (const scene of scenes) for (const clip of scene.clips) {
@@ -75,7 +80,8 @@ export class DesignService {
     const suggested = recommend(brief, script ? Object.values(script.narration).join(' ') : '', assets.filter(({ id }) => assigned.has(id)));
     const settings = row ? JSON.parse(row.settings) as DesignSettings : defaultDesign;
     const manifest = { title: brief.title, scenes, narration, narrationFrames, logo };
-    const fingerprint = hash([settings, suggested.template, script?.revision, voiceId, manifest]);
+    const inputs = [settings, suggested.template, script?.revision, voiceId, manifest];
+    const fingerprint = hash(timeline ? [...inputs, timeline.epoch] : inputs);
     const approval = row?.approval ? row.approval === fingerprint && !issues.length ? 'approved' : 'outdated' : 'draft';
     const state: DesignState = { settings, recommendation: suggested.template, reason: suggested.reason,
       revision: row?.revision ?? 0, approval, issues, manifest };

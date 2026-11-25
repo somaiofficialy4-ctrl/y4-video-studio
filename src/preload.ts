@@ -1,3 +1,4 @@
+import { timelineChannels, type TimelineApi } from './timeline/contracts.ts';
 import { designChannels, type DesignApi } from './design/contracts.ts';
 import { flowChannels, type FlowApi } from './flow-contracts.ts';
 import { mediaChannels } from './media-contracts.ts';
@@ -124,3 +125,10 @@ const design: DesignApi = {
   renderProof: (input) => ipcRenderer.invoke(designChannels.renderProof, input),
 };
 contextBridge.exposeInMainWorld('studioDesign', design);
+
+
+const timeline: TimelineApi = {
+  state: (project) => ipcRenderer.invoke(timelineChannels.state, project),
+  change: (input) => ipcRenderer.invoke(timelineChannels.change, input),
+};
+contextBridge.exposeInMainWorld('studioTimeline', timeline);

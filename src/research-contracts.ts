@@ -73,7 +73,15 @@ export interface ScriptVersion extends ScriptContent {
   created: number;
 }
 
+export interface NarrationEstimate {
+  wordsPerMinute: number;
+  samples: number;
+  basis: 'project' | 'compatible' | 'fallback';
+  measured: { revision: number; duration: number; voice: string } | null;
+}
+
 export interface ScriptState {
+  timing: NarrationEstimate;
   versions: ScriptVersion[];
   sources: Source[];
 }
@@ -120,6 +128,6 @@ export function wordCount(text: string): number {
   return text.match(/[\p{L}\p{N}]+(?:['’.-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
 }
 
-export function estimatedSeconds(text: string): number {
-  return Math.round(wordCount(text) * 60 / 126);
+export function estimatedSeconds(text: string, wordsPerMinute = 126): number {
+  return Math.round(wordCount(text) * 60 / wordsPerMinute);
 }

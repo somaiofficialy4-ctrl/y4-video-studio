@@ -1,0 +1,183 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { StudioDatabase } from '../database.ts';
+import type { MediaService } from '../media/service.ts';
+import type { MediaState } from '../../media-contracts.ts';
+import { maxSceneClips } from '../../media-contracts.ts';
+import { sceneKey } from '../media/plan.ts';
+import { approvedVersion, type VoiceService } from '../voice/service.ts';
+import { provenance, sequenceStoryboard } from '../../design/planning.ts';
+import { totalFrames } from '../../design/contracts.ts';
+import { projectTimeline, reviewTimeline, sourceFrames, toFrame } from '../../timeline/planning.ts';
+import type { TimelineContent, TimelineEdit, TimelineState } from '../../timeline/contracts.ts';
+
+type Head = { version: number; epoch: number; redo: string };
+type Snapshot = { payload: string; parent: number | null };
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const storyboardDigest = (media: MediaState) => digest(media.scenes.map(({ index, start, end, narration, clips }) =>
+  [index, start, end, narration, clips]));
+
+export class TimelineService {
+  constructor(private readonly studio: StudioDatabase, private readonly media: MediaService, private readonly voice: VoiceService) {}
+
+  private head(project: string) {
+    return this.studio.db.prepare('SELECT version,epoch,redo FROM timeline_heads WHERE project=?').get(project) as Head | undefined;
+  }
+
+  private snapshot(project: string, version: number) {
+    const row = this.studio.db.prepare('SELECT payload,parent FROM timeline_versions WHERE project=? AND version=?')
+      .get(project, version) as Snapshot | undefined;
+    if (!row) throw new Error('The timeline revision is no longer available.');
+    return { content: JSON.parse(row.payload) as TimelineContent, parent: row.parent };
+  }
+
+  private assets(media: MediaState) {
+    const allowed = new Set(media.assignable);
+    return new Map(media.assets.filter(({ id }) => allowed.has(id)).map((asset) => [asset.id, asset]));
+  }
+
+  private previewAssets(project: string, media: MediaState, content: TimelineContent | null) {
+    const assets = this.assets(media);
+    const used = new Set(content?.scenes.flatMap(({ clips }) => clips.map(({ asset }) => asset)));
+    for (const id of used) {
+      if (!assets.has(id)) continue;
+      try { this.media.approvedSource(project, id); } catch { assets.delete(id); }
+    }
+    return assets;
+  }
+
+  projection(project: string, media: MediaState, script: number | undefined) {
+    const head = this.head(project);
+    if (!head) return null;
+    const { content } = this.snapshot(project, head.version);
+    const assets = this.previewAssets(project, media, content);
+    const issues = reviewTimeline(content, assets, media.voice, script, media.voiceDuration);
+    return { epoch: head.epoch, scenes: projectTimeline(content, assets), issues };
+  }
+
+  state(project: string): TimelineState {
+    const media = this.media.state(project);
+    const script = approvedVersion(this.studio, project)?.revision;
+    const head = this.head(project);
+    const saved = head ? this.snapshot(project, head.version) : null;
+    const content = saved?.content ?? null;
+    const assets = this.previewAssets(project, media, content);
+    const issues = content ? reviewTimeline(content, assets, media.voice, script, media.voiceDuration) : [];
+    let narrationUrl: string | null = null;
+    if (content && !issues.some(({ code }) => code === 'source')) {
+      try {
+        this.voice.approvedFile(project, content.source.voice);
+        narrationUrl = `y4-media://design/voice/${project}/${content.source.voice}`;
+      } catch { issues.push({ code: 'narration', message: 'The approved narration audio is unavailable.' }); }
+    }
+    return {
+      version: head?.version ?? null, epoch: head?.epoch ?? 0, content, issues,
+      canUndo: saved?.parent != null, canRedo: !!head && (JSON.parse(head.redo) as number[]).length > 0,
+      canImport: !!script && !!media.voice && media.scenes.length > 0,
+      storyboardChanged: !!content && storyboardDigest(media) !== content.source.storyboard,
+      narrationUrl,
+      hasLogo: typeof this.studio.db.prepare('SELECT logo FROM project_designs WHERE project=?').get(project)?.logo === 'string',
+      history: this.studio.db.prepare(`SELECT version,parent,operation FROM timeline_versions WHERE project=?
+        ORDER BY version DESC LIMIT 12`).all(project) as unknown as TimelineState['history'],
+      assets: [...assets.values()].map((asset) => ({
+        id: asset.id, title: asset.title, frames: sourceFrames(asset.duration), generated: provenance(asset) === 'AI illustration',
+        scenes: asset.flow && content ? content.scenes.filter((scene) => sceneKey(scene) === asset.flow?.sceneKey).map(({ index }) => index) : null,
+      })),
+    };
+  }
+
+  change(project: string, expected: number, edit: TimelineEdit | 'import' | 'undo' | 'redo') {
+    this.studio.open(project);
+    const db = this.studio.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const head = this.head(project);
+      if ((head?.epoch ?? 0) !== expected) throw new Error('The timeline changed. Reload it before editing.');
+      const parent = head?.version ?? null;
+      const saved = head ? this.snapshot(project, head.version) : null;
+      const epoch = expected + 1;
+      let version = epoch;
+      let redo: number[] = [];
+      if (edit === 'undo' || edit === 'redo') {
+        if (!head || !saved) throw new Error('Import a Storyboard first.');
+        redo = JSON.parse(head.redo) as number[];
+        const target = edit === 'undo' ? saved.parent : redo.at(-1);
+        if (target == null) throw new Error(edit === 'undo' ? 'Nothing to undo.' : 'Nothing to redo.');
+        if (edit === 'undo') redo.push(head.version);
+        else redo.pop();
+        version = target;
+      } else {
+        const content = edit === 'import' ? this.import(project) : this.edit(project, saved ? structuredClone(saved.content) : undefined, edit);
+        if (saved && JSON.stringify(saved.content) === JSON.stringify(content)) {
+          const state = this.state(project);
+          db.exec('COMMIT');
+          return state;
+        }
+        db.prepare('INSERT INTO timeline_versions VALUES (?,?,?,?,?,?)')
+          .run(project, version, parent, Date.now(), edit === 'import' ? 'Storyboard import' : edit.kind, JSON.stringify(content));
+      }
+      db.prepare(`INSERT INTO timeline_heads VALUES (?,?,?,?) ON CONFLICT(project)
+        DO UPDATE SET version=excluded.version,epoch=excluded.epoch,redo=excluded.redo`)
+        .run(project, version, epoch, JSON.stringify(redo));
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return this.state(project);
+  }
+
+  private import(project: string): TimelineContent {
+    const script = approvedVersion(this.studio, project);
+    const media = this.media.state(project);
+    if (!script || !media.voice || media.voiceDuration === null || !media.scenes.length) {
+      throw new Error('Approve narration and plan scenes in Storyboard before importing.');
+    }
+    const { scenes } = sequenceStoryboard(media);
+    return {
+      source: { script: script.revision, voice: media.voice, storyboard: storyboardDigest(media) },
+      narrationFrames: toFrame(media.voiceDuration),
+      scenes: scenes.map((scene, index) => ({
+        index: scene.index, from: scene.from, frames: scene.frames, narration: media.scenes[index].narration, motion: true,
+        clips: scene.clips.map(({ id, from, frames, trim, framing }, slot) => ({
+          id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing,
+        })),
+      })),
+    };
+  }
+
+  private edit(project: string, content: TimelineContent | undefined, edit: TimelineEdit): TimelineContent {
+    if (!content) throw new Error('Import a Storyboard first.');
+    const media = this.media.state(project);
+    if (content.source.voice !== media.voice || content.source.script !== approvedVersion(this.studio, project)?.revision) {
+      throw new Error('The approved script or narration changed. Reimport the current Storyboard.');
+    }
+    const scene = content.scenes.find(({ index }) => index === edit.scene);
+    if (!scene) throw new Error('Choose a saved timeline scene.');
+    if (edit.kind === 'scene') {
+      const delta = edit.frames - scene.frames;
+      const last = content.scenes.at(-1)!;
+      if (last.from + last.frames + delta > totalFrames) throw new Error('Scene timing must fit inside 1,800 frames.');
+      scene.frames = edit.frames;
+      scene.motion = edit.motion;
+      for (const following of content.scenes.slice(content.scenes.indexOf(scene) + 1)) {
+        following.from += delta;
+        for (const clip of following.clips) clip.from += delta;
+      }
+    } else if (edit.kind === 'add') {
+      const asset = this.assets(media).get(edit.asset);
+      if (!asset || (asset.flow && asset.flow.sceneKey !== sceneKey(scene))) throw new Error('Choose approved footage for this scene.');
+      this.media.approvedSource(project, asset.id);
+      if (scene.clips.length >= maxSceneClips) throw new Error('A scene can hold up to 12 clips.');
+      const ratio = asset.width / asset.height;
+      const fit = (target: number) => Math.min(ratio / target, target / ratio) >= 0.75 ? 'cover' : 'contain';
+      scene.clips.push({ id: randomUUID(), asset: asset.id, from: edit.from, frames: edit.frames, trim: edit.trim,
+        framing: { portrait: fit(9 / 16), landscape: fit(16 / 9) } });
+    } else {
+      const index = scene.clips.findIndex(({ id }) => id === edit.clip);
+      if (index === -1) throw new Error('Choose a saved timeline clip.');
+      if (edit.kind === 'remove') scene.clips.splice(index, 1);
+      else Object.assign(scene.clips[index], { from: edit.from, frames: edit.frames, trim: edit.trim });
+    }
+    return content;
+  }
+}

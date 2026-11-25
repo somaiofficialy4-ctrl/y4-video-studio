@@ -183,20 +183,21 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
 
 function Scene({ scene, props }: { scene: DesignScene; props: DesignCompositionProps }) {
   const { fps } = useVideoConfig();
+  const shot = scene.motion === false ? { ...props, settings: { ...props.settings, motion: 0 } } : props;
   let cursor = scene.from;
   const takes = [];
   for (const [slot, clip] of scene.clips.entries()) {
     if (clip.from > cursor) takes.push(<Sequence key={`gap-${cursor}`} from={cursor - scene.from} durationInFrames={clip.from - cursor}>
-      <Shot {...props} scene={scene.index} slot={slot} elapsed={cursor - scene.from} />
+      <Shot {...shot} scene={scene.index} slot={slot} elapsed={cursor - scene.from} />
     </Sequence>);
     takes.push(<Sequence key={`clip-${clip.from}`} from={clip.from - scene.from} durationInFrames={clip.frames} premountFor={Math.round(fps / 4)}>
-      <Shot {...props} clip={clip} scene={scene.index} slot={slot} elapsed={clip.from - scene.from} />
+      <Shot {...shot} clip={clip} scene={scene.index} slot={slot} elapsed={clip.from - scene.from} />
     </Sequence>);
     cursor = clip.from + clip.frames;
   }
   const end = scene.from + scene.frames;
   if (cursor < end) takes.push(<Sequence key="end-gap" from={cursor - scene.from} durationInFrames={end - cursor}>
-    <Shot {...props} scene={scene.index} slot={scene.clips.length} elapsed={cursor - scene.from} />
+    <Shot {...shot} scene={scene.index} slot={scene.clips.length} elapsed={cursor - scene.from} />
   </Sequence>);
   return <>{takes}</>;
 }

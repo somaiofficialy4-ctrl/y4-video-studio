@@ -14,6 +14,7 @@ import { StudioDatabase } from '../src/main/database.ts';
 import { sceneKey } from '../src/main/media/plan.ts';
 import { MediaService } from '../src/main/media/service.ts';
 import { ResearchData } from '../src/main/research/data.ts';
+import { TimelineService } from '../src/main/timeline/service.ts';
 import { VoiceService } from '../src/main/voice/service.ts';
 import type { MediaAsset } from '../src/media-contracts.ts';
 import { muuse } from '../src/voice-contracts.ts';
@@ -119,6 +120,60 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   assert.ok(outdated.issues.some((line) => /Scene 1 needs/.test(line)));
   assert.throws(() => design.approve(project, outdated.revision), /Scene 1/);
   assert.match(sequenceStoryboard({ ...media.state(project), voiceDuration: 55 }).issues[0], /55.00 s/);
+
+  media.review(project, list[1].id, true, '');
+  media.assign({ project, voice: take.id, scene: 0, assets: [list[1].id, list[0].id] });
+  const baseline = design.approve(project, approved.revision);
+  const timeline = new TimelineService(db, media, voice);
+  const timelineDesign = new DesignService(db, media, voice, brand, undefined, timeline);
+  assert.equal(timelineDesign.state(project).approval, 'approved');
+  const imported = timeline.change(project, 0, 'import');
+  const [first, second] = imported.content!.scenes;
+  assert.deepEqual(first.clips.map(({ asset }) => asset), [list[1].id, list[0].id]);
+  assert.equal(timelineDesign.state(project).approval, 'outdated');
+  assert.deepEqual(imported.issues, []);
+  assert.match(imported.narrationUrl!, /design\/voice/);
+  assert.equal(timeline.change(project, imported.epoch, 'import').epoch, imported.epoch);
+  const accepted = timelineDesign.approve(project, baseline.revision);
+  const production = timelineDesign.productionInputs(project, accepted.revision);
+  const part = first.clips[0];
+  const gap = timeline.change(project, imported.epoch, { kind: 'clip', scene: first.index, clip: part.id,
+    from: part.from + 1, frames: part.frames, trim: part.trim });
+  assert.ok(gap.issues.some(({ code }) => code === 'gap'));
+  assert.ok(gap.issues.some(({ code }) => code === 'overlap'));
+  assert.throws(() => production.revalidate(), /changed/);
+  assert.throws(() => timelineDesign.approve(project, accepted.revision), /gap|overlap/);
+  assert.throws(() => timeline.change(project, imported.epoch, 'undo'), /changed/);
+
+  const disk = new StudioDatabase(path);
+  try {
+    const anotherMedia = new MediaService(disk, join(dir, 'clips'), async () => { throw new Error('unexpected recording'); });
+    const another = new TimelineService(disk, anotherMedia, voice);
+    assert.deepEqual(another.state(project), gap);
+    const restored = another.change(project, gap.epoch, 'undo');
+    assert.deepEqual(restored.content, imported.content);
+    assert.equal(restored.canRedo, true);
+    const again = another.change(project, restored.epoch, 'redo');
+    assert.deepEqual(again.content, gap.content);
+    const undone = another.change(project, again.epoch, 'undo');
+    const edit = another.change(project, undone.epoch, { kind: 'scene', scene: first.index, frames: first.frames - 1, motion: false });
+    assert.equal(edit.canRedo, false);
+    assert.ok(edit.history.some(({ version }) => version === gap.version));
+    assert.equal(edit.content!.scenes[1].from, second.from - 1);
+    assert.equal(edit.content!.scenes[1].clips[0].from, second.clips[0].from - 1);
+    assert.ok(edit.issues.some(({ code }) => code === 'narration'));
+    assert.equal(timelineDesign.state(project).manifest.scenes[0].motion, false);
+    assert.throws(() => another.change(project, edit.epoch, { kind: 'add', scene: second.index, asset: list[0].id,
+      from: second.from, frames: 15, trim: 0 }), /for this scene/);
+    const complete = another.change(project, edit.epoch, 'import');
+    assert.deepEqual(complete.content, imported.content);
+    assert.equal(timelineDesign.state(project).approval, 'outdated');
+    media.review(project, list[1].id, false, '');
+    assert.ok(another.state(project).issues.some(({ code }) => code === 'missing'));
+    voice.review(project, take.id, 'rejected');
+    assert.ok(another.state(project).issues.some(({ code }) => code === 'source'));
+    assert.equal(another.state(project).narrationUrl, null);
+  } finally { disk.close(); }
 });
 
 test('Local composition files support bounded range playback', async (t) => {

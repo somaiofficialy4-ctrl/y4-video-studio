@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrateAi } from './ai-schema.ts';
 import { migrateResearch } from './research/schema.ts';
 import { migrateGeminiVoice, migrateVoice } from './voice/schema.ts';
+import { migrateTimeline } from './timeline/schema.ts';
 import { migrateDesign } from './design/schema.ts';
 import { migrateFlow } from './flow/schema.ts';
 import { migrateMedia } from './media/schema.ts';
@@ -16,6 +17,9 @@ export class StudioDatabase {
     try {
       this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
+      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 11) {
+        throw new Error('This database requires a different Y4 Video Studio version.');
+      }
       if (version === 0) {
         this.db.exec(`
           BEGIN IMMEDIATE;
@@ -32,18 +36,16 @@ export class StudioDatabase {
           PRAGMA user_version = 1;
           COMMIT;
         `);
-      } else if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10) {
-        throw new Error('This database requires a different Y4 Video Studio version.');
       }
-      if (version === 0 || version === 1) migrateAi(this.db);
-      if (version === 0 || version === 1 || version === 2) migrateResearch(this.db);
-      if (version === 0 || version === 1 || version === 2 || version === 3) this.db.exec(`
+      if (version < 2) migrateAi(this.db);
+      if (version < 3) migrateResearch(this.db);
+      if (version < 4) this.db.exec(`
         BEGIN IMMEDIATE;
         ALTER TABLE ai_usage ADD COLUMN diagnostic TEXT;
         PRAGMA user_version = 4;
         COMMIT;
       `);
-      if (version !== 5 && version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10) this.db.exec(`
+      if (version < 5) this.db.exec(`
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS project_research (
           project TEXT NOT NULL REFERENCES projects(id), report TEXT NOT NULL REFERENCES research_reports(id),
@@ -56,11 +58,12 @@ export class StudioDatabase {
         PRAGMA user_version = 5;
         COMMIT;
       `);
-      if (version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10) migrateVoice(this.db);
-      if (version !== 7 && version !== 8 && version !== 9 && version !== 10) migrateMedia(this.db);
-      if (version !== 8 && version !== 9 && version !== 10) migrateFlow(this.db);
-      if (version !== 9 && version !== 10) migrateDesign(this.db);
-      if (version !== 10) migrateGeminiVoice(this.db);
+      if (version < 6) migrateVoice(this.db);
+      if (version < 7) migrateMedia(this.db);
+      if (version < 8) migrateFlow(this.db);
+      if (version < 9) migrateDesign(this.db);
+      if (version < 10) migrateGeminiVoice(this.db);
+      if (version < 11) migrateTimeline(this.db);
     } catch (error) {
       this.db.close();
       throw error;

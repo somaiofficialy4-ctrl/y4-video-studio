@@ -24,7 +24,7 @@ export function recommend(project: Pick<Project, 'category' | 'title' | 'notes'>
   return result('explainer', 'The topic is best presented as a visual explanation.');
 }
 
-function provenance(asset: MediaAsset): DesignClip['provenance'] {
+export function provenance(asset: MediaAsset): DesignClip['provenance'] {
   if (asset.flow || asset.kind === 'generated') return 'AI illustration';
   if (asset.kind === 'recording') return 'Website recording';
   if (asset.footageKind === 'product-demo' || asset.footageKind === 'authorized-promo') return 'Product footage';
