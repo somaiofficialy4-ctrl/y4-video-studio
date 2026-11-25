@@ -76,7 +76,8 @@ test('Schema v10 upgrades without losing an approved Charon take or rewriting it
     citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me',
   }, 'approved', 'review');
   const hash = speechHash('Charon', spokenNarration(script), speechStyle(defaultGeminiVoice, false), false);
-  old.db.exec(`DROP TABLE content_reviews; DROP TABLE content_sources;
+  old.db.exec(`DROP TABLE content_claim_checks; DROP TABLE content_preview;
+    DROP TABLE content_reviews; DROP TABLE content_sources;
     DROP TABLE timeline_heads; DROP TABLE timeline_versions;
     ALTER TABLE voice_assets DROP COLUMN calibrationProfile;
     ALTER TABLE voice_versions DROP COLUMN calibrationApprovedAt;
@@ -89,7 +90,7 @@ test('Schema v10 upgrades without losing an approved Charon take or rewriting it
 
   const upgraded = new StudioDatabase(path);
   try {
-    assert.equal(upgraded.db.prepare('PRAGMA user_version').get()?.user_version, 12);
+    assert.equal(upgraded.db.prepare('PRAGMA user_version').get()?.user_version, 13);
     assert.equal(upgraded.open(project).title, 'Legacy project');
     assert.equal(upgraded.db.prepare('SELECT status FROM voice_versions').get()?.status, 'approved');
     assert.equal(upgraded.db.prepare('SELECT hash FROM voice_assets').get()?.hash, hash);

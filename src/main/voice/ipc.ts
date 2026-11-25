@@ -71,9 +71,11 @@ export function registerVoice(service: VoiceService, handle: (channel: string, a
     const id = projectId(input.id);
     const format = input.format;
     if (format !== 'wav' && format !== 'mp3') throw new Error('Choose WAV or MP3.');
+    service.assertExportable(project, id);
     const file = await dialog.showSaveDialog({ title: 'Export narration', defaultPath: `Y4-voice-${id.slice(0, 8)}.${format}`,
       filters: [{ name: format.toUpperCase() + ' audio', extensions: [format] }] });
     if (file.canceled || !file.filePath) return false;
+    service.assertExportable(project, id);
     const bytes = service.bytes(project, id, format);
     const path = file.filePath.toLowerCase().endsWith('.' + format) ? file.filePath : file.filePath + '.' + format;
     try { await writeFile(path, bytes, { mode: 0o600, flag: 'wx' }); }

@@ -58,6 +58,37 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         draft.script.imported.verbatim !== text || !button('Approve imported script')?.disabled) {
         throw new Error('Original text or draft review gate was lost.');
       }
+      const exact = field('Narration draft').value;
+      fill(field('Narration draft'), exact + ' Unsaved edit');
+      (await waitFor(() => button('Fact Check')?.disabled === false && button('Fact Check'), 'Script-specific research')).click();
+      await waitFor(() => document.querySelector('h1')?.textContent === 'Research Center' &&
+        document.body.innerText.includes('Claims from the imported script'), 'Imported claim view');
+      button('Return to Content Import').click();
+      await waitFor(() => document.querySelector('h1')?.textContent === 'Content Import', 'Return to Content Import');
+      if (!field('Narration draft').value.endsWith(' Unsaved edit')) throw new Error('Draft editor text was lost when returning from research.');
+      (await waitFor(() => button('Continue in Draft Preview Mode')?.disabled === false &&
+        button('Continue in Draft Preview Mode'), 'Draft Preview Mode')).click();
+      const warning = 'Draft Preview — factual verification pending. Not ready for publication.';
+      await waitFor(() => document.querySelector('h1')?.textContent === 'Voice Studio' &&
+        document.querySelector('.draft-preview-warning')?.textContent === warning, 'Voice Studio draft warning');
+      for (const pageName of ['Storyboard', 'Media Library', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Export Center']) {
+        button(pageName).click();
+        await waitFor(() => document.querySelector('h1')?.textContent === pageName &&
+          document.querySelector('.draft-preview-warning')?.textContent === warning, pageName + ' draft warning');
+        if (pageName === 'Design Studio') {
+          await waitFor(() => button('Approve design')?.disabled && button('Render three-second proof')?.disabled, 'Draft render gate');
+        }
+        if (pageName === 'Video Preview') await waitFor(() => document.querySelector('.design-screen'), 'Draft local playback');
+        if (pageName === 'Export Center' && !document.body.innerText.includes('Planned feature')) throw new Error('Draft export should stay unavailable.');
+      }
+      button('Content Import').click();
+      await waitFor(() => document.querySelector('h1')?.textContent === 'Content Import' &&
+        button('Save factual and rights review'), 'Review after Draft Preview');
+      const current = await window.studioContent.state(project);
+      if (current.script.revision !== draft.script.revision || !current.preview) throw new Error('Draft Preview altered the saved revision.');
+      (await waitFor(() => button('Use Original Script')?.disabled === false && button('Use Original Script'), 'Repeated original action')).click();
+      await waitFor(() => document.body.innerText.includes('Saved script draft 1.'), 'Unchanged original action');
+      if ((await window.studioResearch.scripts(project)).versions.length !== 1) throw new Error('Repeated original action created a revision.');
       fill(field('Factual verification'), 'no-factual-claims');
       fill(field('Reuse rights and attribution'), 'Original smoke fixture written by the studio.');
       const rights = [...document.querySelectorAll('label')].find(node => node.textContent.includes('I reviewed the exact saved wording'));
@@ -73,7 +104,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       return result.script;
     })()
   `);
-  console.log('Phase 7B.1 verified local Markdown import, verbatim narration and explicit factual and rights approval');
+  console.log('Phase 7B.1 verified local import, idempotent drafts, research return, Draft Preview navigation and explicit production approval');
   const speechRequest = JSON.stringify({ project: motionProject.id, scriptRevision: approved.revision, forceReview: false, provider: 'gemini' });
   const take = await window.webContents.executeJavaScript(`
     (async () => {

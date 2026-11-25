@@ -34,7 +34,7 @@ export function sourceRelevance(query: string, source: Source): number | null {
   const excerpt = evidenceText(source.excerpt);
   const hostname = new URL(source.url).hostname;
   // On Google's own properties, the publisher itself establishes the Google qualifier.
-  const targeted = ['blog.google', 'deepmind.google', 'ai.google.dev', 'aistudio.google.com'].includes(hostname)
+  const targeted = ['support.google.com', 'blog.google', 'deepmind.google', 'ai.google.dev', 'aistudio.google.com'].includes(hostname)
     && topicTerms(query).includes('gemini') ? query.replace(/\bgoogle\b/gi, '') : query;
   const score = relevance(targeted, title, excerpt);
   const subject = officialSubject(source);

@@ -22,3 +22,20 @@ export function migrateContent(db: DatabaseSync) {
     COMMIT;
   `);
 }
+
+export function migrateDraftResearch(db: DatabaseSync) {
+  db.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS content_preview (
+      project TEXT PRIMARY KEY, revision INTEGER NOT NULL,
+      FOREIGN KEY(project,revision) REFERENCES script_versions(project,revision)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS content_claim_checks (
+      project TEXT NOT NULL, revision INTEGER NOT NULL, claim TEXT NOT NULL, payload TEXT NOT NULL,
+      PRIMARY KEY(project,revision,claim),
+      FOREIGN KEY(project,revision) REFERENCES script_versions(project,revision)
+    ) STRICT;
+    PRAGMA user_version = 13;
+    COMMIT;
+  `);
+}

@@ -1,3 +1,4 @@
+import { DraftWarning } from './draft-preview.tsx';
 import { ContentPage, type ContentResearch, type ContentStep } from './content.tsx';
 import { PreviewPage } from './preview.tsx';
 import { TimelinePage } from './timeline.tsx';
@@ -152,11 +153,12 @@ function App() {
           <button className="secondary" onClick={() => production('Design Studio', active.id)}>Open Design Studio</button>
           <button className="secondary" onClick={() => production('Timeline Editor', active.id)}>Open Timeline Editor</button></div>
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
-      {page === 'Content Import' && <ContentPage projects={projects ?? []} initialProject={productionProject}
+      {(page === 'Content Import' || contentResearch) && <div hidden={page !== 'Content Import'}>
+        <ContentPage projects={projects ?? []} initialProject={productionProject} active={page === 'Content Import'}
         onProject={remember} onTrending={() => go('Trending Topics')} onStep={production} onResearch={(input) => {
           production('Research Center', input.project);
           setContentResearch(input);
-        }} />}
+        }} /></div>}
       {page === 'Video Preview' && <PreviewPage projects={projects ?? []} initialProject={productionProject}
         openDesign={(id) => production('Design Studio', id)} openTimeline={(id) => production('Timeline Editor', id)} />}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
@@ -172,7 +174,7 @@ function App() {
         openDesign={(id) => production('Design Studio', id)} openStoryboard={(id) => production('Storyboard', id)} />}
       {page === 'Storyboard' && <MediaPage projects={projects ?? []} initialProject={productionProject} storyboard />}
       {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
-      {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} imported={contentResearch} />}
+      {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} imported={contentResearch} returnToContent={() => go('Content Import')} />}
       {page === 'Script Editor' && <ScriptPage projects={projects ?? []} initialProject={productionProject}
         openResearch={(id) => production('Research Center', id)} openVoice={(id) => production('Voice Studio', id)}
         openContent={(id) => production('Content Import', id)} />}
@@ -181,6 +183,7 @@ function App() {
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
       {page === 'System Health' && <SystemHealth />}
+      {page === 'Export Center' && productionProject && <DraftWarning project={productionProject} />}
       {!available.has(page) && <section className="card panel"><h2>Planned feature</h2>
         <p className="muted">{page} will become available in a later phase.</p></section>}
     </main>

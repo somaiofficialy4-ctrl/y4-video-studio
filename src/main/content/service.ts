@@ -1,6 +1,9 @@
+import { officialClaimLinks, rankClaimSources, readClaims, writeClaim } from './claims.ts';
+import { draftPreviewVersion, enableDraftPreview } from './preview.ts';
+import { ResearchEngine } from '../research/engine.ts';
 import { randomUUID } from 'node:crypto';
 import { hasY4Hook, maxImportLength, maxScriptImportLength, type ContentState, type ImportLanguage,
-  type ImportReview, type ImportSource, type TransformMode } from '../../content-contracts.ts';
+  type ClaimStatus, type ImportReview, type ImportSource, type TransformMode } from '../../content-contracts.ts';
 import { sections, wordCount, type ScriptVersion } from '../../research-contracts.ts';
 import type { StudioDatabase } from '../database.ts';
 import type { AiService } from '../ai-service.ts';
@@ -40,13 +43,14 @@ const instructions: Record<TransformMode, string> = {
 export class ContentService {
   private readonly data: ResearchData;
 
-  constructor(private readonly studio: StudioDatabase, private readonly ai: Pick<AiService, 'structured'>) {
+  constructor(private readonly studio: StudioDatabase, private readonly ai: Pick<AiService, 'structured'>,
+    private readonly research = new ResearchEngine(studio)) {
     this.data = new ResearchData(studio.db);
   }
 
   state(project: string): ContentState {
     this.studio.open(project);
-    const script = this.data.versions(project)[0] ?? null;
+    const script = this.data.latest(project) ?? null;
     const reports = this.data.reports(project);
     return {
       sources: this.studio.db.prepare(`SELECT json_remove(payload,'$.text') AS payload FROM content_sources
@@ -55,6 +59,8 @@ export class ContentService {
       script,
       wordsPerMinute: narrationEstimate(this.studio, project).wordsPerMinute,
       review: script && readImportReview(this.studio, project, script),
+      claims: script ? readClaims(this.studio, project, script) : [],
+      preview: this.preview(project),
       evidence: reports.flatMap(({ id, claims }) => claims.flatMap(({ text, sourceUrl, status }, index) =>
         status === 'user-verified' ? [{ report: id, index, text, url: sourceUrl }] : [])),
     };
@@ -78,6 +84,10 @@ export class ContentService {
     this.source(project, id);
     const text = addHook && !hasY4Hook(input) ? 'Ma ogtahay?\n\n' + input : input;
     exactText(text, maxScriptImportLength);
+    const current = this.data.latest(project);
+    if (current && current.state !== 'rejected' && current.imported?.id === id &&
+      current.imported.language === language && current.imported.verbatim === text &&
+      (current.revision === revision || current.origin === 'import')) return current;
     const narration = splitNarration(text);
     if (sections.some((section) => narration[section].length > 3000)) {
       throw new Error('This draft is too long for the narration sections. Shorten it before saving.');
@@ -87,6 +97,50 @@ export class ContentService {
       narration, citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me',
       imported: { id, language, verbatim: text },
     }, 'draft', 'import');
+  }
+
+  preview(project: string) { return !!draftPreviewVersion(this.studio, project); }
+
+  enablePreview(project: string, revision: number) { enableDraftPreview(this.studio, project, revision); }
+
+  private claim(project: string, revision: number, id: string) {
+    const script = this.data.latest(project);
+    if (!script?.imported || script.state !== 'draft' || script.revision !== revision) {
+      throw new Error('Open the current saved imported draft to review its claims.');
+    }
+    const claim = readClaims(this.studio, project, script).find((item) => item.id === id);
+    if (!claim) throw new Error('That claim is unavailable in this script revision.');
+    return { claim, source: this.source(project, script.imported.id) };
+  }
+
+  async searchClaim(project: string, revision: number, id: string, query: string) {
+    const initial = this.claim(project, revision, id);
+    const urls = [...new Set([...officialClaimLinks(query), ...initial.source.links])].slice(0, 4);
+    const report = await this.research.research({ projectId: project, query, category: null, urls });
+    const suggested = rankClaimSources(query, report.sources);
+    const { claim } = this.claim(project, revision, id);
+    const known = new Set(claim.sources.map(({ url }) => url));
+    const sources = [...claim.sources, ...suggested.filter(({ url }) => !known.has(url))].slice(0, 18);
+    const feedback = report.notes.filter((note) => !note.startsWith('Claims are'));
+    if (!suggested.length) feedback.push('No claim-specific matches found. Try narrower keywords or add a source you checked manually.');
+    return writeClaim(this.studio, project, revision, { ...claim, query, sources, feedback });
+  }
+
+  addClaimSource(project: string, revision: number, id: string, url: string, title: string, excerpt: string) {
+    const { claim } = this.claim(project, revision, id);
+    const sources = [{ url, title, excerpt, kind: 'manual' as const }, ...claim.sources.filter((source) => source.url !== url)];
+    if (sources.length > 18) throw new Error('This claim already has 18 sources.');
+    // Replacing an excerpt means the earlier judgment can no longer cover that source.
+    const changed = claim.supporting.includes(url) && claim.sources.some((source) => source.url === url && source.excerpt !== excerpt);
+    return writeClaim(this.studio, project, revision, { ...claim, sources, ...(changed ? { status: 'unverified' as const, supporting: [] } : {}) });
+  }
+
+  markClaim(project: string, revision: number, id: string, status: ClaimStatus, excluded: boolean, note: string, supporting: string[]) {
+    const { claim } = this.claim(project, revision, id);
+    if (supporting.some((url) => !claim.sources.some((source) => source.url === url))) throw new Error('Select sources attached to this claim.');
+    if (excluded && (!note || status !== 'unverified' || supporting.length)) throw new Error('Explain why this sentence is not factual.');
+    if (!excluded && status !== 'unverified' && !supporting.length) throw new Error('Select evidence you checked to record this verdict.');
+    return writeClaim(this.studio, project, revision, { ...claim, status, excluded, note, supporting });
   }
 
   async transform(project: string, id: string, mode: TransformMode, input: string, confirmed: boolean) {
@@ -108,7 +162,7 @@ export class ContentService {
 
   review(project: string, revision: number, review: ImportReview, confirmed: boolean) {
     if (!confirmed) throw new Error('Confirm you reviewed the wording, evidence and reuse rights.');
-    const script: ScriptVersion | undefined = this.data.versions(project)[0];
+    const script: ScriptVersion | undefined = this.data.latest(project);
     if (script?.revision !== revision || script.state !== 'draft' || !script.imported) {
       throw new Error('Review the latest saved imported draft.');
     }

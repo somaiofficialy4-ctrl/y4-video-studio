@@ -27,15 +27,34 @@ export interface ImportReview {
   evidence: EvidenceRef[];
   rights: string;
 }
+export const draftPreviewWarning = 'Draft Preview — factual verification pending. Not ready for publication.';
+export const claimStatuses = ['unverified', 'partially verified', 'verified', 'disputed'] as const;
+export type ClaimStatus = (typeof claimStatuses)[number];
+export interface ClaimSource {
+  url: string; title: string; excerpt: string; kind: 'official' | 'publication' | 'web' | 'manual';
+}
+export interface ScriptClaim {
+  id: string; text: string; query: string; status: ClaimStatus; excluded: boolean; note: string;
+  sources: ClaimSource[]; supporting: string[]; feedback: string[];
+}
+
 export interface ContentState {
   sources: Omit<ImportSource, 'text'>[];
   script: ScriptVersion | null;
   wordsPerMinute: number;
   review: ImportReview | null;
   evidence: EvidenceOption[];
+  claims: ScriptClaim[];
+  preview: boolean;
 }
 
 export interface ContentApi {
+  preview(project: string): Promise<boolean>;
+  enablePreview(input: { project: string; revision: number }): Promise<void>;
+  searchClaim(input: { project: string; revision: number; claim: string; query: string }): Promise<ScriptClaim>;
+  addClaimSource(input: { project: string; revision: number; claim: string; url: string; title: string; excerpt: string }): Promise<ScriptClaim>;
+  markClaim(input: { project: string; revision: number; claim: string; status: ClaimStatus; excluded: boolean;
+    note: string; supporting: string[] }): Promise<ScriptClaim>;
   state(project: string): Promise<ContentState>;
   source(input: { project: string; id: string }): Promise<ImportSource>;
   saveSource(input: Omit<ImportSource, 'id' | 'created'> & { project: string }): Promise<ImportSource>;
@@ -45,6 +64,8 @@ export interface ContentApi {
 }
 
 export const contentChannels = {
+  preview: 'content:preview', enablePreview: 'content:enable-preview', searchClaim: 'content:search-claim',
+  addClaimSource: 'content:add-claim-source', markClaim: 'content:mark-claim',
   state: 'content:state', source: 'content:source', saveSource: 'content:save-source',
   draft: 'content:draft', transform: 'content:transform', review: 'content:review',
 } as const satisfies Record<keyof ContentApi, string>;

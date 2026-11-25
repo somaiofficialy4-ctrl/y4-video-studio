@@ -197,12 +197,15 @@ export class ResearchEngine {
   }
 
   private async page(url: string): Promise<ParsedDocument & { finalUrl: string }> {
-    const key = 'parsed-page-v2:' + url;
+    const requested = new URL(url);
+    const target = requested.hostname === 'gemini.google.com' && /^\/faq\/?$/i.test(requested.pathname)
+      ? 'https://support.google.com/gemini/' : url;
+    const key = 'parsed-page-v3:' + target;
     const cached = this.data.cached<ParsedDocument & { finalUrl: string }>(key);
     if (cached && this.now() - cached.created < day) return cached.value;
     const pending = this.pageRequests.get(key);
     if (pending) return pending;
-    const request = this.web.get(url).then((document) => ({ ...readDocument(document), finalUrl: document.url })).then((source) => {
+    const request = this.web.get(target).then((document) => ({ ...readDocument(document), finalUrl: document.url })).then((source) => {
       this.data.cache(key, source, this.now());
       return source;
     }).finally(() => this.pageRequests.delete(key));

@@ -1,3 +1,5 @@
+import { ContentService } from '../content/service.ts';
+import { registerContent } from '../content/ipc.ts';
 import { researchChannels } from '../../research-contracts.ts';
 import { projectId, record } from '../validation.ts';
 import type { AiService } from '../ai-service.ts';
@@ -16,6 +18,7 @@ type Handler = (channel: string, action: (input: unknown) => unknown) => void;
 export function registerResearch(db: StudioDatabase, ai: AiService, handle: Handler, web?: Pick<PublicWeb, 'get'>,
   voice?: VoiceService, media?: MediaService): void {
   const research = new ResearchEngine(db, web);
+  registerContent(new ContentService(db, ai, research), handle);
   const scripts = new ScriptEngine(db, research.data, ai);
   const running = new Set<number>();
 

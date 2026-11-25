@@ -8,7 +8,9 @@ import { recommend, sequenceStoryboard } from '../../design/planning.ts';
 import type { StudioDatabase } from '../database.ts';
 import { imageFormats, prepareImage } from '../media/image.ts';
 import type { MediaService } from '../media/service.ts';
-import { approvedVersion, type VoiceService } from '../voice/service.ts';
+import { draftPreviewWarning } from '../../content-contracts.ts';
+import { approvedVersion, draftPreviewVersion, workingVersion } from '../content/preview.ts';
+import type { VoiceService } from '../voice/service.ts';
 import type { LocalMedia } from './files.ts';
 import type { ProofEngine } from './render.ts';
 
@@ -38,7 +40,8 @@ export class DesignService {
   private inspect(project: string) {
     const brief = this.studio.open(project);
     const row = this.row(project);
-    const script = approvedVersion(this.studio, project);
+    const script = workingVersion(this.studio, project);
+    const draft = !!draftPreviewVersion(this.studio, project);
     const storyboard = this.media.state(project);
     const baseline = sequenceStoryboard(storyboard);
     const timeline = this.timeline?.projection(project, storyboard, script?.revision);
@@ -56,6 +59,7 @@ export class DesignService {
       } catch { sourceIssues.add(`Scene ${scene.index + 1} is missing an original approved clip. Reimport and approve the source.`); }
     }
     issues.push(...sourceIssues);
+    if (draft) issues.unshift(draftPreviewWarning);
     if (!script || !/^Ma ogtahay\b/i.test(script.narration.hook.trim())) {
       issues.unshift('Approve a script with narration beginning “Ma ogtahay”.');
     }
@@ -63,7 +67,7 @@ export class DesignService {
     let narration: string | undefined;
     if (voiceId) {
       try {
-        files.set('narration', { path: this.voice.approvedFile(project, voiceId), contentType: 'audio/wav' });
+        files.set('narration', { path: this.voice.workingFile(project, voiceId), contentType: 'audio/wav' });
         narration = `y4-media://design/voice/${project}/${voiceId}`;
       } catch { issues.push('The approved narration audio is unavailable.'); }
     }
@@ -83,7 +87,7 @@ export class DesignService {
     const inputs = [settings, suggested.template, script?.revision, voiceId, manifest];
     const fingerprint = hash(timeline ? [...inputs, timeline.epoch] : inputs);
     const approval = row?.approval ? row.approval === fingerprint && !issues.length ? 'approved' : 'outdated' : 'draft';
-    const state: DesignState = { settings, recommendation: suggested.template, reason: suggested.reason,
+    const state: DesignState = { ...(draft ? { draftPreview: true } : {}), settings, recommendation: suggested.template, reason: suggested.reason,
       revision: row?.revision ?? 0, approval, issues, manifest };
     return { state, files, fingerprint };
   }
@@ -157,7 +161,7 @@ export class DesignService {
   productionInputs(project: string, revision: number) {
     this.checkedRow(project, revision);
     const { state, files, fingerprint } = this.inspect(project);
-    if (state.approval !== 'approved') throw new Error('Approve the current, complete design before rendering.');
+    if (!approvedVersion(this.studio, project) || state.approval !== 'approved') throw new Error('Approve the current, complete design before rendering.');
     const revalidate = () => {
       const current = this.inspect(project);
       if (current.fingerprint !== fingerprint || current.state.approval !== 'approved') {
@@ -181,7 +185,7 @@ export class DesignService {
       this.media.approvedSource(project, id);
       return this.media.preview(id);
     }
-    if (kind === 'voice') return { path: this.voice.approvedFile(project, id), contentType: 'audio/wav' };
+    if (kind === 'voice') return { path: this.voice.workingFile(project, id), contentType: 'audio/wav' };
     if (kind === 'logo' && this.row(project)?.logo === id) {
       return { path: this.logoFile(project, id), contentType: 'image/png' };
     }

@@ -54,6 +54,7 @@ export interface DesignManifest {
   logo?: string;
 }
 export interface DesignState {
+  draftPreview?: boolean;
   settings: DesignSettings;
   recommendation: Template;
   reason: string;

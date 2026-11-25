@@ -1,3 +1,4 @@
+import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
 import { defaultGeminiVoice, geminiTtsModel, geminiVoices, maximumRate, minimumRate, narrationLimit, narrationTarget, voiceTestText } from '../voice-contracts.ts';
@@ -154,7 +155,7 @@ export function VoicePage({ projects, initialProject, openScript }: {
     void run(async () => {
       await api.review({ project, id: take.id, decision });
       setState(await api.state(project));
-      setNotice(decision === 'approved' ? 'Voiceover approved.' : 'Voiceover rejected.');
+      setNotice(decision === 'approved' ? state?.draftPreview ? 'Voiceover accepted for draft preview.' : 'Voiceover approved.' : 'Voiceover rejected.');
     });
   }
 
@@ -166,6 +167,7 @@ export function VoicePage({ projects, initialProject, openScript }: {
   }
 
   return <div className="ai-stack">
+    <DraftWarning project={project} />
     <section className="card panel form">
       <div className="panel-heading"><h2>Somali narration</h2>
         <button className="secondary" disabled={busy} onClick={() => void run(async () => setCheck(await api.check()))}>Check Muuse and audio tools</button>
@@ -233,11 +235,14 @@ export function VoicePage({ projects, initialProject, openScript }: {
       {state && !state.approved && <div className="voice-actions"><p>Approve the latest script in Script Editor to generate its narration.</p>
         <button className="secondary" disabled={busy} onClick={() => openScript(project)}>Open Script Editor</button></div>}
       {state?.approved && <div className="voice-actions">
-        <details open><summary>Approved narration · script version {state.approved.revision}</summary>
+        <details open><summary>{state.draftPreview ? 'Draft preview narration' : 'Approved narration'} · script version {state.approved.revision}</summary>
           <p className="user-text">{state.approved.narration}</p></details>
         {provider === 'gemini' && (geminiReady ? <label><input type="checkbox" checked={confirmed} disabled={busy}
           onChange={(event) => setConfirmed(event.target.checked)} /> I authorize one Gemini request if a matching take is unavailable or I select a new take.</label> :
           <p className="muted">Listen to and approve a Gemini test with these settings before generating narration.</p>)}
+        {!canGenerate && <p className="muted">{provider === 'gemini'
+          ? 'Approve a matching Gemini voice test and authorize one request to enable generation.'
+          : 'Save the speaking rate to enable generation.'}</p>}
         <div className="actions">
           <button className="primary" disabled={busy || !canGenerate} onClick={() => generate(false)}>Generate Voiceover</button>
           {!!state.versions.length && <button className="secondary" disabled={busy || !canGenerate}
@@ -273,10 +278,10 @@ export function VoicePage({ projects, initialProject, openScript }: {
         {playbackError && <p className="error" role="alert">{playbackError}</p>}
         <div className="actions">
           <button className="primary" disabled={busy || take.outdated || take.status === 'approved'}
-            onClick={() => review('approved')}>Approve Voiceover</button>
+            onClick={() => review('approved')}>{state.draftPreview ? 'Use Voiceover in Draft Preview' : 'Approve Voiceover'}</button>
           <button className="secondary" disabled={busy || take.outdated || take.status === 'rejected'}
             onClick={() => review('rejected')}>Reject Voiceover</button>
-          {(['wav', 'mp3'] as const).map((format) => <button className="secondary" disabled={busy} key={format}
+          {(['wav', 'mp3'] as const).map((format) => <button className="secondary" disabled={busy || !!state.draftPreview} key={format}
             onClick={() => exportVoice(format)}>Export {format.toUpperCase()}</button>)}
         </div>
       </div>}

@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { categories, type Brief, type Project } from '../contracts.ts';
 import { estimatedSeconds, sections, wordCount, type ScriptVersion } from '../research-contracts.ts';
 import {
-  hasY4Hook, importLanguages, maxImportLength, type ContentApi, type ContentState, type ImportKind, type ImportLanguage, type ImportReview,
+  draftPreviewWarning, hasY4Hook, importLanguages, maxImportLength, type ContentApi, type ContentState, type ImportKind, type ImportLanguage, type ImportReview,
   type ImportSource, type TransformMode,
 } from '../content-contracts.ts';
 
@@ -10,14 +10,14 @@ declare global { interface Window { studioContent: ContentApi } }
 
 const api = window.studioContent;
 const draftWording = (script: ScriptVersion) => script.imported?.verbatim ?? sections.map((part) => script.narration[part]).join('\n\n');
-const steps = ['Script Editor', 'Voice Studio', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Export Center'] as const;
+const steps = ['Script Editor', 'Voice Studio', 'Storyboard', 'Media Library', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Export Center'] as const;
 export type ContentStep = (typeof steps)[number];
-export type ContentResearch = { project: string; query: string; urls: string[] };
+export type ContentResearch = { project: string; query: string; urls: string[]; revision?: number };
 const errorText = (value: unknown) => value instanceof Error ?
   value.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'The content operation failed.';
 
-export function ContentPage({ projects, initialProject, onProject, onTrending, onResearch, onStep }: {
-  projects: Project[]; initialProject: string; onProject: (project: Project) => void; onTrending: () => void;
+export function ContentPage({ projects, initialProject, active, onProject, onTrending, onResearch, onStep }: {
+  projects: Project[]; initialProject: string; active: boolean; onProject: (project: Project) => void; onTrending: () => void;
   onResearch: (input: ContentResearch) => void; onStep: (page: ContentStep, project: string) => void;
 }) {
   const [projectId, setProjectId] = useState(initialProject);
@@ -60,16 +60,17 @@ export function ContentPage({ projects, initialProject, onProject, onTrending, o
       </form>}
       {error && <p role="alert">{error}</p>}
     </section>
-    {project && <ContentWorkspace key={project.id} project={project} kind={kind} onResearch={onResearch} onStep={onStep} />}
+    {project && <ContentWorkspace key={project.id} project={project} active={active} kind={kind} onResearch={onResearch} onStep={onStep} />}
   </div>;
 }
 
-function ContentWorkspace({ project, kind, onResearch, onStep }: {
-  project: Project; kind: ImportKind; onResearch: (input: ContentResearch) => void;
+function ContentWorkspace({ project, active, kind, onResearch, onStep }: {
+  project: Project; active: boolean; kind: ImportKind; onResearch: (input: ContentResearch) => void;
   onStep: (page: ContentStep, project: string) => void;
 }) {
   const id = project.id;
   const [state, setState] = useState<ContentState>();
+  const returning = useRef(false);
   const [source, setSource] = useState<ImportSource>();
   const [sourceText, setSourceText] = useState('');
   const [label, setLabel] = useState('');
@@ -105,6 +106,16 @@ function ContentWorkspace({ project, kind, onResearch, onStep }: {
     return () => { current = false; };
   }, [id]);
 
+  useEffect(() => {
+    if (!active) { returning.current = true; return; }
+    if (!returning.current) return;
+    returning.current = false;
+    let current = true;
+    void api.state(id).then((result) => { if (current) setState(result); })
+      .catch((failure: unknown) => { if (current) setError(errorText(failure)); });
+    return () => { current = false; };
+  }, [active, id]);
+
   async function run(work: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -113,7 +124,9 @@ function ContentWorkspace({ project, kind, onResearch, onStep }: {
   }
 
   function factCheck() {
-    onResearch({ project: id, query: project.title, urls: source?.links ?? [] });
+    const script = state?.script;
+    onResearch({ project: id, query: project.title, urls: source?.links ?? [],
+      revision: script?.state === 'draft' && script.imported ? script.revision : undefined });
   }
 
   async function saveDraft(text: string, language: ImportLanguage, startWorkflow = false) {
@@ -137,13 +150,21 @@ function ContentWorkspace({ project, kind, onResearch, onStep }: {
 
   const script = state?.script;
   const isDraft = script?.state === 'draft' && !!script.imported;
+  const relevantClaims = state?.claims.filter(({ excluded }) => !excluded) ?? [];
+  const needsFacts = relevantClaims.some(({ status }) => status !== 'verified');
+  const previewProblem = script?.imported?.language !== 'Somali' ? 'Save a Somali narration draft to preview it.'
+    : !script || !hasY4Hook(script.narration.hook) || sections.some((name) => !script.narration[name].trim())
+      ? 'Complete the saved narration and start it with “Ma ogtahay” to preview it.'
+      : /[<>]/.test(draftWording(script)) ? 'Remove angle-bracket markup from the saved narration before previewing.' : '';
   const seconds = estimatedSeconds(draftText, state?.wordsPerMinute);
   const bracketed = /[<>]/.test(draftText);
   const markup = /^\s*(?:#{1,6}\s|[-*]\s|\x60{3})|\[[^\]]+\]\(https?:\/\//m.test(draftText);
   const exactSource = source?.text === draftText;
   return <>
+    {state?.preview && <p className="draft-preview-warning" role="status">{draftPreviewWarning}</p>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {busy && <p role="status">Working on the current content request…</p>}
     {!state && !error && <p role="status">Loading content records…</p>}
     {state && <>
       <section className="card panel">
@@ -192,6 +213,7 @@ function ContentWorkspace({ project, kind, onResearch, onStep }: {
             {file && <p className="muted">Loaded {file}</p>}
             <label>Source links<textarea value={links} maxLength={6200} rows={2} onChange={(event) => setLinks(event.target.value)}
               placeholder="Up to three public HTTPS links, one per line" /></label>
+            {(!label.trim() || !sourceText.trim()) && <p className="muted">Enter a source name and paste text or open a file to enable saving.</p>}
             <button disabled={!label.trim() || !sourceText.trim()}>Save original source</button>
           </fieldset>
         </form>
@@ -230,7 +252,7 @@ function ContentWorkspace({ project, kind, onResearch, onStep }: {
             <button className="secondary" disabled={!draftText.trim()} onClick={() => void run(() => transform('improve'))}>Improve with AI</button>
             <button className="secondary" disabled={!draftText.trim()} onClick={() => void run(() => transform('translate'))}>Translate to Somali</button>
             <button className="secondary" disabled={!draftText.trim()} onClick={() => void run(() => transform('summarize'))}>Summarize for a 60-second video</button>
-            <button className="secondary" onClick={factCheck}>Fact Check</button>
+            <button className="secondary" disabled={!isDraft} onClick={factCheck}>Fact Check</button>
             <button disabled={!draftText.trim()} onClick={() => {
               if (script?.state === 'approved' && script.imported?.id === source.id && state.review &&
                 draftWording(script) === draftText && script.imported.language === draftLanguage) {
@@ -245,6 +267,7 @@ function ContentWorkspace({ project, kind, onResearch, onStep }: {
               void run(() => saveDraft(draftText, draftLanguage, true));
             }}>Generate Video from Content</button>
           </div>
+          {!isDraft && <p className="muted">Save an imported narration draft to check its individual claims.</p>}
         </fieldset>
       </section>}
       {script?.imported && <section className="card panel">
@@ -253,21 +276,31 @@ function ContentWorkspace({ project, kind, onResearch, onStep }: {
           ? state.review.verdict === 'verified' ? 'Factual checks recorded by you' : 'No factual claims declared'
           : 'Factual and reuse rights review pending'}</p>
         <details><summary>Exact saved narration for review</summary><div className="user-text imported-source">{draftWording(script)}</div></details>
+        {state.claims.length > 0 && <p>{relevantClaims.filter(({ status }) => status === 'verified').length} of {relevantClaims.length} factual claims verified by you.</p>}
+        {needsFacts && <p>Unverified, partially verified and disputed claims block production approval. Open Fact Check to review their sources.</p>}
         {state.review && <p>Rights and attribution · {state.review.rights}</p>}
+        {(isDraft || (script.state === 'approved' && !state.review)) && <>
+          <button className="secondary" disabled={busy || !!previewProblem} onClick={() => void run(async () => {
+            await api.enablePreview({ project: id, revision: script.revision });
+            onStep('Voice Studio', id);
+          })}>Continue in Draft Preview Mode</button>
+          {previewProblem && <p>{previewProblem}</p>}
+          <p className="muted">Preview uses this saved script revision. Design approval and exports stay blocked while the review is pending.</p>
+        </>}
         {isDraft && <>
           {script.imported.language === 'English' && <p>Save a Somali draft before approving production.</p>}
           {!hasY4Hook(draftWording(script)) && <p>The saved draft is missing “Ma ogtahay”. Approve the opening addition or edit the narration.</p>}
-          <ReviewForm key={script.revision} state={state} disabled={busy} onResearch={() => onResearch({ project: id, query: project.title,
-            urls: state.sources.find(({ id }) => id === script.imported?.id)?.links ?? [] })} onSave={(review) => void run(async () => {
+          <ReviewForm key={script.revision} state={state} disabled={busy || needsFacts} onResearch={factCheck} onSave={(review) => void run(async () => {
             await api.review({ project: id, revision: script.revision, ...review, confirmed: true });
             setState(await api.state(id));
             setNotice('Review saved for this script version.');
           })} />
-          <button disabled={busy || !state.review} onClick={() => void run(async () => {
+          <button disabled={busy || !state.review || !!previewProblem} onClick={() => void run(async () => {
             await window.studioResearch.reviewScript({ projectId: id, revision: script.revision, decision: 'approved' });
             setState(await api.state(id));
             setNotice('Script approved. Continue to Voice Studio.');
           })}>Approve imported script</button>
+          {!state.review && <p className="muted">Save factual and reuse-rights review for this revision to enable production approval.</p>}
         </>}
       </section>}
       <section className="card panel">
@@ -290,19 +323,21 @@ function ReviewForm({ state, disabled, onResearch, onSave }: {
   const [evidence, setEvidence] = useState(state.review?.evidence ?? []);
   const [rights, setRights] = useState(state.review?.rights ?? '');
   const [confirm, setConfirm] = useState(false);
+  const claims = state.claims.filter(({ excluded }) => !excluded);
   return <form className="form" onSubmit={(event) => {
     event.preventDefault();
-    if (verdict && confirm) onSave({ verdict, rights, evidence: verdict === 'verified' ? evidence : [] });
+    if (verdict && confirm) onSave({ verdict, rights, evidence: verdict === 'verified' && !claims.length ? evidence : [] });
   }}>
+    {disabled && <button type="button" className="secondary" onClick={onResearch}>Open Fact Check</button>}
     <fieldset disabled={disabled}>
       <label>Factual verification<select value={verdict} onChange={(event) => setVerdict(event.target.value as typeof verdict)}>
         <option value="">Select a review result</option>
         <option value="verified">I checked the factual claims against sources</option>
-        <option value="no-factual-claims">This narration makes no factual claims</option>
+        <option value="no-factual-claims" disabled={!!claims.length}>This narration makes no factual claims</option>
       </select></label>
       {verdict === 'verified' && <>
-        {!state.evidence.length && <p>Check relevant claims in Research Center before attaching them.</p>}
-        {state.evidence.map((item) => {
+        {!claims.length && !state.evidence.length && <p>Check relevant claims in Research Center before attaching them.</p>}
+        {!claims.length && state.evidence.map((item) => {
           const matches = (value: typeof evidence[number]) => value.report === item.report && value.index === item.index;
           const checked = evidence.some(matches);
           return <label className="check" key={`${item.report}:${item.index}`}>
@@ -318,7 +353,9 @@ function ReviewForm({ state, disabled, onResearch, onSave }: {
       <label className="check"><input type="checkbox" checked={confirm} onChange={(event) => setConfirm(event.target.checked)} />
         I reviewed the exact saved wording, completeness, sources and reuse rights
       </label>
-      <button disabled={!confirm || !verdict || !rights.trim() || (verdict === 'verified' && !evidence.length)}>Save factual and rights review</button>
+      {(!confirm || !verdict || !rights.trim()) && <p className="muted">Choose a factual verdict, record reuse rights and confirm the saved wording to enable review.</p>}
+      <button disabled={!confirm || !verdict || !rights.trim() ||
+        (verdict === 'verified' && !claims.length && !evidence.length) || (verdict === 'no-factual-claims' && !!claims.length)}>Save factual and rights review</button>
     </fieldset>
   </form>;
 }

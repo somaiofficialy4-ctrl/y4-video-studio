@@ -94,6 +94,10 @@ export class ResearchData {
     this.db.prepare('UPDATE research_reports SET payload=? WHERE id=?').run(JSON.stringify(report), report.id);
   }
 
+  latest(project: string): ScriptVersion | undefined {
+    return read<ScriptVersion>(this.db.prepare('SELECT payload FROM script_versions WHERE project=? ORDER BY revision DESC LIMIT 1').get(project));
+  }
+
   versions(project: string): ScriptVersion[] {
     return this.db.prepare('SELECT payload FROM script_versions WHERE project=? ORDER BY revision DESC LIMIT 50').all(project)
       .map((row) => read<ScriptVersion>(row)!);

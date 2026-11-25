@@ -1,3 +1,5 @@
+import { draftPreviewWarning } from '../content-contracts.ts';
+import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
 import type { DesignState, Format } from '../design/contracts.ts';
@@ -9,6 +11,7 @@ export function PreviewPage({ projects, initialProject, openDesign, openTimeline
   const [selected, select] = useState<string>();
   const project = selected ?? (initialProject || projects[0]?.id || '');
   return <div className="ai-stack">
+    <DraftWarning project={project} />
     <section className="card panel">
       <label>Project <select value={project} onChange={(event) => select(event.target.value)}>
         <option value="">Select a project</option>
@@ -34,14 +37,17 @@ function Playback({ project }: { project: string }) {
     }).catch(() => { if (current) setError('Could not load saved design inputs. Open Design Studio to check the project.'); });
     return () => { current = false; };
   }, [project]);
+  const issues = state?.issues.filter((issue) => issue !== draftPreviewWarning) ?? [];
   return <section className="card panel">
-    <h2>Approved composition</h2>
+    <h2>{state?.draftPreview ? 'Draft composition' : 'Approved composition'}</h2>
     {error && <p role="alert">{error}</p>}
     {!state && !error && <p role="status">Loading saved design…</p>}
-    {state && (state.approval === 'approved' ? <>
+    {state && ((state.approval === 'approved' || state.draftPreview) ? <>
       <label>Orientation <select value={format} onChange={(event) => setFormat(event.target.value as Format)}>
         <option value="landscape">Landscape</option><option value="portrait">Portrait</option>
       </select></label>
+      {state.draftPreview && issues.length > 0 && <ul>{issues.map((item, index) =>
+        <li key={index}>{item}</li>)}</ul>}
       <DesignPlayer state={state} settings={state.settings} format={format} />
     </> : <>
       <p>Approve the current composition in Design Studio to play it here.</p>

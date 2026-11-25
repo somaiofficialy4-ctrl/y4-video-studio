@@ -135,6 +135,11 @@ const timeline: TimelineApi = {
 contextBridge.exposeInMainWorld('studioTimeline', timeline);
 
 const content: ContentApi = {
+  preview: (project) => ipcRenderer.invoke(contentChannels.preview, project),
+  enablePreview: (input) => ipcRenderer.invoke(contentChannels.enablePreview, input),
+  searchClaim: (input) => ipcRenderer.invoke(contentChannels.searchClaim, input),
+  addClaimSource: (input) => ipcRenderer.invoke(contentChannels.addClaimSource, input),
+  markClaim: (input) => ipcRenderer.invoke(contentChannels.markClaim, input),
   state: (project) => ipcRenderer.invoke(contentChannels.state, project),
   source: (input) => ipcRenderer.invoke(contentChannels.source, input),
   saveSource: (input) => ipcRenderer.invoke(contentChannels.saveSource, input),

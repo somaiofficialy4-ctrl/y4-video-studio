@@ -8,7 +8,7 @@ import type { StudioDatabase } from '../database.ts';
 import { publicUrl } from '../research/public-web.ts';
 import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
-import { approvedVersion } from '../voice/service.ts';
+import { approvedVersion, workingVersion } from '../content/preview.ts';
 import { maxBatchReview, maxSceneClips, stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
 import type { FlowOrigin, FootageBatch, FootageGrant, FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaState, OfficialFootageSource, Orientation, SceneAssignment, SceneClip, SceneTiming } from '../../media-contracts.ts';
 import { eligibleClip, fitClips, planScenes, sceneKey, suggestClips } from './plan.ts';
@@ -64,7 +64,7 @@ export class MediaService {
   }
 
   private approved(project: string) {
-    const script = approvedVersion(this.db, project);
+    const script = workingVersion(this.db, project);
     if (!script) return null;
     const voice = this.db.db.prepare(`SELECT v.id,a.duration FROM voice_versions v JOIN voice_assets a ON a.asset=v.asset
       WHERE v.project=? AND v.scriptRevision=? AND v.status='approved' LIMIT 1`).get(project, script.revision);
@@ -111,7 +111,7 @@ export class MediaService {
   state(project: string): MediaState {
     this.db.open(project);
     const available = new Set<string>();
-    const revision = approvedVersion(this.db, project)?.revision;
+    const revision = workingVersion(this.db, project)?.revision;
     const assets = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? ORDER BY rowid DESC')
       .all(project).map(({ payload }) => {
         const asset = JSON.parse(String(payload)) as MediaAsset;

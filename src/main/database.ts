@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrateAi } from './ai-schema.ts';
 import { migrateResearch } from './research/schema.ts';
 import { migrateGeminiVoice, migrateVoice } from './voice/schema.ts';
-import { migrateContent } from './content/schema.ts';
+import { migrateContent, migrateDraftResearch } from './content/schema.ts';
 import { migrateTimeline } from './timeline/schema.ts';
 import { migrateDesign } from './design/schema.ts';
 import { migrateFlow } from './flow/schema.ts';
@@ -18,7 +18,7 @@ export class StudioDatabase {
     try {
       this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 12) {
+      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 13) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
       if (version === 0) {
@@ -66,6 +66,7 @@ export class StudioDatabase {
       if (version < 10) migrateGeminiVoice(this.db);
       if (version < 11) migrateTimeline(this.db);
       if (version < 12) migrateContent(this.db);
+      if (version < 13) migrateDraftResearch(this.db);
     } catch (error) {
       this.db.close();
       throw error;

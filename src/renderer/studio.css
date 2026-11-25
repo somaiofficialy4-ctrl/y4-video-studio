@@ -204,3 +204,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .timeline-tracks b:nth-of-type(4) { grid-row: 4; }
 
 .imported-source { max-height: 18rem; overflow: auto; padding: .65rem; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.draft-preview-warning { padding: .75rem 1rem; border: 1px solid #b45309; background: #fffbeb; color: #78350f; border-radius: .4rem; font-weight: 600; }

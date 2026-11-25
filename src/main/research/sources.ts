@@ -150,8 +150,10 @@ export function readDocument(document: { url: string; type: string; body: string
   const published = date((typeof articleData?.datePublished === 'string' ? articleData.datePublished : undefined) ??
     $('meta[property="article:published_time"], meta[name="datePublished"], meta[itemprop="datePublished"]').first().attr('content') ??
     $('time[itemprop="datePublished"]').first().attr('datetime'));
+  const help = host === 'support.google.com' && /^\/gemini(?:\/|$)/.test(url.pathname);
   const isListing = !articleData && $('meta[property="og:type"]').attr('content') !== 'article' &&
     (metadata.some((node) => types(node).some((type) => /(?:CollectionPage|ItemList)$/i.test(type))) ||
+      (help && /^\/gemini\/?$/.test(url.pathname)) ||
       (host === 'blog.google' && /\/(?:technology\/ai|products\/gemini|gemini-models|gemini-app)\/?$/.test(url.pathname)));
   const advertisedFeeds = $('link[rel="alternate"][type="application/rss+xml"], link[rel="alternate"][type="application/atom+xml"]')
     .toArray().slice(0, 3).flatMap((node) => {
@@ -197,10 +199,11 @@ export function readDocument(document: { url: string; type: string; body: string
   }
   const article = scope.find('[itemprop="articleBody"], .article-body, .article-content, .post-content, .markdown-body, article').first();
   const container = article.length ? article : scope;
-  const paragraphs = container.find('p, li').toArray().map((node) => {
+  const paragraphs = container.find(help ? 'p, li, tr' : 'p, li').toArray().map((node) => {
     const item = $(node);
     if (item.find('p, li').length) return '';
-    const text = clean(item.text(), 650);
+    const text = clean(node.tagName === 'tr'
+      ? item.find('th, td').toArray().map((cell) => $(cell).text()).join(' · ') : item.text(), 650);
     const linked = clean(item.find('a').text(), 650);
     return text.length >= 42 && linked.length < text.length * 0.75 ? text : '';
   }).filter(Boolean);
@@ -211,7 +214,7 @@ export function readDocument(document: { url: string; type: string; body: string
     : 'No substantive article text was available. The page may require JavaScript or sign-in.' };
   const source: Source = { ...base, title, published, excerpt };
   if (officialSubject(source)) source.kind = 'official';
-  if (host === 'blog.google' || host === 'ai.google.dev' || host === 'aistudio.google.com') {
+  if (help || host === 'blog.google' || host === 'ai.google.dev' || host === 'aistudio.google.com') {
     source.kind = 'official';
     source.publisher = 'Google';
   }

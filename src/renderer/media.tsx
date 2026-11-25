@@ -1,3 +1,4 @@
+import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
 import { maxBatchReview, maxSceneClips, type FootageBatch, type FootageGrant, type MediaScene, type MediaApi, type MediaAsset, type MediaCandidate, type MediaProgress, type MediaSearchAttempt, type FootageKind, type MediaState, type Orientation } from '../media-contracts.ts';
@@ -237,6 +238,7 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
   const savedProvider = clip?.provider;
 
   return <div className="ai-stack">
+    <DraftWarning project={project} />
     <section className="card panel">
       <label>Project<select value={project} disabled={busy} onChange={(event) => {
         setProject(event.target.value); setSearchScene(''); setKeywords(''); setDiagnostics([]); setState(null); setItems([]); setSelected(''); setNotice(''); setError('');

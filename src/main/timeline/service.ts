@@ -4,7 +4,8 @@ import type { MediaService } from '../media/service.ts';
 import type { MediaState } from '../../media-contracts.ts';
 import { maxSceneClips } from '../../media-contracts.ts';
 import { sceneKey } from '../media/plan.ts';
-import { approvedVersion, type VoiceService } from '../voice/service.ts';
+import { workingVersion } from '../content/preview.ts';
+import type { VoiceService } from '../voice/service.ts';
 import { provenance, sequenceStoryboard } from '../../design/planning.ts';
 import { totalFrames } from '../../design/contracts.ts';
 import { projectTimeline, reviewTimeline, sourceFrames, toFrame } from '../../timeline/planning.ts';
@@ -56,7 +57,7 @@ export class TimelineService {
 
   state(project: string): TimelineState {
     const media = this.media.state(project);
-    const script = approvedVersion(this.studio, project)?.revision;
+    const script = workingVersion(this.studio, project)?.revision;
     const head = this.head(project);
     const saved = head ? this.snapshot(project, head.version) : null;
     const content = saved?.content ?? null;
@@ -65,7 +66,7 @@ export class TimelineService {
     let narrationUrl: string | null = null;
     if (content && !issues.some(({ code }) => code === 'source')) {
       try {
-        this.voice.approvedFile(project, content.source.voice);
+        this.voice.workingFile(project, content.source.voice);
         narrationUrl = `y4-media://design/voice/${project}/${content.source.voice}`;
       } catch { issues.push({ code: 'narration', message: 'The approved narration audio is unavailable.' }); }
     }
@@ -127,7 +128,7 @@ export class TimelineService {
   }
 
   private import(project: string): TimelineContent {
-    const script = approvedVersion(this.studio, project);
+    const script = workingVersion(this.studio, project);
     const media = this.media.state(project);
     if (!script || !media.voice || media.voiceDuration === null || !media.scenes.length) {
       throw new Error('Approve narration and plan scenes in Storyboard before importing.');
@@ -148,7 +149,7 @@ export class TimelineService {
   private edit(project: string, content: TimelineContent | undefined, edit: TimelineEdit): TimelineContent {
     if (!content) throw new Error('Import a Storyboard first.');
     const media = this.media.state(project);
-    if (content.source.voice !== media.voice || content.source.script !== approvedVersion(this.studio, project)?.revision) {
+    if (content.source.voice !== media.voice || content.source.script !== workingVersion(this.studio, project)?.revision) {
       throw new Error('The approved script or narration changed. Reimport the current Storyboard.');
     }
     const scene = content.scenes.find(({ index }) => index === edit.scene);

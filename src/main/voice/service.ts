@@ -1,5 +1,7 @@
-import { hasY4Hook } from '../../content-contracts.ts';
 import { readImportReview } from '../content/review.ts';
+import { hasY4Hook } from '../../content-contracts.ts';
+import { approvedVersion, draftPreviewVersion, workingVersion } from '../content/preview.ts';
+export { approvedVersion } from '../content/preview.ts';
 import { speechHash, speechStyle } from './speech-profile.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync, mkdirSync, mkdtempSync, openSync, fstatSync, readFileSync, readdirSync, closeSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,11 +22,6 @@ type GeminiSpeech = Pick<import('../ai-service.ts').AiService, 'synthesizeSpeech
 const assetColumns = 'a.asset,a.duration,a.provider,a.model,a.voice';
 const hashInput = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const audioLimit = 24 * 1024 * 1024;
-
-export function approvedVersion(db: StudioDatabase, project: string) {
-  const latest = new ResearchData(db.db).versions(project)[0];
-  return latest?.state === 'approved' && (!latest.imported || readImportReview(db, project, latest)) ? latest : undefined;
-}
 
 export function savedRate(db: StudioDatabase, project: string): number {
   return Number(db.db.prepare('SELECT rate FROM voice_settings WHERE project=?').get(project)?.rate ?? 0);
@@ -75,8 +72,9 @@ export class VoiceService {
   }
   state(project: string): VoiceState {
     this.db.open(project);
-    const approved = approvedVersion(this.db, project);
+    const approved = workingVersion(this.db, project);
     return {
+      ...(draftPreviewVersion(this.db, project) ? { draftPreview: true } : {}),
       approved: approved ? { revision: approved.revision, narration: spokenNarration(approved) } : null,
       rate: savedRate(this.db, project), busy: this.job?.project === project,
       versions: this.rows(project).map((row) => this.version(row, approved?.revision)),
@@ -140,11 +138,11 @@ export class VoiceService {
 
   async generateSelected(input: VoiceGeneration) {
     const { project, scriptRevision, provider, confirmed, fresh, forceReview } = input;
-    if (provider !== 'gemini') return this.generate(project, scriptRevision, forceReview);
+    if (provider !== 'gemini') return this.generateTake(project, scriptRevision, forceReview, null, false, undefined, undefined, true);
     if (confirmed !== true) throw new Error('Explicitly approve this Gemini narration request first.');
     const settings = this.preferred(project);
     if (!settings) throw new Error('Generate, review, and approve a Gemini test before full narration.');
-    return this.generateTake(project, scriptRevision, forceReview, settings, fresh === true);
+    return this.generateTake(project, scriptRevision, forceReview, settings, fresh === true, undefined, undefined, true);
   }
 
   generate(project: string, revision: number, forceReview: boolean, expectedRate?: number,
@@ -153,9 +151,10 @@ export class VoiceService {
   }
 
   private async generateTake(project: string, revision: number, forceReview: boolean, settings: GeminiVoiceSettings | null,
-    fresh: boolean, expectedRate?: number, finish?: (version: VoiceVersion) => void) {
+    fresh: boolean, expectedRate?: number, finish?: (version: VoiceVersion) => void, allowPreview = false) {
     this.db.open(project);
-    const script = approvedVersion(this.db, project);
+    const allowedScript = () => (allowPreview ? workingVersion : approvedVersion)(this.db, project);
+    const script = allowedScript();
     if (!script || script.revision !== revision) throw new Error('Approve the latest script version before generating voiceover.');
     const rate = settings ? 0 : savedRate(this.db, project);
     if (expectedRate !== undefined && rate !== expectedRate) throw new Error('The voice rate changed. Ask for a new proposal or use Voice Studio.');
@@ -166,7 +165,7 @@ export class VoiceService {
     }
     if (settings && /[<>]/.test(text)) throw new Error('Remove angle-bracket speech tags in Script Editor and reapprove the script.');
     return this.makeAudio(project, { text, rate, settings, sample: false }, fresh, (file) => {
-      if (approvedVersion(this.db, project)?.revision !== revision) {
+      if (allowedScript()?.revision !== revision) {
         throw new Error('The approved script changed during synthesis. Generate again from the new approval.');
       }
       const prior = !forceReview && this.rows(project).find((row) =>
@@ -250,15 +249,17 @@ export class VoiceService {
 
   review(project: string, id: string, decision: 'approved' | 'rejected'): VoiceVersion {
     const row = this.row(project, id);
-    const revision = approvedVersion(this.db, project)?.revision;
+    const draft = draftPreviewVersion(this.db, project);
+    const revision = (draft ?? approvedVersion(this.db, project))?.revision;
     if (row.scriptRevision !== revision) throw new Error('This take belongs to an outdated script.');
     if (!this.fileIsAvailable(row.asset)) throw new Error('The audio files are missing. Regenerate this voiceover.');
     return this.transaction(() => {
       if (decision === 'approved') this.db.db.prepare(
-        "UPDATE voice_versions SET status='preview' WHERE project=? AND status='approved'").run(project);
+        "UPDATE voice_versions SET status='preview' WHERE project=? AND status='approved' AND (?=0 OR scriptRevision=?)")
+        .run(project, draft ? 1 : 0, revision);
       this.db.db.prepare(`UPDATE voice_versions SET status=?,
         calibrationApprovedAt=CASE WHEN ?='approved' THEN ? ELSE calibrationApprovedAt END WHERE project=? AND id=?`)
-        .run(decision, decision, Date.now(), project, id);
+        .run(decision, draft ? null : decision, Date.now(), project, id);
       return this.version({ ...row, status: decision }, revision);
     });
   }
@@ -268,9 +269,21 @@ export class VoiceService {
     return this.assetBytes(asset, format);
   }
 
-  approvedFile(project: string, id: string) {
+  assertExportable(project: string, id: string) {
     const row = this.row(project, id);
-    if (row.status !== 'approved' || row.scriptRevision !== approvedVersion(this.db, project)?.revision) {
+    const script = new ResearchData(this.db.db).version(project, row.scriptRevision);
+    if (draftPreviewVersion(this.db, project) || (script?.imported && (script.state !== 'approved' || !readImportReview(this.db, project, script)))) {
+      throw new Error('Draft Preview narration cannot be exported. Use a verified and approved imported script.');
+    }
+  }
+
+  approvedFile(project: string, id: string) { return this.narrationFile(project, id, false); }
+
+  workingFile(project: string, id: string) { return this.narrationFile(project, id, true); }
+
+  private narrationFile(project: string, id: string, preview: boolean) {
+    const row = this.row(project, id);
+    if (row.status !== 'approved' || row.scriptRevision !== (preview ? workingVersion : approvedVersion)(this.db, project)?.revision) {
       throw new Error('Approve the current narration.');
     }
     return this.validateFile(row.asset, 'wav');

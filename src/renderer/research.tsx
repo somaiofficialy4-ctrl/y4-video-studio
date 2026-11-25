@@ -1,3 +1,4 @@
+import { ClaimResearch } from './claim-research.tsx';
 import type { ContentResearch } from './content.tsx';
 import { useEffect, useState } from 'react';
 import { categories } from '../contracts.ts';
@@ -87,7 +88,19 @@ export function TrendingPage({ onProject }: { onProject: (project: Project) => v
   </section>;
 }
 
-export function ResearchPage({ projects, initialProject, imported }: {
+export function ResearchPage({ projects, initialProject, imported, returnToContent }: {
+  projects: Project[]; initialProject: string; imported?: ContentResearch; returnToContent: () => void;
+}) {
+  if (imported?.revision !== undefined) {
+    return <ClaimResearch project={imported.project} revision={imported.revision} back={returnToContent} />;
+  }
+  return <>
+    {imported && <button className="secondary" onClick={returnToContent}>Return to Content Import</button>}
+    <PublicResearch projects={projects} initialProject={initialProject} imported={imported} />
+  </>;
+}
+
+function PublicResearch({ projects, initialProject, imported }: {
   projects: Project[]; initialProject: string; imported?: ContentResearch;
 }) {
   const [scope, setScope] = useState(initialProject);

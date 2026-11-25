@@ -32,6 +32,7 @@ export interface VoiceVersion {
   outdated: boolean;
 }
 export interface VoiceState {
+  draftPreview?: boolean;
   approved: { revision: number; narration: string } | null;
   rate: number;
   versions: VoiceVersion[];

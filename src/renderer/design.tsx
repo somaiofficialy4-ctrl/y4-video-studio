@@ -1,3 +1,5 @@
+import { draftPreviewWarning } from '../content-contracts.ts';
+import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import type { Project } from '../contracts.ts';
@@ -50,6 +52,7 @@ export function DesignPage({ projects, initialProject, openStoryboard }: {
   const [selected, select] = useState<string>();
   const project = selected ?? (initialProject || projects[0]?.id || '');
   return <div className="ai-panel">
+    <DraftWarning project={project} />
     <section className="card panel">
       <label>Project<select value={project} onChange={(event) => select(event.target.value)}>
         <option value="">Select a project</option>
@@ -125,6 +128,7 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
             const result = await api.renderProof({ ...revision, format });
             setProof({ ...result, format }); setNotice('Three-second motion proof rendered locally.');
           })}>Render three-second proof</button></div>
+        {state.draftPreview && <p>Approve a verified script and design to enable proof rendering.</p>}
         {proof?.format === format && <video className="media-preview" controls preload="metadata" src={proof.url} />}
       </section>
       <section className="card panel">
@@ -153,7 +157,7 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
         <p className={state.approval === 'approved' && !dirty ? 'success' : 'muted'}>
           {dirty ? 'Unsaved changes' : state.approval === 'approved' ? 'Approved' : state.approval === 'outdated' ? 'Approval outdated' : 'Draft'}
         </p>
-        {!!state.issues.length && <ul className="design-issues">{state.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
+        {!!state.issues.length && <ul className="design-issues">{state.issues.filter((issue) => issue !== draftPreviewWarning).map((issue) => <li key={issue}>{issue}</li>)}</ul>}
         <div className="actions">
           <button className="secondary" disabled={busy} onClick={() => openStoryboard(project)}>Open Storyboard</button>
           <button className="secondary" disabled={busy} onClick={() => void run(async () => update(await api.state(project)))}>Reload</button>

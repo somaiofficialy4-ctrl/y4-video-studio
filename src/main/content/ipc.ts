@@ -1,10 +1,38 @@
-import { contentChannels, importKinds, importLanguages, maxScriptImportLength, transformModes } from '../../content-contracts.ts';
+import { claimStatuses, contentChannels, importKinds, importLanguages, maxScriptImportLength, transformModes } from '../../content-contracts.ts';
 import { bounded, revision } from '../research/actions.ts';
 import { publicUrl } from '../research/public-web.ts';
 import { projectId, record } from '../validation.ts';
 import { ContentService, exactText } from './service.ts';
 
 export function registerContent(content: ContentService, handle: (channel: string, action: (input: unknown) => unknown) => void) {
+  function claimRequest(value: unknown) {
+    const input = record(value);
+    if (typeof input.claim !== 'string' || !/^[0-9a-f]{32}$/.test(input.claim)) throw new Error('Choose a script claim.');
+    return { input, project: projectId(input.project), version: revision(input.revision), claim: input.claim };
+  }
+  handle(contentChannels.preview, (value) => content.preview(projectId(value)));
+  handle(contentChannels.enablePreview, (value) => {
+    const input = record(value);
+    return content.enablePreview(projectId(input.project), revision(input.revision));
+  });
+  handle(contentChannels.searchClaim, (value) => {
+    const { input, project, version, claim } = claimRequest(value);
+    return content.searchClaim(project, version, claim, bounded(input.query, 120, 'claim search terms'));
+  });
+  handle(contentChannels.addClaimSource, (value) => {
+    const { input, project, version, claim } = claimRequest(value);
+    return content.addClaimSource(project, version, claim, publicUrl(bounded(input.url, 2048, 'source URL')).href,
+      bounded(input.title, 160, 'source title'), bounded(input.excerpt, 1200, 'supporting passage'));
+  });
+  handle(contentChannels.markClaim, (value) => {
+    const { input, project, version, claim } = claimRequest(value);
+    const status = claimStatuses.find((item) => item === input.status);
+    if (!status || typeof input.excluded !== 'boolean' || !Array.isArray(input.supporting) || input.supporting.length > 18) {
+      throw new Error('Choose a valid verdict and checked sources.');
+    }
+    const urls = [...new Set(input.supporting.map((value: unknown) => publicUrl(bounded(value, 2048, 'source URL')).href))];
+    return content.markClaim(project, version, claim, status, input.excluded, bounded(input.note, 700, 'review note', true), urls);
+  });
   handle(contentChannels.state, (value) => content.state(projectId(value)));
   handle(contentChannels.source, (value) => {
     const input = record(value);
@@ -39,7 +67,7 @@ export function registerContent(content: ContentService, handle: (channel: strin
     const { verdict } = input;
     if (verdict !== 'no-factual-claims' && verdict !== 'verified') throw new Error('Choose a fact review decision.');
     if (!Array.isArray(input.evidence) || input.evidence.length > 24 ||
-        (verdict === 'verified' ? !input.evidence.length : input.evidence.length)) {
+        (verdict === 'no-factual-claims' && input.evidence.length)) {
       throw new Error('Attach one or more checked claims, or confirm that the narration contains no factual claims.');
     }
     const evidence = input.evidence.map((entry: unknown) => {

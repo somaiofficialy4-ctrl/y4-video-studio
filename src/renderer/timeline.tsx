@@ -1,3 +1,4 @@
+import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Project } from '../contracts.ts';
 import { fps, outroStart, totalFrames, type Format } from '../design/contracts.ts';
@@ -19,6 +20,7 @@ export function TimelinePage({ projects, initialProject, openDesign, openStorybo
 }) {
   const [project, setProject] = useState(initialProject);
   return <div className="ai-panel">
+    <DraftWarning project={project} />
     <section className="card panel">
       <label>Project <select value={project} onChange={(event) => setProject(event.target.value)}>
         <option value="">Choose a project</option>
