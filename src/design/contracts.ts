@@ -1,0 +1,74 @@
+export const templates = {
+  news: { name: 'Modern Tech News', description: 'Editorial headline, live ticker motif and a newsroom frame.' },
+  showcase: { name: 'AI Product Showcase', description: 'A floating product stage with a focused reveal.' },
+  demo: { name: 'Website and App Demonstration', description: 'A readable browser frame with guided visual cues.' },
+  comparison: { name: 'Software Comparison', description: 'Two facing panels with alternating footage and a shared axis.' },
+  alert: { name: 'Cybersecurity Alert', description: 'A warning rail, restrained red accents and a scan sweep.' },
+  explainer: { name: 'Technology Explainer', description: 'Chapter markers and a progressive visual path.' },
+} as const;
+export type Template = keyof typeof templates;
+export type Format = 'landscape' | 'portrait';
+export const fps = 30;
+export const totalFrames = 60 * fps;
+export const outroStart = 58 * fps;
+export const dimensions = {
+  landscape: { width: 1920, height: 1080 },
+  portrait: { width: 1080, height: 1920 },
+} satisfies Record<Format, { width: number; height: number }>;
+
+export interface DesignSettings {
+  template: Template | 'automatic';
+  motion: number;
+  transition: 'slide' | 'wipe' | 'fade';
+  accent: string;
+  gradient: string;
+  logoPosition: 'left' | 'right';
+}
+export const defaultDesign: DesignSettings = {
+  template: 'automatic', motion: 55, transition: 'slide',
+  accent: '#38BDF8', gradient: '#E0F2FE', logoPosition: 'left',
+};
+export interface DesignClip {
+  id: string;
+  from: number;
+  frames: number;
+  trim: number;
+  width: number;
+  height: number;
+  framing: Record<Format, 'cover' | 'contain'>;
+  provenance: 'AI illustration' | 'Website recording' | 'Product footage' | 'Stock footage' | 'Approved footage';
+  url?: string;
+}
+export interface DesignScene {
+  index: number;
+  from: number;
+  frames: number;
+  clips: DesignClip[];
+}
+export interface DesignManifest {
+  title: string;
+  scenes: DesignScene[];
+  narration?: string;
+  narrationFrames: number;
+  logo?: string;
+}
+export interface DesignState {
+  settings: DesignSettings;
+  recommendation: Template;
+  reason: string;
+  revision: number;
+  approval: 'draft' | 'approved' | 'outdated';
+  issues: string[];
+  manifest: DesignManifest;
+}
+export interface DesignApi {
+  state(project: string): Promise<DesignState>;
+  save(input: { project: string; revision: number; settings: DesignSettings }): Promise<DesignState>;
+  approve(input: { project: string; revision: number }): Promise<DesignState>;
+  importLogo(input: { project: string; revision: number }): Promise<DesignState | null>;
+  renderProof(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
+}
+export const designChannels = {
+  state: 'design:state', save: 'design:save', approve: 'design:approve',
+  importLogo: 'design:logo', renderProof: 'design:proof',
+} as const satisfies Record<keyof DesignApi, string>;

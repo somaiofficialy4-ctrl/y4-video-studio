@@ -1,0 +1,201 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, mkdtemp, rm, stat, statfs } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { makeCancelSignal, openBrowser, renderMedia, selectComposition } from '@remotion/renderer';
+import type { CancelSignal, ChromiumOptions } from '@remotion/renderer';
+import type { DesignCompositionProps } from '../../design/composition.tsx';
+import { dimensions, fps, outroStart, totalFrames, type DesignState, type Format } from '../../design/contracts.ts';
+import { mediaResponse, type LocalMedia } from './files.ts';
+
+const exec = promisify(execFile);
+const browserCandidates = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+const chromiumOptions: ChromiumOptions = {
+  enableMultiProcessOnLinux: true,
+  flags: {
+    'no-sandbox': false, 'disable-setuid-sandbox': false, 'no-zygote': false,
+    'allow-running-insecure-content': false, 'disable-site-isolation-trials': false,
+    'ignore-gpu-blocklist': false, 'enable-unsafe-webgpu': false, 'remotion-shared-memory-capture': false,
+    'disable-gpu': true, 'disable-background-networking': true, 'video-threads': '1',
+    'no-proxy-server': true, 'host-resolver-rules': 'MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+  },
+  features: { IsolateOrigins: true, 'site-per-process': true },
+};
+
+async function browserPath() {
+  for (const browser of browserCandidates) {
+    try { await access(browser, constants.X_OK); return browser; } catch { /* Try the next installed browser. */ }
+  }
+  throw new Error('A locally installed, sandbox-capable Chrome or Chromium is required for motion proof rendering.');
+}
+
+async function serveAssets(files: ReadonlyMap<string, LocalMedia>) {
+  const key = randomUUID();
+  const server = createServer(async (request, response) => {
+    try {
+      const path = request.url?.split('/');
+      const file = path?.length === 3 && path[1] === key ? files.get(path[2]) : undefined;
+      if (!file || (request.method !== 'GET' && request.method !== 'HEAD')) {
+        response.writeHead(404).end();
+        return;
+      }
+      const headers: Record<string, string> = {};
+      if (request.headers.range) headers.range = request.headers.range;
+      const body = mediaResponse(file, new Request('http://localhost/', { method: request.method, headers }));
+      const outgoing: Record<string, string> = { 'Access-Control-Allow-Origin': '*' };
+      body.headers.forEach((value, name) => { outgoing[name] = value; });
+      response.writeHead(body.status, outgoing);
+      if (body.body) await pipeline(Readable.fromWeb(body.body as import('node:stream/web').ReadableStream), response);
+      else response.end();
+    } catch {
+      if (response.headersSent) response.destroy();
+      else response.writeHead(404).end();
+    }
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    server.close();
+    throw new Error('Could not start the local render asset server.');
+  }
+  return { url: (id: string) => `http://127.0.0.1:${address.port}/${key}/${id}`,
+    close: () => { server.close(); server.closeAllConnections(); } };
+}
+
+function renderProps(state: DesignState, format: Format, url: (id: string) => string): DesignCompositionProps {
+  return {
+    manifest: { ...state.manifest, logo: url('logo'), narration: undefined,
+      scenes: state.manifest.scenes.map((scene) => ({ ...scene, clips: scene.clips.map((clip) => ({ ...clip, url: url(clip.id) })) })) },
+    settings: state.settings, format,
+    template: state.settings.template === 'automatic' ? state.recommendation : state.settings.template, renderSources: true,
+  };
+}
+
+type RenderRequest = {
+  bundlePath: string; state: DesignState; files: ReadonlyMap<string, LocalMedia>;
+  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production';
+};
+
+// The desktop exposes only proof rendering in Phase 6. The same engine accepts full-size production requests from main.
+let activeRender = false;
+export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile }: RenderRequest) {
+  if (activeRender) throw new Error('Wait for the current local render to complete.');
+  if (state.approval !== 'approved' || state.issues.length) throw new Error('Approve the current, complete design before rendering.');
+  activeRender = true;
+  const proof = profile !== 'production';
+  const from = profile === 'outro-proof' ? outroStart : 0;
+  const to = profile === 'proof' ? 3 * fps - 1 : totalFrames - 1;
+  const frameCount = to - from + 1;
+  let staging: string | undefined;
+  let server: Awaited<ReturnType<typeof serveAssets>> | undefined;
+  let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
+  try {
+    const browserExecutable = await browserPath();
+    if (!(await stat(bundlePath)).isDirectory()) throw new Error('Build the Remotion bundle before rendering.');
+    const disk = await statfs(tmpdir());
+    if (disk.bavail * disk.bsize < (proof ? 512 : 4096) * 1024 * 1024) {
+      throw new Error('Insufficient temporary disk space for the selected render.');
+    }
+    const narration = files.get('narration');
+    if (!narration || !files.has('logo')) throw new Error('The approved narration or logo is unavailable.');
+    staging = await mkdtemp(join(tmpdir(), 'y4-motion-encode-'));
+    const silentVideo = join(staging, 'visuals.mp4');
+    const visuals = new Map(files);
+    visuals.delete('narration');
+    server = await serveAssets(visuals);
+    const inputProps = renderProps(state, format, server.url);
+    browser = await openBrowser('chrome', { chromeMode: 'chrome-for-testing', browserExecutable, chromiumOptions, logLevel: 'warn' });
+    const composition = await selectComposition({ id: format === 'landscape' ? 'Y4-Landscape' : 'Y4-Portrait',
+      serveUrl: bundlePath, inputProps, puppeteerInstance: browser, timeoutInMilliseconds: 20_000, logLevel: 'warn' });
+    if (composition.durationInFrames !== totalFrames || composition.fps !== fps ||
+        composition.width !== dimensions[format].width || composition.height !== dimensions[format].height) {
+      throw new Error('The registered production composition has invalid dimensions or timing.');
+    }
+    await renderMedia({ composition, serveUrl: bundlePath, inputProps, outputLocation: silentVideo,
+      puppeteerInstance: browser, logLevel: 'warn', timeoutInMilliseconds: 20_000,
+      frameRange: [from, to], scale: proof ? 0.4 : 1,
+      codec: 'h264', muted: true, pixelFormat: 'yuv420p', x264Preset: proof ? 'ultrafast' : 'veryfast',
+      concurrency: 1, offthreadVideoThreads: 1, offthreadVideoCacheSizeInBytes: 80 * 1024 * 1024,
+      disallowParallelEncoding: true, disableSharedMemoryCapture: true, hardwareAcceleration: 'disable',
+      ffmpegOverride: ({ type, args }) => type === 'stitcher' ?
+        [...args.slice(0, -1), '-threads', '2', args.at(-1)!] : args,
+      cancelSignal, overwrite: false,
+    });
+    // Mux the approved Muuse WAV directly. This avoids AAC padding from Remotion's internal mix
+    // extending the container beyond the frame-exact duration.
+    const controller = new AbortController();
+    cancelSignal(() => controller.abort());
+    await exec('ffmpeg', ['-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe',
+      '-i', silentVideo, '-protocol_whitelist', 'file,pipe',
+      '-ss', String(from / fps), '-i', narration.path,
+      '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000',
+      '-threads', '2', '-t', String(frameCount / fps), '-movflags', '+faststart', outputLocation],
+    { timeout: 35_000, signal: controller.signal });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message.split('\n')[0] : 'The local encoder failed.';
+    // Render errors can include capability URLs, temp paths, and source names.
+    if (/https?:\/\/|\//.test(reason)) throw new Error('Local rendering failed. Check Chrome sandboxing and that approved media decodes locally.');
+    throw new Error(reason);
+  } finally {
+    try { await browser?.close({ silent: true }); }
+    finally {
+      server?.close();
+      if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {});
+      activeRender = false;
+    }
+  }
+}
+
+export class ProofEngine {
+  private running?: ReturnType<typeof makeCancelSignal>;
+  private current?: { id: string; folder: string; path: string };
+  private closed = false;
+
+  constructor(private readonly bundlePath: string) {}
+
+  file(id: string): LocalMedia {
+    if (!this.current || this.current.id !== id) throw new Error('This motion proof has expired.');
+    return { path: this.current.path, contentType: 'video/mp4' };
+  }
+
+  close() {
+    this.closed = true;
+    this.running?.cancel();
+    if (this.current) void rm(this.current.folder, { recursive: true, force: true }).catch(() => {});
+    this.current = undefined;
+  }
+
+  async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void) {
+    if (this.running || this.closed) throw new Error('A motion proof is already running or the application is closing.');
+    const job = makeCancelSignal();
+    this.running = job;
+    const timeout = setTimeout(job.cancel, 120_000);
+    let folder: string | undefined;
+    try {
+      folder = await mkdtemp(join(tmpdir(), 'y4-motion-'));
+      const path = join(folder, 'proof.mp4');
+      await renderMotion({ bundlePath: this.bundlePath, state, files, format, outputLocation: path,
+        cancelSignal: job.cancelSignal, profile: 'proof' });
+      if (this.closed) throw new Error('The application is closing.');
+      revalidate();
+      if (this.current) await rm(this.current.folder, { recursive: true, force: true });
+      const id = randomUUID();
+      this.current = { id, folder, path };
+      folder = undefined;
+      return { url: `y4-media://design/proof/${id}` };
+    } finally {
+      clearTimeout(timeout);
+      if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      this.running = undefined;
+    }
+  }
+}

@@ -1,3 +1,7 @@
+import { registerDesign } from './design/ipc.ts';
+import { DesignService } from './design/service.ts';
+import { ProofEngine } from './design/render.ts';
+import { mediaResponse } from './design/files.ts';
 import { flowUrl } from '../flow-contracts.ts';
 import { FlowService } from './flow/service.ts';
 import { registerFlow } from './flow/ipc.ts';
@@ -6,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { smokeDesign } from './design/smoke.ts';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../contracts.ts';
 import { registerAi } from './ai-ipc.ts';
@@ -33,6 +38,8 @@ let database: StudioDatabase | undefined;
 let ai: AiService | undefined;
 let voice: VoiceService | undefined;
 let media: MediaService | undefined;
+let design: DesignService | undefined;
+let proofEngine: ProofEngine | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
 
@@ -71,6 +78,11 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
         bytes: readFileSync(process.env.Y4_MEDIA_SMOKE_CLIP ?? join(smokeDirectory, 'video-fixture.mp4')) }),
     } : undefined, providerKeys);
   registerMedia(media, providerKeys, handle);
+  proofEngine = new ProofEngine(join(__dirname, 'motion'));
+  design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine);
+  registerDesign(design, handle, smokeDirectory ? async () => ({
+    canceled: false, filePaths: [join(smokeDirectory, 'design-logo.png')],
+  }) : undefined);
   registerFlow(new FlowService(db, media), handle, smokeDirectory ? {
     open: async (url) => { if (url !== flowUrl) throw new Error('Unexpected Flow URL.'); },
     pick: async () => ({ canceled: false, filePaths: [join(smokeDirectory, 'flow-fixture.png')] }),
@@ -100,7 +112,17 @@ async function launch(): Promise<void> {
   registerHandlers(database, dataPath);
 
   const desktopSession = session.fromPartition('y4-local');
-  desktopSession.protocol.handle('y4-media', (request) => media ? previewResponse(media, request) : new Response(null, { status: 404 }));
+  desktopSession.protocol.handle('y4-media', (request) => {
+    try {
+      const url = new URL(request.url);
+      const timeFragment = /^#t=\d+(?:\.\d+)?(?:,\d+(?:\.\d+)?)?$/;
+      if (design && url.hostname === 'design' && !url.search && (!url.hash || timeFragment.test(url.hash))) {
+        return mediaResponse(design.file(url.pathname.slice(1).split('/')), request);
+      }
+      if (media) return previewResponse(media, request);
+    } catch { /* File is unavailable. */ }
+    return new Response(null, { status: 404 });
+  });
   desktopSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   desktopSession.setPermissionCheckHandler(() => false);
   desktopSession.on('will-download', (event) => event.preventDefault());
@@ -335,12 +357,14 @@ async function launch(): Promise<void> {
       })()
     `);
     console.log(flowSmoke);
+    if (!design || !proofEngine) throw new Error('Design services unavailable.');
+    await smokeDesign({ window, page, directory: smokeDirectory, database, media, design, proofEngine, appPath: app.getAppPath() });
     app.quit();
   }
 }
 
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { voice?.close(); ai?.close(); database?.close(); });
+app.on('will-quit', () => { proofEngine?.close(); voice?.close(); ai?.close(); database?.close(); });
 process.once('exit', () => {
   if (smokeDirectory) rmSync(smokeDirectory, { recursive: true, force: true });
 });

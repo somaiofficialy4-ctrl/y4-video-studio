@@ -1,0 +1,221 @@
+import type { CSSProperties } from 'react';
+import { AbsoluteFill, Easing, Html5Audio, Html5Video, Img, OffthreadVideo, Sequence, interpolate,
+  useCurrentFrame, useVideoConfig } from 'remotion';
+import { outroStart, totalFrames, type DesignClip, type DesignManifest, type DesignScene,
+  type DesignSettings, type Format, type Template } from './contracts.ts';
+import { layouts, transitionAt } from './visuals.ts';
+
+export type DesignCompositionProps = {
+  manifest: DesignManifest; settings: DesignSettings; template: Template; format: Format;
+  renderSources?: boolean;
+};
+const ink = '#101820';
+const positive = '#15803D';
+const warning = '#B91C1C';
+const ease = Easing.bezier(0.2, 0.7, 0.15, 1);
+const clamp = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: ease } as const;
+const location = ({ x, y, w, h }: { x: number; y: number; w: number; h: number }): CSSProperties => ({
+  position: 'absolute', left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%`,
+});
+const labels: Record<Template, string> = {
+  news: 'Wararka Teknolojiyadda', showcase: 'Indhaha Ku Hay', demo: 'Sida Loo Adeegsado',
+  comparison: 'Isbarbardhig', alert: 'Digniin Amni', explainer: 'Sidee Ayay U Shaqaysaa?',
+};
+
+function Logo({ src, right }: { src?: string; right: boolean }) {
+  if (!src) return null;
+  return <Img src={src} alt="Y4" data-y4-logo style={{ position: 'absolute', ...(right ? { right: '5.8%' } : { left: '5.8%' }),
+    top: '4%', width: '9%', height: '5%', objectFit: 'contain', objectPosition: right ? 'right center' : 'left center' }} />;
+}
+
+function Outro({ manifest, settings, format }: Pick<DesignCompositionProps, 'manifest' | 'settings' | 'format'>) {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const progress = interpolate(frame, [0, 0.47 * fps], [0, 1], clamp);
+  const text = interpolate(frame, [0.08 * fps, 0.6 * fps], [0, 1], clamp);
+  const motion = settings.motion / 100;
+  // Keep approved footage visible through its last frame, including a take that spans all 60 seconds.
+  const remainingFootage = Math.max(0, manifest.narrationFrames - outroStart);
+  const clear = interpolate(frame, [remainingFootage - 1, remainingFootage + 8], [0, 1], clamp);
+  const portrait = format === 'portrait';
+  return <AbsoluteFill data-outro style={{ pointerEvents: 'none' }}>
+    <AbsoluteFill style={{ background: `radial-gradient(ellipse at center, ${settings.gradient} 0%, white 75%)`, opacity: clear }} />
+    <div style={{ position: 'absolute', left: `${(portrait ? 50 : 81) + (portrait ? 0 : -31 * clear)}%`,
+      top: `${91 - 41 * clear}%`, translate: `-50% calc(-50% + ${(1 - progress) * 40 * motion}px)`,
+      display: 'grid', justifyItems: 'center', gap: 9 + 17 * clear, padding: '22px 44px', borderRadius: 32,
+      background: `rgba(255,255,255,${0.97 - clear * 0.97})`, opacity: progress,
+      boxShadow: clear > 0.8 ? undefined : '0 10px 40px #17374F23' }}>
+      {manifest.logo && <Img src={manifest.logo} alt="Y4" data-outro-logo style={{ width: 144 + 106 * clear, height: 70 + 80 * clear,
+        objectFit: 'contain', scale: 1 + (progress - 1) * 0.25 * motion }} />}
+      <div style={{ color: ink, fontSize: 62 + 42 * clear, fontWeight: 850, letterSpacing: '-0.065em',
+        opacity: text, whiteSpace: 'nowrap' }}>Follow Me</div>
+      <div style={{ width: 160 * text, height: 7, borderRadius: 12, background: settings.accent }} />
+    </div>
+  </AbsoluteFill>;
+}
+
+function Gesture({ x, y, angle, strength, color, progress }: {
+  x: number; y: number; angle: number; strength: number; color: string; progress: number;
+}) {
+  return <div aria-hidden="true" style={{ position: 'absolute', left: `${x}%`, top: `${y}%`,
+    width: 70, height: 9, borderRadius: 10, background: color,
+    transformOrigin: 'left center', rotate: `${angle}deg`, scale: `${0.48 + progress * 0.52} 1`,
+    translate: `${(1 - progress) * -14 * strength}px 0` }}>
+    <div style={{ position: 'absolute', right: 0, top: -10, width: 26, height: 26,
+      borderRight: `8px solid ${color}`, borderTop: `8px solid ${color}`, rotate: '45deg' }} />
+  </div>;
+}
+
+function Motif({ template, format, color, gradient, progress, alternate, index }: {
+  template: Template; format: Format; color: string; gradient: string; progress: number; alternate: boolean; index: number;
+}) {
+  const portrait = format === 'portrait';
+  const rule = { position: 'absolute', background: color, width: `${12 + 52 * progress}%`, height: 5, borderRadius: 18 } as const;
+  switch (template) {
+    case 'news':
+      return <><div style={{ ...rule, bottom: '7%', left: '6%' }} />
+        <div style={{ ...location({ x: 0, y: 26, w: 2, h: 46 }), background: color }} /></>;
+    case 'showcase':
+      return <div style={{ ...location({ x: portrait ? 14 : 29, y: 35, w: 60, h: 49 }), borderRadius: '50%',
+        border: `9px solid ${color}`, opacity: 0.37, rotate: `${-13 + progress * 6}deg`, scale: 1.08 }} />;
+    case 'demo':
+      return <><div style={{ ...rule, top: portrait ? '29%' : '23%', left: '6%' }} />
+        <div style={{ ...location({ x: 6, y: 91, w: 88, h: 2 }), background: gradient, borderRadius: 8 }} /></>;
+    case 'comparison':
+      return <div style={{ ...location(portrait ? { x: 9, y: 75, w: 82, h: 12 } :
+        { x: alternate ? 9 : 76, y: 31, w: 15, h: 49 }), border: `4px solid ${color}`, borderRadius: 30,
+        background: gradient, display: 'grid', placeItems: 'center', color: ink, fontSize: 82, fontWeight: 840,
+        opacity: 0.75, translate: `0 ${(1 - progress) * 15}px` }}>{alternate ? 'A' : 'B'}</div>;
+    case 'alert':
+      return <><div style={{ ...location({ x: 5.5, y: 10, w: 0.7, h: 77 }), background: color, borderRadius: 5 }} />
+        <div style={{ ...rule, bottom: '9.2%', left: '10%' }} /></>;
+    case 'explainer':
+      return <div style={{ position: 'absolute', left: portrait ? '12%' : '7%', bottom: portrait ? '13%' : '23%',
+        display: 'flex', gap: 13, alignItems: 'center' }}>
+        {[0, 1, 2, 3].map((step) => <div key={step} style={{ width: step === index % 4 ? 48 : 14, height: 14,
+          borderRadius: 10, background: step === index % 4 ? positive : color, opacity: step <= index % 4 ? 1 : 0.35 }} />)}
+      </div>;
+  }
+}
+
+function ClipImage({ clip, format, frameAspect, strength, renderSources, zoom }: {
+  clip: DesignClip; format: Format; frameAspect: number; strength: number; renderSources: boolean; zoom: number;
+}) {
+  if (!clip.url) return null;
+  const aspect = clip.width / clip.height;
+  const cover = clip.framing[format] === 'cover' && Math.min(aspect / frameAspect, frameAspect / aspect) >= 0.78;
+  const style: CSSProperties = {
+    position: 'absolute', inset: 0, width: '100%', height: '100%',
+    objectFit: cover ? 'cover' : 'contain', objectPosition: cover ? `${50 + (zoom - 0.5) * strength * 9}% 50%` : 'center',
+    scale: cover ? 1 + zoom * strength * 0.045 : 1,
+  };
+  // The player uses light, muted H.264 proxies. Frame extraction uses approved originals.
+  return renderSources ?
+    <OffthreadVideo src={clip.url} trimBefore={clip.trim} muted style={style} /> :
+    <Html5Video src={clip.url} trimBefore={clip.trim} muted pauseWhenBuffering style={style} data-clip-ratio={aspect.toFixed(2)} />;
+}
+
+function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, format, renderSources }: DesignCompositionProps & {
+  clip?: DesignClip; scene: number; slot: number; elapsed?: number;
+}) {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const layout = layouts[template][format];
+  const strength = settings.motion / 100;
+  const entrance = interpolate(frame + elapsed, [0, Math.max(1, (0.18 + strength * 0.22) * fps)], [0, 1], clamp);
+  const emphasis = strength ? entrance : 1;
+  const zoom = interpolate(frame, [0, Math.max(2, (clip?.frames ?? fps * 3) - 1)], [0.05, 1], clamp);
+  const cut = transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
+  const accent = template === 'alert' ? warning : settings.accent;
+  const portrait = format === 'portrait';
+  const alternate = template === 'comparison' && (scene + slot) % 2 === 1;
+  const verticalDemo = template === 'demo' && !portrait && clip && clip.width / clip.height < 0.9;
+  const wideInPortrait = portrait && clip && clip.width / clip.height > 1.45 && template !== 'comparison';
+  const stage = verticalDemo ? { x: 63, y: 15, w: 28, h: 74 } :
+    alternate && !portrait ? { ...layout.stage, x: 28 } :
+      wideInPortrait ? { ...layout.stage, y: layout.stage.y + (layout.stage.h - 32) / 3, h: 32 } : layout.stage;
+  const headline = verticalDemo ? { x: 8, y: 30, w: 44, h: 37 } : layout.headline;
+  const frameAspect = width * stage.w / (height * stage.h * (template === 'demo' ? 0.92 : 1));
+  const frameColor = template === 'demo' ? '#CDE5F3' : accent;
+  const headerSize = template === 'news' && !portrait ? 64 : portrait ? 76 : 80;
+  const size = Math.min(headerSize, Math.max(44, width * headline.w / 100 / Math.min(18, Math.max(9, manifest.title.length)) * 1.8));
+  const [x, y, angle] = verticalDemo ? [49, 64, -15] : layout.arrow;
+  const direction = alternate ? -1 : 1;
+  const float = template === 'showcase' ? Math.sin(zoom * Math.PI * 2) * 7 * strength : 0;
+
+  return <AbsoluteFill data-template={template} style={{ background: 'white', color: ink,
+    backgroundImage: `radial-gradient(ellipse at ${portrait ? '50% 65%' : '78% 55%'}, ${settings.gradient}, white 66%)` }}>
+    <Motif template={template} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} />
+    <div style={{ ...location(headline), overflow: 'hidden', translate: `0 ${(1 - emphasis) * 32 * strength}px`,
+      opacity: 0.55 + emphasis * 0.45 }}>
+      <div style={{ fontSize: portrait ? 30 : 26, letterSpacing: '0.06em', fontWeight: 780, color: template === 'alert' ? warning : '#164963' }}>
+        {labels[template]}
+      </div>
+      <div style={{ fontSize: size, lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
+        marginTop: 12, overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: headline.h >= 29 ? 4 : 2, overflow: 'hidden' }}>{manifest.title}</div>
+    </div>
+    <div data-stage style={{ ...location(stage), borderRadius: layout.radius, overflow: 'hidden',
+      background: template === 'demo' ? '#F9FCFF' : `linear-gradient(135deg, white, ${settings.gradient})`,
+      boxShadow: template === 'showcase' ? '0 27px 65px #0c426b38' : '0 14px 35px #15395026',
+      border: `3px solid ${frameColor}`, opacity: cut.opacity, clipPath: `inset(0 ${cut.inset}% 0 0 round ${layout.radius}px)`,
+      translate: `${cut.shift * direction}px ${float}px` }}>
+      {template === 'demo' && <div aria-hidden="true" style={{ height: '8%', minHeight: 26, display: 'flex', gap: 11,
+        alignItems: 'center', paddingLeft: 20, borderBottom: '2px solid #CDE5F3' }}>
+        {[warning, '#A16207', positive].map((dot) => <span key={dot} style={{ background: dot, width: 13, height: 13, borderRadius: 20 }} />)}
+        <span style={{ width: '37%', height: '37%', background: '#E3EFF7', borderRadius: 20, marginLeft: 18 }} />
+      </div>}
+      <div style={{ position: 'absolute', inset: template === 'demo' ? '8% 0 0' : 0, overflow: 'hidden' }}>
+        {clip?.url ? <ClipImage clip={clip} format={format} frameAspect={frameAspect} strength={template === 'demo' ? 0 : strength}
+          renderSources={!!renderSources} zoom={zoom} /> :
+          <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontWeight: 730, fontSize: 46,
+            color: warning }}>Missing approved footage</div>}
+        {template === 'alert' && <div aria-hidden="true" style={{ position: 'absolute', top: `${zoom * 90}%`,
+          height: 5, width: '100%', background: warning, opacity: 0.55 * strength }} />}
+      </div>
+      {clip && <div data-provenance style={{ position: 'absolute', top: template === 'demo' ? '12%' : '5%', left: '3%',
+        borderRadius: 8, padding: '8px 14px', color: clip.provenance === 'AI illustration' ? '#202721' : ink, background: '#FFFFFFF2',
+        fontSize: 23, fontWeight: 750 }}>{clip.provenance}</div>}
+    </div>
+    <Gesture x={x} y={y} angle={angle} strength={strength} color={accent} progress={emphasis} />
+  </AbsoluteFill>;
+}
+
+function Scene({ scene, props }: { scene: DesignScene; props: DesignCompositionProps }) {
+  const { fps } = useVideoConfig();
+  let cursor = scene.from;
+  const takes = [];
+  for (const [slot, clip] of scene.clips.entries()) {
+    if (clip.from > cursor) takes.push(<Sequence key={`gap-${cursor}`} from={cursor - scene.from} durationInFrames={clip.from - cursor}>
+      <Shot {...props} scene={scene.index} slot={slot} elapsed={cursor - scene.from} />
+    </Sequence>);
+    takes.push(<Sequence key={`clip-${clip.from}`} from={clip.from - scene.from} durationInFrames={clip.frames} premountFor={Math.round(fps / 4)}>
+      <Shot {...props} clip={clip} scene={scene.index} slot={slot} elapsed={clip.from - scene.from} />
+    </Sequence>);
+    cursor = clip.from + clip.frames;
+  }
+  const end = scene.from + scene.frames;
+  if (cursor < end) takes.push(<Sequence key="end-gap" from={cursor - scene.from} durationInFrames={end - cursor}>
+    <Shot {...props} scene={scene.index} slot={scene.clips.length} elapsed={cursor - scene.from} />
+  </Sequence>);
+  return <>{takes}</>;
+}
+
+export function DesignComposition(props: DesignCompositionProps) {
+  const { manifest, settings } = props;
+  const { fps } = useVideoConfig();
+  const scenes = manifest.scenes.filter(({ frames }) => frames > 0);
+  return <AbsoluteFill style={{ background: 'white', color: ink, fontFamily: 'system-ui, sans-serif' }}>
+    {scenes.length ? scenes.map((scene) => <Sequence key={scene.index} from={scene.from} durationInFrames={scene.frames}
+      premountFor={Math.round(fps / 3)}>
+      <Scene scene={scene} props={props} />
+    </Sequence>) : <Shot {...props} scene={0} slot={0} />}
+    {manifest.narration && <Html5Audio src={manifest.narration} />}
+    <Sequence durationInFrames={outroStart}>
+      <Logo src={manifest.logo} right={settings.logoPosition === 'right'} />
+    </Sequence>
+    <Sequence from={outroStart} durationInFrames={totalFrames - outroStart}>
+      <Outro manifest={manifest} settings={settings} format={props.format} />
+    </Sequence>
+  </AbsoluteFill>;
+}

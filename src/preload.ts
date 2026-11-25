@@ -1,3 +1,4 @@
+import { designChannels, type DesignApi } from './design/contracts.ts';
 import { flowChannels, type FlowApi } from './flow-contracts.ts';
 import { mediaChannels } from './media-contracts.ts';
 import type { MediaApi } from './media-contracts.ts';
@@ -110,3 +111,13 @@ const flow: FlowApi = {
   importMedia: (input) => ipcRenderer.invoke(flowChannels.importMedia, input),
 };
 contextBridge.exposeInMainWorld('studioFlow', flow);
+
+
+const design: DesignApi = {
+  state: (project) => ipcRenderer.invoke(designChannels.state, project),
+  save: (input) => ipcRenderer.invoke(designChannels.save, input),
+  approve: (input) => ipcRenderer.invoke(designChannels.approve, input),
+  importLogo: (input) => ipcRenderer.invoke(designChannels.importLogo, input),
+  renderProof: (input) => ipcRenderer.invoke(designChannels.renderProof, input),
+};
+contextBridge.exposeInMainWorld('studioDesign', design);

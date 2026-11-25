@@ -1,0 +1,54 @@
+import { dialog } from 'electron';
+import { designChannels, templates, type DesignSettings } from '../../design/contracts.ts';
+import { projectId, record } from '../validation.ts';
+import type { DesignService } from './service.ts';
+
+function revisionNumber(value: unknown) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Reload the saved design.');
+  return value;
+}
+
+function color(value: unknown) {
+  if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) throw new Error('Choose a valid six-digit brand color.');
+  return value.toUpperCase();
+}
+
+function settings(input: unknown): DesignSettings {
+  const { template, transition, motion, logoPosition, accent, gradient } = record(input);
+  if (typeof template !== 'string' || (template !== 'automatic' && !Object.hasOwn(templates, template)) ||
+    (transition !== 'slide' && transition !== 'wipe' && transition !== 'fade') ||
+    (typeof motion !== 'number' || !Number.isInteger(motion) || motion < 0 || motion > 100) ||
+    (logoPosition !== 'left' && logoPosition !== 'right')) throw new Error('Choose valid design settings.');
+  return { template: template as DesignSettings['template'], motion, transition, accent: color(accent),
+    gradient: color(gradient), logoPosition };
+}
+
+export function registerDesign(design: DesignService, handle: (channel: string, action: (value: unknown) => unknown) => void,
+  pickLogo = () => dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Logo', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })) {
+  handle(designChannels.state, (input) => design.state(projectId(input)));
+  handle(designChannels.save, (input) => {
+    const request = record(input);
+    return design.save(projectId(request.project), revisionNumber(request.revision), settings(request.settings));
+  });
+  handle(designChannels.approve, (input) => {
+    const request = record(input);
+    return design.approve(projectId(request.project), revisionNumber(request.revision));
+  });
+  let picking = false;
+  handle(designChannels.importLogo, async (input) => {
+    const request = record(input);
+    const project = projectId(request.project);
+    const revision = revisionNumber(request.revision);
+    if (picking) throw new Error('Close the current file picker first.');
+    picking = true;
+    try {
+      const file = await pickLogo();
+      return file.canceled || !file.filePaths[0] ? null : await design.importLogo(project, revision, file.filePaths[0]);
+    } finally { picking = false; }
+  });
+  handle(designChannels.renderProof, (input) => {
+    const { project, revision, format } = record(input);
+    if (format !== 'landscape' && format !== 'portrait') throw new Error('Choose a supported video orientation.');
+    return design.renderProof(projectId(project), revisionNumber(revision), format);
+  });
+}

@@ -1,0 +1,184 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { constants, lstatSync } from 'node:fs';
+import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
+import { extname, join } from 'node:path';
+import { defaultDesign, type DesignState, type DesignSettings, type Format } from '../../design/contracts.ts';
+import { recommend, sequenceStoryboard } from '../../design/planning.ts';
+import type { StudioDatabase } from '../database.ts';
+import { imageFormats, prepareImage } from '../media/image.ts';
+import type { MediaService } from '../media/service.ts';
+import { approvedVersion, type VoiceService } from '../voice/service.ts';
+import type { LocalMedia } from './files.ts';
+import type { ProofEngine } from './render.ts';
+
+type DesignRow = { revision: number; settings: string; logo: string | null; approval: string | null };
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const knownId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+
+export class DesignService {
+  private logoBusy = false;
+
+  constructor(private readonly studio: StudioDatabase, private readonly media: MediaService,
+    private readonly voice: VoiceService, private readonly folder: string, private readonly engine?: ProofEngine) {}
+
+  private row(project: string) {
+    return this.studio.db.prepare('SELECT revision,settings,logo,approval FROM project_designs WHERE project=?').get(project) as
+      DesignRow | undefined;
+  }
+
+  private logoFile(project: string, id: string): string {
+    if (!knownId.test(project) || !knownId.test(id) || !lstatSync(this.folder).isDirectory()) throw new Error('Logo unavailable.');
+    const folder = join(this.folder, project);
+    const path = join(folder, id + '.png');
+    if (!lstatSync(folder).isDirectory() || !lstatSync(path).isFile()) throw new Error('Logo unavailable.');
+    return path;
+  }
+
+  private inspect(project: string) {
+    const brief = this.studio.open(project);
+    const row = this.row(project);
+    const script = approvedVersion(this.studio, project);
+    const storyboard = this.media.state(project);
+    const { scenes, issues, narrationFrames, assets } = sequenceStoryboard(storyboard);
+    const files = new Map<string, LocalMedia>();
+    const sourceIssues = new Set<string>();
+    for (const scene of scenes) for (const clip of scene.clips) {
+      clip.url = `y4-media://design/clip/${project}/${clip.id}`;
+      if (files.has(clip.id)) continue;
+      try {
+        const path = this.media.approvedSource(project, clip.id);
+        files.set(clip.id, { path, contentType: 'application/octet-stream' });
+      } catch { sourceIssues.add(`Scene ${scene.index + 1} is missing an original approved clip. Reimport and approve the source.`); }
+    }
+    issues.push(...sourceIssues);
+    if (!script || !/^Ma ogtahay\b/i.test(script.narration.hook.trim())) {
+      issues.unshift('Approve a script with narration beginning “Ma ogtahay”.');
+    }
+    const voiceId = storyboard.voice;
+    let narration: string | undefined;
+    if (voiceId) {
+      try {
+        files.set('narration', { path: this.voice.approvedFile(project, voiceId), contentType: 'audio/wav' });
+        narration = `y4-media://design/voice/${project}/${voiceId}`;
+      } catch { issues.push('The approved Muuse narration audio is unavailable.'); }
+    }
+    let logo: string | undefined;
+    if (row?.logo) {
+      try {
+        files.set('logo', { path: this.logoFile(project, row.logo), contentType: 'image/png' });
+        logo = `y4-media://design/logo/${project}/${row.logo}`;
+      } catch { /* The original brand asset must be available before approval. */ }
+    }
+    if (!logo) issues.push('Import the original Y4 logo to approve the design.');
+
+    const assigned = new Set(scenes.flatMap(({ clips }) => clips.map(({ id }) => id)));
+    const suggested = recommend(brief, script ? Object.values(script.narration).join(' ') : '', assets.filter(({ id }) => assigned.has(id)));
+    const settings = row ? JSON.parse(row.settings) as DesignSettings : defaultDesign;
+    const manifest = { title: brief.title, scenes, narration, narrationFrames, logo };
+    const fingerprint = hash([settings, suggested.template, script?.revision, voiceId, manifest]);
+    const approval = row?.approval ? row.approval === fingerprint && !issues.length ? 'approved' : 'outdated' : 'draft';
+    const state: DesignState = { settings, recommendation: suggested.template, reason: suggested.reason,
+      revision: row?.revision ?? 0, approval, issues, manifest };
+    return { state, files, fingerprint };
+  }
+
+  state(project: string) { return this.inspect(project).state; }
+
+  private checkedRow(project: string, revision: number) {
+    this.studio.open(project);
+    const row = this.row(project);
+    if ((row?.revision ?? 0) !== revision) throw new Error('The saved design changed. Reload it before continuing.');
+    return row;
+  }
+
+  private write(project: string, revision: number, settings: DesignSettings, logo: string | null, approval: string | null) {
+    this.studio.db.prepare(`INSERT INTO project_designs VALUES (?,?,?,?,?)
+      ON CONFLICT(project) DO UPDATE SET revision=excluded.revision, settings=excluded.settings,
+        logo=excluded.logo, approval=excluded.approval`).run(project, revision + 1, JSON.stringify(settings), logo, approval);
+  }
+
+  save(project: string, revision: number, settings: DesignSettings) {
+    const row = this.checkedRow(project, revision);
+    if (row?.settings !== JSON.stringify(settings)) this.write(project, revision, settings, row?.logo ?? null, null);
+    return this.state(project);
+  }
+
+  approve(project: string, revision: number) {
+    const row = this.checkedRow(project, revision);
+    const { state, fingerprint } = this.inspect(project);
+    if (!row || state.issues.length) throw new Error(state.issues[0] ?? 'Save the design before approving.');
+    this.write(project, revision, state.settings, row.logo, fingerprint);
+    return this.state(project);
+  }
+
+  async importLogo(project: string, revision: number, selected: string) {
+    const row = this.checkedRow(project, revision);
+    if (this.logoBusy) throw new Error('Wait for the current logo import.');
+    const extension = extname(selected).toLowerCase();
+    if (!imageFormats.has(extension)) throw new Error('Choose the original PNG, JPEG, or WebP logo.');
+    this.logoBusy = true;
+    let staging: string | undefined;
+    let published: string | undefined;
+    try {
+      const stat = await lstat(selected);
+      if (!stat.isFile() || stat.size < 1 || stat.size > 10 * 1024 * 1024) throw new Error('Choose a regular image up to 10 MB.');
+      await mkdir(this.folder, { recursive: true, mode: 0o700 });
+      if (!(await lstat(this.folder)).isDirectory()) throw new Error('Logo storage is unavailable.');
+      const folder = join(this.folder, project);
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      if (!(await lstat(folder)).isDirectory()) throw new Error('Project logo storage is unavailable.');
+      staging = await mkdtemp(join(folder, '.logo-'));
+      const input = join(staging, 'original' + extension);
+      await copyFile(selected, input, constants.COPYFILE_EXCL);
+      if ((await lstat(input)).size > 10 * 1024 * 1024) throw new Error('Choose a regular image up to 10 MB.');
+      const normalized = join(staging, 'logo.png');
+      await prepareImage(input, normalized);
+      const logo = randomUUID();
+      const destination = join(folder, logo + '.png');
+      await rename(normalized, destination);
+      published = destination;
+      this.checkedRow(project, revision);
+      this.write(project, revision, row ? JSON.parse(row.settings) as DesignSettings : defaultDesign, logo, null);
+      published = undefined;
+      return this.state(project);
+    } finally {
+      this.logoBusy = false;
+      if (staging) await rm(staging, { recursive: true, force: true });
+      if (published) await rm(published, { force: true });
+    }
+  }
+
+  productionInputs(project: string, revision: number) {
+    this.checkedRow(project, revision);
+    const { state, files, fingerprint } = this.inspect(project);
+    if (state.approval !== 'approved') throw new Error('Approve the current, complete design before rendering.');
+    const revalidate = () => {
+      const current = this.inspect(project);
+      if (current.fingerprint !== fingerprint || current.state.approval !== 'approved') {
+        throw new Error('The approved production inputs changed during rendering.');
+      }
+    };
+    return { state, files, revalidate };
+  }
+
+  async renderProof(project: string, revision: number, format: Format) {
+    if (!this.engine) throw new Error('The proof encoder is unavailable.');
+    const { state, files, revalidate } = this.productionInputs(project, revision);
+    return this.engine.proof(state, files, format, revalidate);
+  }
+
+  file(parts: string[]): LocalMedia {
+    const [kind, project, id] = parts;
+    if (kind === 'proof' && parts.length === 2 && this.engine) return this.engine.file(project);
+    if (parts.length !== 3 || !knownId.test(project) || !knownId.test(id)) throw new Error('Invalid production media.');
+    if (kind === 'clip') {
+      this.media.approvedSource(project, id);
+      return this.media.preview(id);
+    }
+    if (kind === 'voice') return { path: this.voice.approvedFile(project, id), contentType: 'audio/wav' };
+    if (kind === 'logo' && this.row(project)?.logo === id) {
+      return { path: this.logoFile(project, id), contentType: 'image/png' };
+    }
+    throw new Error('Production media is unavailable.');
+  }
+}

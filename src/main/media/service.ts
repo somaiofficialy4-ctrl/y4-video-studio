@@ -698,6 +698,18 @@ export class MediaService {
     });
     return asset;
   }
+  approvedSource(project: string, id: string) {
+    const asset = this.asset(id);
+    if (asset.project !== project || !this.available(asset)) throw new Error('Approved moving footage is unavailable.');
+    const folder = join(this.root, id);
+    for (const extension of [...supportedExtensions, '.video']) {
+      const path = join(folder, 'source' + extension);
+      const info = lstatSync(path, { throwIfNoEntry: false });
+      if (info?.isFile() && info.size > 0 && info.size <= maxFile) return path;
+    }
+    throw new Error('The original approved footage is unavailable.');
+  }
+
   preview(id: string) {
     const { flow } = this.asset(id);
     return this.previewFile(id, !!flow && flow.purpose !== 'video');

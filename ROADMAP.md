@@ -8,7 +8,7 @@
 
 **Authorized addition after Phase 5** — Google Flow Studio uses the existing Google AI Plus subscription through a browser handoff, with approved prompts, local credit allowances, and scene-linked media review.
 
-6. **Motion graphics** — Remotion compositions, aspect-ratio layouts, branded outro, real footage treatments, and FFmpeg integration.
+6. **Motion graphics (complete)** — Remotion compositions, aspect-ratio layouts, branded outro, real footage treatments, and FFmpeg integration.
 7. **Hybrid timeline** — Scene-level editing, synchronization, targeted regeneration, undo, redo, and version history.
 8. **Approval and preview** — Checkpoints, persisted workflow, pause/resume/cancel controls, production modes, and low-resolution preview.
 9. **Exports and thumbnails** — Approved local thumbnails, two render orientations, four platform deliverables, and publish metadata.

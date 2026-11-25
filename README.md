@@ -147,4 +147,38 @@ Google documents a daily credit pool and 200 additional credits per billing cycl
 4. After generation, choose **Record generation**, confirm reuse permission, and import the downloaded file. Choose the correct approval for the file you downloaded. Open **Media Library** to preview and approve or reject it. Use **Prepare regeneration** to make a new prompt and approval for another attempt. PNG, JPEG, and WebP images up to 20 MB and MP4, MOV, WebM, and MKV video up to 200 MB are accepted subject to local validation. Original downloads are preserved.
 5. For a generated video, check the intended scene in Storyboard and compare landscape and portrait framing. Automatic assignment preserves authentic footage priority and manual clip assignments. Scene illustrations and thumbnails are reviewed assets and stay out of the moving-footage sequence.
 
-Automated verification uses isolated local fixtures and a stubbed handoff. Rendering the final 60-second, 1080p landscape and portrait compositions, adding the original Y4 logo and “Follow Me” outro, and producing platform exports remain in later phases. Flow prompts preserve the white, faceless style and specify silent visuals for Muuse narration without music or bottom subtitles.
+Automated Flow verification uses isolated local fixtures and a stubbed handoff. Flow prompts preserve the white, faceless style and specify silent visuals for Muuse narration without music or bottom subtitles. Approved Flow clips can fill gaps in the Design Studio composition.
+
+## Phase 6 · Design Studio
+
+Design Studio recommends a template locally from the brief, approved Somali script, and assigned demonstration footage. It includes six layout previews and controls for template, transition, motion, brand accents, and logo placement. Saving a design records its settings in the project database. Approval is tied to the current design, logo, script, narration and ordered storyboard clips. A change to those production inputs requires fresh review.
+
+Both compositions use 1,800 frames at 30 FPS, with 1920 × 1080 landscape and 1080 × 1920 portrait layouts. They share the same source clips, in-points, narration, and scene boundaries. The final two seconds carry the animated original logo and “Follow Me”. A 58–60 second narration keeps any speech-free ending within the branded outro. Studio reports short or long narration and uncovered footage. Approved footage continues behind the outro until the assigned footage ends. The composition adds no music, subtitles, replacement stills, repeat loops, or narration time stretching.
+
+The interactive preview plays the existing FFmpeg proxies. The three-second motion proof uses the original approved opening footage, Remotion for visuals, and system FFmpeg to mux the approved Muuse narration. It renders at 768 × 432 landscape or 432 × 768 portrait in sandboxed Chrome or Chromium. Only one proof renders at a time, using CPU encoding, one Remotion worker, one video extraction thread, an 80 MiB frame cache, and two encoder threads. The full final export workflow, clip editing, and production preview approvals are reserved for later phases. [Remotion Free License eligibility](https://www.remotion.dev/docs/license/faq)
+
+### Launch and test
+
+```sh
+cd /home/kali/Projects/y4-video-studio
+npm ci --engine-strict
+npm start
+```
+
+Use the project’s pinned Node and npm versions. FFmpeg and FFprobe are needed for logo import and media preparation. The motion proof also requires an installed sandbox-capable Google Chrome or Chromium at a standard Linux path. The automated smoke test needs a desktop display.
+
+1. Open a project with a script beginning “Ma ogtahay”. Approve a 58–60 second Muuse take, then plan and assign enough approved moving footage in Storyboard. Assign at least two clips to one scene to check order and cuts.
+2. Open **Design Studio**. Select your project, compare the six gallery choices, and try a manual template, motion setting and transition.
+3. Select **Import original Y4 logo** and choose the original PNG, JPEG or WebP. Choose upper left or right, then use **Opening** and **Outro** in both orientation previews to inspect logo placement, narration, frame adaptation, and the closing text.
+4. Choose **Save design** and **Approve design**. Choose **Render three-second proof** in each format to verify the local encoder. Return to Storyboard and change an approved clip, then reopen Design Studio to see the approval become outdated.
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+Y4_VERIFY_RECORDING=1 npm test
+npm run build
+npm run smoke
+```
+
+Optionally run `Y4_VERIFY_FULL_DESIGN=1 npm run smoke` to encode and verify the complete 60-second Full HD landscape fixture. It uses local test media, takes longer than the normal smoke suite, and discards the fixture video afterward.

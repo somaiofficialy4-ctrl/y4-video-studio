@@ -1,0 +1,19 @@
+import { Composition, registerRoot } from 'remotion';
+import { DesignComposition, type DesignCompositionProps } from './composition.tsx';
+import { defaultDesign, dimensions, fps, totalFrames } from './contracts.ts';
+
+const sample: DesignCompositionProps = {
+  manifest: { title: 'Y4 Video Studio', scenes: [], narrationFrames: 0 },
+  settings: defaultDesign, template: 'explainer', format: 'landscape',
+};
+
+function Root() {
+  return <>
+    <Composition id="Y4-Landscape" component={DesignComposition} {...dimensions.landscape} fps={fps}
+      durationInFrames={totalFrames} defaultProps={sample} />
+    <Composition id="Y4-Portrait" component={DesignComposition} {...dimensions.portrait} fps={fps}
+      durationInFrames={totalFrames} defaultProps={{ ...sample, format: 'portrait' }} />
+  </>;
+}
+
+registerRoot(Root);

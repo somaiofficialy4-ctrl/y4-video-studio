@@ -1,0 +1,166 @@
+import type { BrowserWindow } from 'electron';
+import { execFile, execFileSync } from 'node:child_process';
+import { makeCancelSignal } from '@remotion/renderer';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import type { StudioDatabase } from '../database.ts';
+import type { MediaService } from '../media/service.ts';
+import { ResearchData } from '../research/data.ts';
+import { edgeAudio } from '../voice/audio.ts';
+import { VoiceService } from '../voice/service.ts';
+import { renderMotion, type ProofEngine } from './render.ts';
+import type { DesignService } from './service.ts';
+
+export async function smokeDesign({ window, page, directory, database, media, design, proofEngine, appPath }: {
+  window: BrowserWindow; page: string; directory: string; database: StudioDatabase;
+  media: MediaService; design: DesignService; proofEngine: ProofEngine; appPath: string;
+}) {
+  const brandFixture = join(directory, 'design-logo.png');
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x38bdf8:s=128x96', '-frames:v', '1',
+    '-threads', '1', '-update', '1', brandFixture], { timeout: 10_000 });
+  const motionProject = database.create({ title: 'Local Motion Proof Fixture', category: 'AI', notes: '' });
+  const approved = new ResearchData(database.db).addVersion(motionProject.id, 0, {
+    narration: { hook: 'Ma ogtahay Gemini?', body: 'Waxaan eegaynaa shaqada.', close: 'La wadaag asxaabta.' },
+    citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me',
+  }, 'approved', 'review');
+  const motionVoice = new VoiceService(database, join(directory, 'voiceovers'), {
+    ...edgeAudio(appPath),
+    async synthesize(_text, output) {
+      await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=59', output], { timeout: 12_000 });
+    },
+  });
+  const take = await motionVoice.generate(motionProject.id, approved.revision, false);
+  motionVoice.review(motionProject.id, take.id, 'approved');
+  media.plan(motionProject.id);
+  const motionClips: string[] = [];
+  for (let index = 0; index < 4; index++) {
+    const path = join(directory, `motion-${index}.mp4`);
+    await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi',
+      '-i', `testsrc2=size=${index % 2 ? '180x320' : '320x180'}:rate=30:duration=${index === 0 ? 1.6 : 26}`,
+      '-vf', `hue=h=${index * 65}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1', path], { timeout: 20_000 });
+    const asset = await media.importVideo(motionProject.id, path, `Motion clip ${index}`, null, 'Owned smoke fixture');
+    motionClips.push(media.review(motionProject.id, asset.id, true, '').id);
+  }
+  media.assign({ project: motionProject.id, voice: take.id, scene: 0, assets: motionClips.slice(0, 2) });
+  media.assign({ project: motionProject.id, voice: take.id, scene: 1, assets: [motionClips[2]] });
+  media.assign({ project: motionProject.id, voice: take.id, scene: 2, assets: [motionClips[3]] });
+  // Reload the renderer's project list so the project created through the fixture is selectable.
+  await window.loadFile(page);
+  const motionSmoke = await window.webContents.executeJavaScript(`
+    (async () => {
+      const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
+      const select = (value) => [...document.querySelectorAll('select')].find(node => [...node.options].some(option => option.value === value));
+      const change = (node, value) => { node.value = value; node.dispatchEvent(new Event('change', { bubbles: true })); };
+      async function waitFor(read, label) {
+        for (let i = 0; i < 220; i++) {
+          const value = read();
+          if (value) return value;
+          await new Promise(resolve => setTimeout(resolve, 35));
+        }
+        throw new Error(label + ' did not become ready.');
+      }
+      (await waitFor(() => button('Design Studio'), 'Design Studio')).click();
+      const project = '${motionProject.id}';
+      change(await waitFor(() => select(project), 'Design project'), project);
+      const api = window.studioDesign;
+      const state = await api.state(project);
+      if (state.recommendation !== 'showcase' || state.manifest.scenes[0].clips.length !== 2 || state.issues.length !== 1) {
+        throw new Error('Unexpected design fixture inputs ' + JSON.stringify(state.issues));
+      }
+      const frame = await waitFor(() => document.querySelector('[data-template=showcase] [data-stage]'), 'Landscape stage');
+      if (!frame.style.width || document.querySelectorAll('.design-choice').length !== 6) throw new Error('Design gallery missing.');
+      (await waitFor(() => button('Import original Y4 logo'), 'Logo picker')).click();
+      await waitFor(() => document.querySelector('[data-y4-logo]')?.naturalWidth > 0, 'Imported logo');
+      const template = [...document.querySelectorAll('.design-choice')].find(node => node.textContent.includes('Website and App Demonstration'));
+      template.click();
+      await waitFor(() => document.querySelector('[data-template=demo]'), 'Manual design change');
+      button('Save design').click();
+      (await waitFor(() => button('Approve design')?.disabled === false && button('Approve design'), 'Design approval')).click();
+      await waitFor(() => document.querySelectorAll('[role=status]').length &&
+        document.body.textContent.includes('Design approved.'), 'Approved design');
+      change(select('portrait'), 'portrait');
+      await waitFor(() => document.querySelector('.design-screen.portrait [data-template=demo]'), 'Portrait stage');
+      button('Outro').click();
+      await waitFor(() => document.querySelector('[data-outro-logo]')?.naturalWidth > 0 &&
+        document.querySelector('[data-outro]')?.textContent.trim() === 'Follow Me', 'Timed branded outro');
+      button('Opening').click();
+      const video = await waitFor(() => document.querySelector('.design-screen video'), 'Approved footage in player');
+      const play = await waitFor(() => document.querySelector('.design-screen button[aria-label="Play video"]'), 'Design play control');
+      play.click();
+      try {
+        await waitFor(() => video.currentTime > 0.15 && !video.paused, 'Proxy playback');
+        await waitFor(() => [...document.querySelectorAll('.design-screen audio')].some(audio => audio.currentTime > 0.15), 'Approved audio playback');
+      } catch (error) {
+        const audio = document.querySelector('.design-screen audio');
+        throw new Error(error.message + ' ' + JSON.stringify({ video: video.currentSrc, ready: video.readyState,
+          error: video.error?.message, audio: audio?.currentSrc, audioReady: audio?.readyState, audioError: audio?.error?.message }));
+      }
+      if (!video.muted) throw new Error('Source footage must remain muted.');
+      document.querySelector('.design-screen button[aria-label="Pause video"]')?.click();
+      const approved = await api.state(project);
+      if (approved.approval !== 'approved' || approved.settings.template !== 'demo') throw new Error('Design was not persisted.');
+      return approved.revision;
+    })()
+  `);
+  for (const format of ['landscape', 'portrait'] as const) {
+    const request = JSON.stringify({ project: motionProject.id, revision: Number(motionSmoke), format });
+    const result: { url: string } = await window.webContents.executeJavaScript(`window.studioDesign.renderProof(${request})`);
+    const { path } = proofEngine.file(result.url.split('/').at(-1)!);
+    verifyMotion(path, format === 'landscape' ? 768 : 432, format === 'landscape' ? 432 : 768, 3);
+  }
+  const { state, files, revalidate } = design.productionInputs(motionProject.id, Number(motionSmoke));
+  const outroProof = join(directory, 'motion-outro.mp4');
+  const outroJob = makeCancelSignal();
+  const outroTimeout = setTimeout(outroJob.cancel, 120_000);
+  try {
+    await renderMotion({ bundlePath: join(dirname(page), 'motion'), state, files, format: 'landscape',
+      outputLocation: outroProof, cancelSignal: outroJob.cancelSignal, profile: 'outro-proof' });
+    revalidate();
+    verifyMotion(outroProof, 768, 432, 2);
+    verifyOutro(outroProof, 1.8);
+  } finally { clearTimeout(outroTimeout); }
+  console.log('Phase 6 verified template gallery, persisted approval, both orientations, ordered footage, and encoded logo and closing typography in local H.264/AAC proofs');
+
+  if (process.env.Y4_VERIFY_FULL_DESIGN === '1') {
+    const job = makeCancelSignal();
+    const timeout = setTimeout(job.cancel, 12 * 60_000);
+    try {
+      const outputLocation = join(directory, 'motion-full.mp4');
+      await renderMotion({ bundlePath: join(dirname(page), 'motion'), state, files, format: 'landscape',
+        outputLocation, cancelSignal: job.cancelSignal, profile: 'production' });
+      revalidate();
+      verifyMotion(outputLocation, 1920, 1080, 60);
+      verifyOutro(outputLocation, 59.8);
+      console.log('Phase 6 verified full local landscape composition at 1920 × 1080, exactly 1,800 frames at 30 FPS and 60 seconds');
+    } finally { clearTimeout(timeout); }
+  }
+}
+
+function verifyMotion(path: string, width: number, height: number, seconds: number) {
+  const output = execFileSync('ffprobe', ['-v', 'error', '-show_entries',
+    'stream=codec_name,width,height,avg_frame_rate,nb_frames:format=duration', '-of', 'json', path], { encoding: 'utf8', timeout: 9000 });
+  const { streams, format: metadata } = JSON.parse(output);
+  const moving = streams.find((stream: { codec_name: string }) => stream.codec_name === 'h264');
+  if (moving?.width !== width || moving.height !== height || moving.nb_frames !== String(seconds * 30) ||
+      moving.avg_frame_rate !== '30/1' || Number(metadata.duration) !== seconds ||
+      !streams.some((stream: { codec_name: string }) => stream.codec_name === 'aac')) {
+    throw new Error('Unexpected rendered motion metadata: ' + JSON.stringify({ streams, metadata }));
+  }
+}
+
+function verifyOutro(path: string, time: number) {
+  const width = 480;
+  const height = 270;
+  const pixels = execFileSync('ffmpeg', ['-v', 'error', '-ss', String(time), '-i', path,
+    '-vf', `scale=${width}:${height},format=rgb24`, '-an', '-frames:v', '1', '-threads', '1',
+    '-f', 'rawvideo', 'pipe:1'], { timeout: 9000 });
+  let logo = 0;
+  let lettering = 0;
+  for (let y = 65; y < 213; y++) for (let x = 100; x < 380; x++) {
+    const offset = (y * width + x) * 3;
+    const [red, green, blue] = [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
+    if (blue > 160 && green > 125 && red < 100) logo++;
+    if (red < 85 && green < 85 && blue < 85) lettering++;
+  }
+  if (logo < 50 || lettering < 45) throw new Error('The encoded outro is missing its logo or closing typography.');
+}

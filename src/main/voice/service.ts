@@ -156,6 +156,14 @@ export class VoiceService {
     return this.assetBytes(asset, format);
   }
 
+  approvedFile(project: string, id: string) {
+    const row = this.row(project, id);
+    if (row.status !== 'approved' || row.scriptRevision !== approvedVersion(this.db, project)?.revision) {
+      throw new Error('Approve the current Muuse narration.');
+    }
+    return this.validateFile(row.asset, 'wav');
+  }
+
   private storeAsset(project: string, hash: string, asset: string, duration: number, revision: number, rate: number,
     previous?: Asset, finish?: (version: VoiceVersion) => void): VoiceVersion {
     return this.transaction(() => {
