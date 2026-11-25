@@ -1,3 +1,5 @@
+import { ContentService } from './content/service.ts';
+import { registerContent } from './content/ipc.ts';
 import { TimelineService } from './timeline/service.ts';
 import { registerTimeline } from './timeline/ipc.ts';
 import { registerDesign } from './design/ipc.ts';
@@ -99,6 +101,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     open: async (url) => { if (url !== flowUrl) throw new Error('Unexpected Flow URL.'); },
     pick: async () => ({ canceled: false, filePaths: [join(smokeDirectory, 'flow-fixture.png')] }),
   } : undefined);
+  registerContent(new ContentService(db, ai), handle);
   registerResearch(db, ai, handle, smoke ? { get: async (url) => ({
     url,
     type: 'application/rss+xml',

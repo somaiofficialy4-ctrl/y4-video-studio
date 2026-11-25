@@ -86,7 +86,7 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
   handle(researchChannels.generateScript, (value) => {
     const input = record(value);
     return scripts.generate(projectId(input.projectId), revision(input.revision),
-      bounded(input.instruction, 1500, 'instruction', true), section(input.section), input.content);
+      bounded(input.instruction, 1500, 'instruction', true), section(input.section), input.content, undefined, input.confirmed === true);
   });
   handle(researchChannels.runAction, async (value) => {
     const input = record(value);

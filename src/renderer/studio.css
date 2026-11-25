@@ -202,3 +202,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .timeline-tracks b:nth-of-type(2) { grid-row: 2; }
 .timeline-tracks b:nth-of-type(3) { grid-row: 3; }
 .timeline-tracks b:nth-of-type(4) { grid-row: 4; }
+
+.imported-source { max-height: 18rem; overflow: auto; padding: .65rem; overflow-wrap: anywhere; white-space: pre-wrap; }

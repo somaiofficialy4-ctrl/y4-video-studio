@@ -1,3 +1,4 @@
+import type { ContentResearch } from './content.tsx';
 import { useEffect, useState } from 'react';
 import { categories } from '../contracts.ts';
 import type { Brief, Project } from '../contracts.ts';
@@ -86,11 +87,13 @@ export function TrendingPage({ onProject }: { onProject: (project: Project) => v
   </section>;
 }
 
-export function ResearchPage({ projects, initialProject }: { projects: Project[]; initialProject: string }) {
+export function ResearchPage({ projects, initialProject, imported }: {
+  projects: Project[]; initialProject: string; imported?: ContentResearch;
+}) {
   const [scope, setScope] = useState(initialProject);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(imported?.query ?? '');
   const [category, setCategory] = useState<Brief['category'] | ''>('');
-  const [links, setLinks] = useState('');
+  const [links, setLinks] = useState(imported?.urls.join('\n') ?? '');
   const [reports, setReports] = useState<ResearchReport[] | null>(null);
   const { busy, error, notice, run, setNotice, setError } = useOperation();
 
@@ -192,8 +195,8 @@ function contentOf(version: ScriptVersion | undefined): ScriptContent {
   return version ? { narration: version.narration, citations: version.citations, onScreen: version.onScreen } : initialContent;
 }
 
-export function ScriptPage({ projects, initialProject, openResearch, openVoice }: {
-  projects: Project[]; initialProject: string; openResearch: (projectId: string) => void; openVoice: (projectId: string) => void;
+export function ScriptPage({ projects, initialProject, openResearch, openVoice, openContent }: {
+  projects: Project[]; initialProject: string; openResearch: (projectId: string) => void; openVoice: (projectId: string) => void; openContent: (projectId: string) => void;
 }) {
   const [projectId, setProjectId] = useState(initialProject || projects[0]?.id || '');
   const [loaded, setLoaded] = useState<ScriptState | null>(null);
@@ -226,7 +229,8 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice }
   }
 
   async function generate(section: (typeof sections)[number] | null) {
-    changed(await api.generateScript({ ...request, instruction, section, content: draft }));
+    if (latest?.imported && !window.confirm('Send the imported draft and these editing instructions to Gemini? This can use a Strict Free Mode request.')) return;
+    changed(await api.generateScript({ ...request, instruction, section, content: draft, confirmed: !!latest?.imported }));
   }
 
   return <div className="ai-stack">
@@ -277,6 +281,9 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice }
           <button className="secondary" type="button" onClick={() => {
             if (!dirty || window.confirm('Discard unsaved script changes?')) openResearch(projectId);
           }}>Open Research Center</button>
+          {latest?.imported && <button className="secondary" type="button" onClick={() => {
+            if (!dirty || window.confirm('Discard unsaved script changes?')) openContent(projectId);
+          }}>Open imported source and review</button>}
           {latest?.state === 'approved' && !dirty && <button className="secondary" type="button"
             onClick={() => openVoice(projectId)}>Open Voice Studio</button>}
         </div>

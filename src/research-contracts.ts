@@ -1,3 +1,4 @@
+import type { ImportLanguage } from './content-contracts.ts';
 import type { Brief, Project } from './contracts.ts';
 
 export const sections = ['hook', 'body', 'close'] as const;
@@ -69,7 +70,8 @@ export interface ScriptContent {
 export interface ScriptVersion extends ScriptContent {
   revision: number;
   state: 'draft' | 'approved' | 'rejected';
-  origin: 'manual' | 'gemini' | 'review' | 'restore';
+  origin: 'manual' | 'gemini' | 'review' | 'restore' | 'import';
+  imported?: { id: string; language: ImportLanguage; verbatim?: string; reviewedRevision?: number };
   created: number;
 }
 
@@ -113,7 +115,7 @@ export interface ResearchApi {
   saveScript(input: { projectId: string; revision: number; content: ScriptContent }): Promise<ScriptVersion>;
   reviewScript(input: { projectId: string; revision: number; decision: 'approved' | 'rejected' }): Promise<ScriptVersion>;
   restoreScript(input: { projectId: string; revision: number; sourceRevision: number }): Promise<ScriptVersion>;
-  generateScript(input: { projectId: string; revision: number; instruction: string; section: Section | null; content?: ScriptContent }): Promise<ScriptVersion>;
+  generateScript(input: { projectId: string; revision: number; instruction: string; section: Section | null; content?: ScriptContent; confirmed?: boolean }): Promise<ScriptVersion>;
   runAction(input: { conversationId: string; messageId: number }): Promise<{ result: string; project?: Project }>;
 }
 

@@ -1,6 +1,6 @@
 # Y4 Video Studio development roadmap
 
-Phase 7A is implemented. Phase 7B and subsequent phases require authorization. Provider source review dates from November 25, 2026. Provider documentation describes public eligibility and limits. No account access, Gemini generation, or Flow credit use was part of this review.
+Phases 7A and 7B.1 are implemented. Phase 7B.2, Phase 7B.3 and later phases each require authorization. Provider source review dates from November 25, 2026. Provider documentation describes public eligibility and limits. No account access, Gemini generation, or Flow credit use was part of this review.
 
 ## Existing repository audit
 
@@ -14,10 +14,11 @@ Phase 7A is implemented. Phase 7B and subsequent phases require authorization. P
 | 6 | Complete | Six motion templates, saved designs and approvals, branded outro, paired Remotion/FFmpeg compositions and short design proofs. A full landscape fixture was verified previously. Full project preview, durable render queue and final publishing packages remain planned. |
 | 6.1 | Implemented and user-tested | Somali Gemini TTS on `gemini-3.8-flash-tts`, user-approved Charon preference, saved project style/pronunciation, measured take history, fallback to Muuse, cache and shared API limits. User reports successful testing. Phase 7A reuses measured Charon takes without provider requests. |
 | 7A | Implemented | Charon duration calibration, versioned SQLite timeline, scene and clip timing, local proxy seek and approval invalidation. Automatic editing remains in Phase 7B. |
+| 7B.1 | Implemented | Content Import, source provenance, verbatim script path, opt-in Somali rewrites, translation and summary, version-bound factual and rights review, production handoff and playback of approved compositions. |
 
-Electron main services use validated allowlisted IPC behind a sandboxed renderer with a typed preload. SQLite opens in WAL mode with foreign keys enabled. Schema v11 adds timeline history and voice calibration metadata. Existing projects, research, scripts, voice records, storyboard history, Flow credit tracking and design approvals retain their original tables. Media and normalized audio remain on disk. Credentials use the OS-backed secure store separately from SQLite. This audit inspected source and migrations without opening or modifying live project data. Timeline Editor is available. Full Video Preview, Thumbnail Studio and Export Center remain planned. Growth, analytics, cloud backup and subscription management are absent today.
+Electron main services use validated allowlisted IPC behind a sandboxed renderer with a typed preload. SQLite opens in WAL mode with foreign keys enabled. Schema v12 adds original content records and revision-bound reviews to v11 timeline and voice calibration storage. Existing projects, research, scripts, voice records, storyboard history, Flow credit tracking and design approvals retain their original tables. Media and normalized audio remain on disk. Credentials use the OS-backed secure store separately from SQLite. This audit inspected source and migrations without opening or modifying live project data. Timeline Editor and approved-composition playback are available. Formal production preview review, Thumbnail Studio and Export Center remain planned. Growth, analytics, cloud backup and subscription management are absent today.
 
-Phase 7A provides the shared edit and timing foundation. Phase 7B plans automatic editing proposals. Phase 8 delivers local preview, fact review and quality gates first. Phase 9 delivers manual publishing packages before advanced director, research, cloud or analytics features become dependencies. Each phase ships with tested offline or manual paths. Recheck provider access at each integration checkpoint.
+Phase 7A provides the shared edit and timing foundation. Phase 7B.1 adds a zero-text-request script import path. Phase 7B.2 plans automatic editing proposals and Phase 7B.3 covers the Design Gallery. Phase 8 adds production review, advanced research and quality gates. Phase 9 delivers manual publishing packages before advanced director, research, cloud or analytics features become dependencies. Each phase ships with tested offline or manual paths. Recheck provider access at each integration checkpoint.
 
 ## Google integration decisions
 
@@ -48,20 +49,32 @@ Flow and the Developer API describe Google’s position on generated-output owne
 - **Implemented.** Shared 30 FPS timeline with a versioned Storyboard import, independent edits, scene duration, trimmed multi-clip footage, scene motion, fixed branding and outro, a local playhead/proxy seek, and persistent undo/redo. SQLite v11 adds tables without rewriting saved storyboard plans or media.
 - **Acceptance.** Reopened revisions preserve narration and footage order. Both orientations share frame timing. Missing media, overlaps, gaps, bounds and mismatched timing block Design Studio approval. Any active timeline change requires reapproval. Legacy projects retain their existing workflow.
 
-### Phase 7B · Automatic Editing
+### Phase 7B.1 · Import Content and Script
 
-**Dependencies** · Phase 7A and explicit approval to proceed.
+- **Implemented.** Trending Topics and Custom Topic entry points, UTF-8 TXT and Markdown or pasted narration, immutable sources, exact wording, explicit hook addition, local timing estimates, and optional approved Gemini transformations. Factual and rights review is bound to the exact draft and checked evidence.
+- **Acceptance.** A ready Somali script reaches Voice Studio without a Gemini text-generation request. Source files and old drafts are preserved. Withdrawn evidence stops downstream use. Imported projects use existing moving-footage, Flow, design and timeline workflows. Video Preview plays the saved approved composition with existing proxies. Formal preview approval and the Export Center remain in later phases.
 
-- Propose narration breakpoints, clip sequencing, synchronization, transitions, highlights, and automatic design cues. Keep proposals local when possible. Add interactive reorder and snapping, smart zoom and pan, portrait reframing, audio enhancement and manual overrides.
-- **Acceptance.** Proposed changes are reviewable and reversible. Approved source audio keeps its timing and order in both orientations. Missing coverage is reported. A frame-level review confirms proposed timing before downstream approval. Tests use local fixtures and mocked provider responses.
+### Phase 7B.2 · Advanced Automatic Video Editing · approval required
+
+**Dependencies** · Phase 7B.1 verification and user approval.
+
+- Propose scene sequencing, narration breakpoints, clip placement and trimming, scene duration adjustments, synchronized transitions, scene animation, highlights, arrows, typography, mockups and motion/reframing controls. Add automatic/manual editing, preview before apply, scene and clip controls, version history and reset to the last approved version.
+- **Acceptance.** Proposals are reviewable and reversible. Approved source audio and clip timing stay identical across orientations. Report coverage, synchronization, invalid media and transitions, and missing branding or outro. Verify with local assets and mocked providers.
+
+### Phase 7B.3 · Advanced Design Studio and Gallery · approval required
+
+**Dependencies** · Phase 7B.2 verification and user approval.
+
+- Preserve the six existing templates and expand the library to 300 actual templates with exactly 20 in each of the 15 requested categories. Use modular, genuinely distinct layouts and animation structures. Build a paginated gallery with thumbnails from actual layouts, lazy animated previews, category/search filters, favorites, recent and recommended designs, and persisted customization and usage history.
+- **Acceptance.** Validate IDs, counts, selectability, both orientations, render compatibility, safe areas, Y4 branding, meaningful visual diversity and bounded CPU/memory usage. Local automatic, random and scene-specific selection avoids repetition, preserves branding, and makes no provider requests. Approve each batch with its actual validated count.
 
 ## Phase 8 — AI Director, Advanced Research, Video Analyzer, Quality Control, and Preview
 
 **Dependencies**
 
-Phase 7 canonical timeline, existing Research Center, Assistant, Flow Studio and Design Studio.
+All three Phase 7B subphases verified and approved, with the canonical timeline, Research Center, Assistant, Flow Studio and Design Studio.
 
-- Ship the full low-resolution preview and local quality gates first. Check frame duration, audio, black/frozen or missing footage, label/provenance, safe areas, opening/logo/outro, and rights. Add version-bound preview/final production approval and human factual verification. A claim links to evidence, verdict, reviewer and revision. Flag contradictory/missing sources and invalidate edited claims. Local review remains the complete fallback.
+- Build on Phase 7B.1 proxy playback with formal production preview and local quality gates. Check frame duration, audio, black/frozen or missing footage, label/provenance, safe areas, opening/logo/outro, and rights. Add version-bound preview/final production approval and human factual verification. A claim links to evidence, verdict, reviewer and revision. Flag contradictory/missing sources and invalidate edited claims. Local review remains the complete fallback.
 - Persist AI Director jobs with scoped proposals, state transitions, pause, resume, cancel, retry and distinct generation approvals. Extend Trend Finder, Viral Hook Generator, Somali Script Writer, Prompt Optimizer, storyboard and footage proposals using local rules and optional Gemini within the approved budget. Reuse memory only with approved context. Preview documents what changed and which steps need reapproval.
 - Add assisted Deep Research import and verified citation workflow. Plan optional timestamped video analysis and licensed Flow image-to-video, editing, extension and upscaling as described above. Google outputs remain drafts until reviewed. Add AI Quality Control as optional advice layered on local checks.
 - **Acceptance.** A project can complete fact review, local QC, full preview and approval without Plus or OAuth. Claims and media warnings are actionable. A revised asset invalidates the affected approval. Job restart/cancel avoids duplicate work. Mock denied, paid-only, quota and unsupported model paths. Manual handoff supports input review and compliant import with provenance. Risks include false AI judgments, data retention, changing entitlements and Flow upload restrictions.
@@ -129,4 +142,4 @@ Stable Phase 7–11 contracts, migration and backup recovery. External capabilit
 
 **Recommended next step**
 
-Review Phase 7A with a saved Charon project and approved multi-clip footage. After authorization, start Phase 7B with local, reviewable sequencing proposals on the persisted timeline.
+Review the Phase 7B.1 path with an imported ready script. After authorization, start Phase 7B.2 with local, reviewable sequencing proposals on the persisted timeline.

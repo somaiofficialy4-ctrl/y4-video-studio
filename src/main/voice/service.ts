@@ -1,3 +1,5 @@
+import { hasY4Hook } from '../../content-contracts.ts';
+import { readImportReview } from '../content/review.ts';
 import { speechHash, speechStyle } from './speech-profile.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync, mkdirSync, mkdtempSync, openSync, fstatSync, readFileSync, readdirSync, closeSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,7 +23,7 @@ const audioLimit = 24 * 1024 * 1024;
 
 export function approvedVersion(db: StudioDatabase, project: string) {
   const latest = new ResearchData(db.db).versions(project)[0];
-  return latest?.state === 'approved' ? latest : undefined;
+  return latest?.state === 'approved' && (!latest.imported || readImportReview(db, project, latest)) ? latest : undefined;
 }
 
 export function savedRate(db: StudioDatabase, project: string): number {
@@ -159,7 +161,7 @@ export class VoiceService {
     if (expectedRate !== undefined && rate !== expectedRate) throw new Error('The voice rate changed. Ask for a new proposal or use Voice Studio.');
     const narration = spokenNarration(script);
     const text = settings ? narration : applyPronunciation(narration, this.dictionary());
-    if (!/^Ma ogtahay\b/i.test(narration) || !text.trim() || text.length > 12_000) {
+    if (!hasY4Hook(narration) || !text.trim() || text.length > 12_000) {
       throw new Error('Use an approved narration beginning “Ma ogtahay” within the synthesis text limit.');
     }
     if (settings && /[<>]/.test(text)) throw new Error('Remove angle-bracket speech tags in Script Editor and reapprove the script.');

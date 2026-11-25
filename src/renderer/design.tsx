@@ -24,7 +24,7 @@ function GalleryTile({ template }: { template: Template }) {
   </div>;
 }
 
-function DesignPlayer({ state, settings, format }: { state: DesignState; settings: DesignSettings; format: Format }) {
+export function DesignPlayer({ state, settings, format }: { state: DesignState; settings: DesignSettings; format: Format }) {
   const player = useRef<PlayerRef>(null);
   const inputProps: DesignCompositionProps = useMemo(() => ({
     manifest: state.manifest, settings, format,

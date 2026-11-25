@@ -4,15 +4,15 @@ Y4 Video Studio is a local-first desktop workspace for faceless Somali Tech & AI
 
 ## Current release and roadmap
 
-Phases 1–6.1 ship secure local projects and SQLite, Gemini chat and memory, public research and claim review, Somali script versions, measured voice takes, Media Library and Storyboard, assisted Google Flow and credit tracking, and Design Studio with short landscape and portrait proofs. Gemini Charon is the user-tested preference, with Muuse available as a manual fallback. Phase 7A adds locally calibrated narration estimates and the versioned Timeline Editor.
+Phases 1–6.1 ship secure local projects and SQLite, Gemini chat and memory, public research and claim review, Somali script versions, measured voice takes, Media Library and Storyboard, assisted Google Flow and credit tracking, and Design Studio with short landscape and portrait proofs. Gemini Charon is the user-tested preference, with Muuse available as a manual fallback. Phase 7A adds locally calibrated narration estimates and the versioned Timeline Editor. Phase 7B.1 adds Content Import, reviewed ready-script handoff, and playback of the saved approved composition.
 
-Automatic editing is the next Phase 7 milestone, followed by production review and preview in Phase 8 and manual publishing packages in Phase 9. Cloud backup, subscription management, Growth Intelligence, connected analytics, and the installer follow. The first usable publishing release will rely on local features and manual upload. [Phase status and acceptance criteria](ROADMAP.md#existing-repository-audit) · [Product specification](MASTER_SPEC.md)
+Automatic editing and the expanded Design Gallery are the next Phase 7 milestones, followed by advanced production review and preview in Phase 8 and manual publishing packages in Phase 9. Cloud backup, subscription management, Growth Intelligence, connected analytics, and the installer follow. The first usable publishing release will rely on local features and manual upload. [Phase status and acceptance criteria](ROADMAP.md#existing-repository-audit) · [Product specification](MASTER_SPEC.md)
 
 Google AI Plus is an optional browser entitlement. Strict Free Mode uses a separate no-billing Gemini project. The roadmap covers assisted Deep Research and Flow, account-specific credit limits, regional and rights checks, and Drive backup with a local restore path. Local projects, approved media and takes remain usable after expiry. [Google capability matrix](ROADMAP.md#google-integration-decisions)
 
 Analytics is planned with authoritative provider data when an OAuth connection is permitted and CSV/manual entry on all four platforms. One original can have multiple posts. Period views and lifetime totals for a publication cohort will have separate labels. [Dashboard implementation plan](ROADMAP.md#phase-11--growth-intelligence-and-social-media-analytics)
 
-Phase 7A is implemented. Advanced automatic editing and Phase 8 each require authorization.
+Phase 7B.1 is implemented. Advanced automatic editing, the Design Gallery and Phase 8 each require authorization.
 
 ## Run on Kali Linux x86_64
 
@@ -231,3 +231,27 @@ npm start
 5. Toggle **Enable scene motion graphics** and save. Open **Design Studio**. Confirm the previous design approval is outdated, reapprove, and use **Opening** and **Outro** in both orientations. Check that the original logo and “Follow Me” appear at 58 seconds. Render a three-second proof in each orientation if desired.
 
 Advanced automatic editing, the full production preview and export remain at later checkpoints.
+
+## Phase 7B.1 · Content Import and ready-script production
+
+Open **Content Import** from the sidebar, an existing project, or **Create Video**. Start from **Trending Topics**, create a **Custom Topic** project, or import **External Content** or a **Ready-to-Use Script**. A source can be Somali or English, pasted plain text or Markdown, or a UTF-8 TXT, MD or MARKDOWN file. Save the source before editing the narration. SQLite keeps the original text separately from every draft. Optional source links are public HTTPS URLs, one per line, with up to three per import.
+
+**Use Original Script** saves the source wording as a draft without a Gemini text-generation request. When applicable, explicitly check the opening option to add “Ma ogtahay?” before the chosen wording. The visual outro remains “Follow Me”. Edit the narration independently with **Save Edited Draft**. Markdown is kept as literal source text. Remove any markup you would not want read aloud from the edited narration. English material can be edited or translated to Somali for production.
+
+**Improve with AI**, **Translate to Somali** and **Summarize for a 60-second video** send the visible narration editor text only after confirmation. They use the configured Strict Free Mode model and return editable proposals. The source remains unchanged. Local source storage supports up to 64,000 characters, Gemini proposals accept up to 16,000 characters, and saved narration drafts fit within 8,000 characters and the editor's section limits.
+
+**Fact Check** opens Research Center with the project topic and links. Run research, corroborate claims against their sources, and use **Mark checked by me** for relevant findings. Return to **Content Import**, attach the checked claims or declare that the draft contains no factual claims, and record reuse rights and attribution. Confirm you reviewed the exact saved wording and save the review before approving the script. Edits require a fresh review. If you withdraw evidence used by an approved draft, restore the script as a draft from Script Editor and review it against current evidence. These are records of the editor's checks. Source accuracy and copyright ownership still require human judgment.
+
+**Generate Video from Content** saves the current narration as a draft or opens Voice Studio once that wording is approved. Voice generation and Google Flow have their own approval checkpoints. The production links use the same project throughout. Intelligent Footage is available in Storyboard. Video Preview plays the approved composition with the existing Remotion player and local proxies in either orientation. Final quality checks, final preview approval, delivery and publishing remain in later phases.
+
+### Manual verification
+
+```sh
+cd /home/kali/Projects/y4-video-studio
+npm start
+```
+
+1. Open **Content Import → Custom Topic** and create a project. Choose **Import Ready-to-Use Script**. Paste an original Somali narration beginning “Ma ogtahay” or load a TXT or Markdown file. Add a source name and optional public links. Click **Save original source**.
+2. Click **Use Original Script**. Compare **Original imported text** and **Exact saved narration for review**. Check the word count and estimated duration. To verify hook consent, import a second source without the opening and save it once with the box clear, then save again with the box checked.
+3. For a draft with factual claims, open **Fact Check**, run research, check a relevant claim and return to **Content Import**. Attach the checked evidence. For a draft without factual claims, select the corresponding verification result. Record rights and attribution, confirm the review and choose **Save factual and rights review → Approve imported script**. Change wording and save a new draft to verify that it requires review again.
+4. Open **Voice Studio**, review the script revision and proceed using the existing TTS approval controls. Use a suitable approved take and moving footage, assign clips in **Storyboard**, and edit the sequence in **Timeline Editor** if needed. Approve the design with the original logo, then open **Video Preview**. Switch orientations and use **Opening** and **Outro** to inspect the shared composition. A live synthesis or optional Gemini rewrite uses the configured provider and requires your confirmation.

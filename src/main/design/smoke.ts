@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
-import { ResearchData } from '../research/data.ts';
+import type { ScriptVersion } from '../../research-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { renderMotion, type ProofEngine } from './render.ts';
 import type { DesignService } from './service.ts';
@@ -18,11 +18,62 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x38bdf8:s=128x96', '-frames:v', '1',
     '-threads', '1', '-update', '1', brandFixture], { timeout: 10_000 });
   const motionProject = database.create({ title: 'Local Motion Proof Fixture', category: 'AI', notes: '' });
-  const approved = new ResearchData(database.db).addVersion(motionProject.id, 0, {
-    narration: { hook: 'Ma ogtahay Gemini?', body: 'Waxaan eegaynaa shaqada.', close: 'La wadaag asxaabta.' },
-    citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me',
-  }, 'approved', 'review');
   await window.loadFile(page);
+  const scriptText = 'Ma ogtahay Gemini?\r\n\r\nWaxaan eegaynaa  shaqada.\r\nLa wadaag asxaabta.\r\n';
+  const approved: ScriptVersion = await window.webContents.executeJavaScript(`
+    (async () => {
+      const project = '${motionProject.id}';
+      const text = ${JSON.stringify(scriptText)};
+      const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
+      async function waitFor(read, label) {
+        for (let i = 0; i < 200; i++) {
+          const result = read();
+          if (result) return result;
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        throw new Error(label + ' did not become ready. ' + (document.querySelector('[role=alert]')?.textContent ?? ''));
+      }
+      const field = (label) => [...document.querySelectorAll('label')].find(node =>
+        node.firstChild?.textContent.trim() === label)?.querySelector('input, textarea, select');
+      function fill(field, value) {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value);
+        field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+      }
+      (await waitFor(() => button('Content Import'), 'Content Import')).click();
+      const projectSelect = await waitFor(() => [...document.querySelectorAll('select')].find(node =>
+        [...node.options].some(option => option.value === project)), 'Content project');
+      fill(projectSelect, project);
+      (await waitFor(() => button('Import Ready-to-Use Script'), 'Ready script input')).click();
+      const file = await waitFor(() => field('Open TXT or Markdown file'), 'Markdown input');
+      const data = new DataTransfer();
+      data.items.add(new File([text], 'narration.md', { type: 'text/markdown' }));
+      file.files = data.files;
+      file.dispatchEvent(new Event('change', { bubbles: true }));
+      (await waitFor(() => button('Save original source')?.disabled === false && button('Save original source'), 'Original file save')).click();
+      (await waitFor(() => button('Use Original Script')?.disabled === false && button('Use Original Script'), 'Original draft')).click();
+      await waitFor(() => document.body.textContent.includes('Saved script draft 1.'), 'Local source draft');
+      const draft = await window.studioContent.state(project);
+      const source = await window.studioContent.source({ project, id: draft.script.imported.id });
+      if (source.file !== 'narration.md' || source.format !== 'markdown' || source.text !== text ||
+        draft.script.imported.verbatim !== text || !button('Approve imported script')?.disabled) {
+        throw new Error('Original text or draft review gate was lost.');
+      }
+      fill(field('Factual verification'), 'no-factual-claims');
+      fill(field('Reuse rights and attribution'), 'Original smoke fixture written by the studio.');
+      const rights = [...document.querySelectorAll('label')].find(node => node.textContent.includes('I reviewed the exact saved wording'));
+      rights.querySelector('input').click();
+      (await waitFor(() => button('Save factual and rights review')?.disabled === false && button('Save factual and rights review'),
+        'Explicit factual and rights review')).click();
+      (await waitFor(() => button('Approve imported script')?.disabled === false && button('Approve imported script'), 'Import approval')).click();
+      await waitFor(() => document.body.textContent.includes('Script approved. Continue to Voice Studio.'), 'Approved import status');
+      const result = await window.studioContent.state(project);
+      if (!result.review || result.script.state !== 'approved' || result.script.imported.verbatim !== text) {
+        throw new Error('Approved source wording or review was lost.');
+      }
+      return result.script;
+    })()
+  `);
+  console.log('Phase 7B.1 verified local Markdown import, verbatim narration and explicit factual and rights approval');
   const speechRequest = JSON.stringify({ project: motionProject.id, scriptRevision: approved.revision, forceReview: false, provider: 'gemini' });
   const take = await window.webContents.executeJavaScript(`
     (async () => {
@@ -181,6 +232,14 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       await waitFor(() => document.body.textContent.includes('Design approved.'), 'Reapproved edited design');
       const updated = await api.state(project);
       if (updated.approval !== 'approved' || updated.manifest.scenes[0].motion !== false) throw new Error('Design missed timeline content.');
+      button('Video Preview').click();
+      await waitFor(() => document.querySelector('h1')?.textContent === 'Video Preview', 'Video Preview page');
+      const preview = await waitFor(() => document.querySelector('.design-screen.landscape [data-template=demo]'), 'Approved video preview');
+      if (!preview) throw new Error('Approved local video is unavailable.');
+      change(select('portrait'), 'portrait');
+      await waitFor(() => document.querySelector('.design-screen.portrait [data-template=demo]'), 'Approved portrait preview');
+      button('Outro').click();
+      await waitFor(() => document.querySelector('[data-outro]')?.textContent.trim() === 'Follow Me', 'Approved preview outro');
       return updated.revision;
     })()
   `);

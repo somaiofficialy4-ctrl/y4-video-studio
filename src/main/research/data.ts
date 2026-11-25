@@ -103,7 +103,7 @@ export class ResearchData {
     return read<ScriptVersion>(this.db.prepare('SELECT payload FROM script_versions WHERE project=? AND revision=?').get(project, revision));
   }
 
-  addVersion(project: string, revision: number, content: ScriptContent, state: ScriptVersion['state'],
+  addVersion(project: string, revision: number, content: ScriptContent & Pick<ScriptVersion, 'imported'>, state: ScriptVersion['state'],
     origin: ScriptVersion['origin']): ScriptVersion {
     const version: ScriptVersion = { ...content, revision: revision + 1, state, origin, created: Date.now() };
     const result = this.db.prepare(`INSERT INTO script_versions(project, revision, payload)

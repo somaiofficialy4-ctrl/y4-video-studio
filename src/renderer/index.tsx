@@ -1,3 +1,5 @@
+import { ContentPage, type ContentResearch, type ContentStep } from './content.tsx';
+import { PreviewPage } from './preview.tsx';
 import { TimelinePage } from './timeline.tsx';
 import { DesignPage } from './design.tsx';
 import { useEffect, useState } from 'react';
@@ -18,15 +20,15 @@ declare global {
 }
 
 const navigation = {
-  Workspace: ['Dashboard', 'Create Video', 'Projects'],
+  Workspace: ['Dashboard', 'Create Video', 'Content Import', 'Projects'],
   Intelligence: ['AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
   Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center'],
   Studio: ['System Health', 'Settings'],
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
-const available = new Set<Page>(['Dashboard', 'Create Video', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage',
-  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor']);
+const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage',
+  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -39,6 +41,7 @@ function App() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [active, setActive] = useState<Project | null>(null);
   const [productionProject, setProductionProject] = useState('');
+  const [contentResearch, setContentResearch] = useState<ContentResearch>();
   const [pendingOpen, setPendingOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [error, setError] = useState('');
@@ -49,12 +52,13 @@ function App() {
 
   function go(next: Page): void {
     setPage(next);
+    setContentResearch(undefined);
     setActive(null);
     setError('');
     setMobileNav(false);
   }
 
-  function production(next: 'Research Center' | 'Script Editor' | 'Voice Studio' | 'Media Library' | 'Storyboard' | 'Google Flow Studio' | 'Design Studio' | 'Timeline Editor', projectId: string) {
+  function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import', projectId: string) {
     setProductionProject(projectId);
     go(next);
   }
@@ -125,12 +129,13 @@ function App() {
         <section className="card panel"><div className="panel-heading"><h2>Recent projects</h2>
           {!!projects?.length && <button className="secondary" onClick={() => go('Projects')}>View all</button>}</div><ProjectList recent /></section>
       </>}
-      {page === 'Create Video' && <BriefForm initial={emptyBrief} onSubmit={async (input) => {
+      {page === 'Create Video' && <><div className="actions"><button className="secondary"
+        onClick={() => go('Content Import')}>Start with content or a script</button></div><BriefForm initial={emptyBrief} onSubmit={async (input) => {
         const project = await window.studio.create(input);
         remember(project);
         go('Projects');
         setActive(project);
-      }} />}
+      }} /></>}
       {page === 'Projects' && (active ? <>
         <button className="secondary back" onClick={() => setActive(null)}>← All projects</button>
         <BriefForm key={active.id} initial={active} editing onSubmit={async (input) => {
@@ -140,12 +145,20 @@ function App() {
         }} />
         <div className="actions ai-panel"><button className="secondary" onClick={() => production('Research Center', active.id)}>Research project</button>
           <button className="secondary" onClick={() => production('Script Editor', active.id)}>Edit script</button>
+          <button className="secondary" onClick={() => production('Content Import', active.id)}>Import content or script</button>
           <button className="secondary" onClick={() => production('Voice Studio', active.id)}>Open Voice Studio</button>
           <button className="secondary" onClick={() => production('Media Library', active.id)}>Open Media Library</button>
           <button className="secondary" onClick={() => production('Google Flow Studio', active.id)}>Open Google Flow Studio</button>
           <button className="secondary" onClick={() => production('Design Studio', active.id)}>Open Design Studio</button>
           <button className="secondary" onClick={() => production('Timeline Editor', active.id)}>Open Timeline Editor</button></div>
       </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
+      {page === 'Content Import' && <ContentPage projects={projects ?? []} initialProject={productionProject}
+        onProject={remember} onTrending={() => go('Trending Topics')} onStep={production} onResearch={(input) => {
+          production('Research Center', input.project);
+          setContentResearch(input);
+        }} />}
+      {page === 'Video Preview' && <PreviewPage projects={projects ?? []} initialProject={productionProject}
+        openDesign={(id) => production('Design Studio', id)} openTimeline={(id) => production('Timeline Editor', id)} />}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
       {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
         onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}
@@ -159,9 +172,10 @@ function App() {
         openDesign={(id) => production('Design Studio', id)} openStoryboard={(id) => production('Storyboard', id)} />}
       {page === 'Storyboard' && <MediaPage projects={projects ?? []} initialProject={productionProject} storyboard />}
       {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
-      {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} />}
+      {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} imported={contentResearch} />}
       {page === 'Script Editor' && <ScriptPage projects={projects ?? []} initialProject={productionProject}
-        openResearch={(id) => production('Research Center', id)} openVoice={(id) => production('Voice Studio', id)} />}
+        openResearch={(id) => production('Research Center', id)} openVoice={(id) => production('Voice Studio', id)}
+        openContent={(id) => production('Content Import', id)} />}
       {page === 'Voice Studio' && <VoicePage projects={projects ?? []} initialProject={productionProject}
         openScript={(id) => production('Script Editor', id)} />}
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}

@@ -1,0 +1,55 @@
+import { contentChannels, importKinds, importLanguages, maxScriptImportLength, transformModes } from '../../content-contracts.ts';
+import { bounded, revision } from '../research/actions.ts';
+import { publicUrl } from '../research/public-web.ts';
+import { projectId, record } from '../validation.ts';
+import { ContentService, exactText } from './service.ts';
+
+export function registerContent(content: ContentService, handle: (channel: string, action: (input: unknown) => unknown) => void) {
+  handle(contentChannels.state, (value) => content.state(projectId(value)));
+  handle(contentChannels.source, (value) => {
+    const input = record(value);
+    return content.source(projectId(input.project), projectId(input.id));
+  });
+  handle(contentChannels.saveSource, (value) => {
+    const input = record(value);
+    const kind = importKinds.find((name) => name === input.kind);
+    const language = importLanguages.find((name) => name === input.language);
+    const { format } = input;
+    if (!kind || !language || (format !== 'text' && format !== 'markdown')) throw new Error('Choose an import type, language and format.');
+    if (!Array.isArray(input.links) || input.links.length > 3) throw new Error('Use up to three public source links.');
+    const links = [...new Set(input.links.map((url: unknown) => publicUrl(bounded(url, 2048, 'source URL')).href))];
+    return content.saveSource(projectId(input.project), { kind, language, format, links, text: exactText(input.text),
+      label: bounded(input.label, 160, 'source name'), file: bounded(input.file, 180, 'file name', true) });
+  });
+  handle(contentChannels.draft, (value) => {
+    const input = record(value);
+    const language = importLanguages.find((name) => name === input.language);
+    if (!language || typeof input.addHook !== 'boolean') throw new Error('Confirm the language and whether to add the hook.');
+    return content.draft(projectId(input.project), projectId(input.id), revision(input.revision),
+      exactText(input.text, maxScriptImportLength), language, input.addHook);
+  });
+  handle(contentChannels.transform, (value) => {
+    const input = record(value);
+    const mode = transformModes.find((name) => name === input.mode);
+    if (!mode) throw new Error('Choose a supported AI operation.');
+    return content.transform(projectId(input.project), projectId(input.id), mode, exactText(input.text, 16_000), input.confirmed === true);
+  });
+  handle(contentChannels.review, (value) => {
+    const input = record(value);
+    const { verdict } = input;
+    if (verdict !== 'no-factual-claims' && verdict !== 'verified') throw new Error('Choose a fact review decision.');
+    if (!Array.isArray(input.evidence) || input.evidence.length > 24 ||
+        (verdict === 'verified' ? !input.evidence.length : input.evidence.length)) {
+      throw new Error('Attach one or more checked claims, or confirm that the narration contains no factual claims.');
+    }
+    const evidence = input.evidence.map((entry: unknown) => {
+      const item = record(entry);
+      return { report: projectId(item.report), index: revision(item.index) };
+    });
+    if (new Set(evidence.map(({ report, index }) => `${report}:${index}`)).size !== evidence.length) {
+      throw new Error('Attach each checked claim only once.');
+    }
+    return content.review(projectId(input.project), revision(input.revision),
+      { verdict, evidence, rights: bounded(input.rights, 700, 'rights and attribution note') }, input.confirmed === true);
+  });
+}

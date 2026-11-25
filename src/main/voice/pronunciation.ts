@@ -10,7 +10,7 @@ export function pronunciationTerm(term: string): string {
 }
 
 export function spokenNarration(script: ScriptVersion): string {
-  return sections.map((section) => script.narration[section].trim()).filter(Boolean).join(' ');
+  return script.imported?.verbatim ?? sections.map((section) => script.narration[section].trim()).filter(Boolean).join(' ');
 }
 
 export function applyPronunciation(text: string, entries: Pronunciation[]): string {
