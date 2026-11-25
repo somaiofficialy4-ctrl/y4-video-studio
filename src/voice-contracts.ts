@@ -1,5 +1,20 @@
 export const muuse = 'so-SO-MuuseNeural';
-export const narrationLimit = 56;
+export const narrationTarget = 58;
+export const narrationLimit = 60;
+export const geminiTtsModel = 'gemini-3.8-flash-tts';
+export const geminiVoices = { Charon: 'Informative', Iapetus: 'Clear', Orus: 'Firm', Puck: 'Upbeat' } as const;
+export type GeminiVoice = keyof typeof geminiVoices;
+export type VoiceProvider = 'edge' | 'gemini';
+export interface GeminiVoiceSettings { voice: GeminiVoice; style: string; pronunciation: string }
+export const defaultGeminiVoice: GeminiVoiceSettings = { voice: 'Charon', style: '', pronunciation: '' };
+export interface VoiceSample {
+  id: string; provider: VoiceProvider; voice: string; duration: number;
+  settings: GeminiVoiceSettings | null; status: 'preview' | 'approved' | 'rejected';
+}
+export const voiceTestText = 'Ma ogtahay sida da’da qalabku u beddesho waxqabadkiisa? Maanta waxaan eegaynaa Google Gemini, API, iyo GitHub.';
+export interface VoiceGeneration {
+  project: string; scriptRevision: number; forceReview: boolean; provider?: VoiceProvider; confirmed?: boolean; fresh?: boolean;
+}
 export const minimumRate = -10;
 export const maximumRate = 10;
 export type AudioFormat = 'wav' | 'mp3';
@@ -8,7 +23,9 @@ export interface VoiceVersion {
   id: string;
   scriptRevision: number;
   created: number;
-  voice: typeof muuse;
+  voice: string;
+  provider: VoiceProvider;
+  model: string | null;
   rate: number;
   duration: number;
   status: 'preview' | 'approved' | 'rejected';
@@ -18,6 +35,8 @@ export interface VoiceState {
   approved: { revision: number; narration: string } | null;
   rate: number;
   versions: VoiceVersion[];
+  preferredGemini: GeminiVoiceSettings | null;
+  samples: VoiceSample[];
   busy: boolean;
 }
 export interface VoiceCheck {
@@ -34,7 +53,10 @@ export interface VoiceApi {
   savePronunciation(input: Pronunciation): Promise<Pronunciation[]>;
   removePronunciation(term: string): Promise<Pronunciation[]>;
   rate(input: { project: string; rate: number }): Promise<VoiceState>;
-  generate(input: { project: string; scriptRevision: number; forceReview: boolean }): Promise<VoiceVersion>;
+  generate(input: VoiceGeneration): Promise<VoiceVersion>;
+  sample(input: { project: string; provider: VoiceProvider; settings?: GeminiVoiceSettings; fresh?: boolean }): Promise<VoiceSample>;
+  sampleAudio(input: { project: string; id: string }): Promise<Uint8Array>;
+  reviewSample(input: { project: string; id: string; approve: boolean }): Promise<VoiceState>;
   cancel(project: string): Promise<void>;
   review(input: { project: string; id: string; decision: 'approved' | 'rejected' }): Promise<VoiceVersion>;
   audio(input: { project: string; id: string }): Promise<Uint8Array>;
@@ -43,6 +65,6 @@ export interface VoiceApi {
 export const voiceChannels = {
   state: 'voice:state', check: 'voice:check', dictionary: 'voice:dictionary',
   savePronunciation: 'voice:pronunciation-save', removePronunciation: 'voice:pronunciation-remove',
-  rate: 'voice:rate', generate: 'voice:generate', cancel: 'voice:cancel', review: 'voice:review',
+  rate: 'voice:rate', generate: 'voice:generate', sample: 'voice:sample', sampleAudio: 'voice:sample-audio', reviewSample: 'voice:sample-review', cancel: 'voice:cancel', review: 'voice:review',
   audio: 'voice:audio', saveAudio: 'voice:save-audio',
 } as const satisfies Record<keyof VoiceApi, string>;

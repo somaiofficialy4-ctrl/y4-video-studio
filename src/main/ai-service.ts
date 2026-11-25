@@ -1,3 +1,5 @@
+import { geminiTtsModel, type GeminiVoice } from '../voice-contracts.ts';
+import { requestGeminiSpeech, SpeechFailure } from './voice/gemini.ts';
 import { createHash } from 'node:crypto';
 import type { AiConfig, ChatSnapshot, GeminiStatus } from '../ai-contracts.ts';
 import { AiData, utcStart } from './ai-data.ts';
@@ -25,6 +27,7 @@ export class AiService {
   private readonly research: ResearchData;
   private active?: { conversation: string; controller: AbortController };
   private checking = false;
+  private speechController?: AbortController;
   private closed = false;
 
   constructor(private readonly database: StudioDatabase, private readonly key: Credentials,
@@ -36,6 +39,7 @@ export class AiService {
   close(): void {
     this.closed = true;
     this.active?.controller.abort();
+    this.speechController?.abort();
   }
 
   assertIdle(): void {
@@ -322,6 +326,53 @@ export class AiService {
       if (!this.closed) this.data.finishUsage(usage, 'failed', message, metrics, diagnostics());
       throw new Error(message);
     } finally {
+      this.checking = false;
+    }
+  }
+
+  noteSpeechCache(sample: boolean): void {
+    this.data.startUsage(sample ? 'tts-test' : 'tts-narration', geminiTtsModel, this.now(), true);
+  }
+
+  async synthesizeSpeech(voice: GeminiVoice, text: string, style: string, sample: boolean, signal: AbortSignal) {
+    this.assertIdle();
+    signal.throwIfAborted();
+    const config = this.data.config();
+    const key = this.authorize(config);
+    const requestText = JSON.stringify({ text, style });
+    if (requestText.includes(key) || text.includes(key) || style.includes(key)) {
+      throw new Error('Remove the API key from the narration or voice settings.');
+    }
+    this.checkLimits(config);
+    const now = this.now();
+    const usage = this.data.startUsage(sample ? 'tts-test' : 'tts-narration', geminiTtsModel, now);
+    const controller = new AbortController();
+    this.checking = true;
+    this.speechController = controller;
+    try {
+      const result = await requestGeminiSpeech(key, voice, text, style,
+        AbortSignal.any([signal, controller.signal, AbortSignal.timeout(80_000)]));
+      signal.throwIfAborted();
+      if (this.closed) throw new Error('Application closed.');
+      this.data.finishUsage(usage, 'success', null, result.metrics);
+      return result.wav;
+    } catch (error) {
+      const stopped = signal.aborted || controller.signal.aborted;
+      const failure = error instanceof SpeechFailure ? error : stopped ? providerFailure(error) : this.failure(error);
+      if (!this.closed) {
+        if (!stopped && error && typeof error === 'object' && 'retryMs' in error &&
+            typeof error.retryMs === 'number' && error.retryMs > 0 &&
+            (failure.code === 'RATE_LIMIT' || failure.code === 'QUOTA')) {
+          this.data.block(this.now() + error.retryMs);
+        }
+        const message = stopped ? 'Speech request cancelled.' :
+          failure.code === 'MODEL_NOT_FOUND' ? 'The Somali-capable Gemini TTS model is unavailable for this project. Check Google AI Studio.' : failure.message;
+        this.data.finishUsage(usage, stopped ? 'stopped' : 'failed', message, undefined, stopped ? 'CANCELLED' : failure.code);
+        throw new Error(message);
+      }
+      throw new Error('Application closed.');
+    } finally {
+      this.speechController = undefined;
       this.checking = false;
     }
   }

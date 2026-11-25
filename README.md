@@ -56,16 +56,29 @@ python3 -m venv .voice-venv
 .voice-venv/bin/python -m pip install -r requirements-voice.txt
 ```
 
-An existing `edge-tts` executable on PATH also works. Voice Studio requires FFmpeg (with `libmp3lame`) and FFprobe. **Check voice and tools** queries the live catalog without submitting narration. Y4 uses only Muuse Neural (`so-SO-MuuseNeural`) and does not send ordinary text-to-speech through Gemini or a paid service.
+An existing `edge-tts` executable on PATH also works. Voice Studio requires FFmpeg with `libmp3lame` and FFprobe. **Check Muuse and audio tools** queries the Edge catalog without submitting narration. Edge TTS uses the Microsoft Edge Read Aloud service with `so-SO-MuuseNeural`. The existing pronunciation dictionary, speaking rate, and assistant Muuse proposals apply to Edge. Microsoft’s published guidance leaves redistribution and monetization rights for third-party Edge TTS output unconfirmed. [Edge TTS documentation](https://github.com/rany2/edge-tts) · [Microsoft licensing clarification](https://learn.microsoft.com/en-us/answers/questions/6073502/commercial-licensing-clarification-edge-read-aloud)
 
-1. Approve the latest script in **Script Editor** and open **Voice Studio**. Only the narration fields are sent to Microsoft, after applying your local pronunciation dictionary.
-2. Adjust and save the speaking rate if needed. Choose **Generate Voiceover** or ask in a project-linked chat, then approve the proposed generation. **Regenerate Voiceover** starts a new review and reuses the audio if the narration, rate, and effective pronunciation are identical.
-3. Play, pause, or seek in a saved take, then approve or reject it. A newer script version makes earlier voice approvals outdated. Use **Export WAV** or **Export MP3** for a local copy.
-4. Review the measured duration. The narration budget is 56 seconds, reserving four seconds for the future Y4 outro. The studio reports overruns and leaves the narration intact.
+### Gemini TTS and Strict Free Mode
 
-The dictionary includes editable starting spellings for da’da, GTA VI, AI, API, ESRB, PEGI, and Y4. These are text substitutions, so listen for the intended pronunciation. Edge TTS no longer supports custom SSML. The library is open source, while synthesis uses Microsoft’s online Edge Read Aloud service. Microsoft’s published guidance does not confirm rights to redistribute or monetize third-party Edge TTS output. Confirm your rights before publishing. [Edge TTS documentation](https://github.com/rany2/edge-tts) · [Microsoft licensing clarification](https://learn.microsoft.com/en-us/answers/questions/6073502/commercial-licensing-clarification-edge-read-aloud)
+Y4 uses the Gemini Developer API’s unary Interactions endpoint with `gemini-3.8-flash-tts`, the dedicated model whose official language table includes Somali. It uses the existing encrypted API key and requires the existing no-billing confirmation. The text model `gemini-3.8-flash` remains separate. Google lists standard input and audio output as free for eligible projects. Flash-Lite TTS omits Somali in the language table, and the project uses the dedicated Flash TTS model throughout. The supported voice selection uses Google’s prebuilt male voices Charon, Iapetus, Orus and Puck. [Speech generation and languages](https://aistudio.google.com/docs/speech-generation) · [TTS pricing](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts) · [Prebuilt voice presentation](https://docs.cloud.google.com/text-to-speech/docs/gemini-tts)
 
-Audio and voice review metadata remain local. The app uses one synthesis job at a time. It normalizes WAV and MP3 with FFmpeg, measures the WAV using FFprobe, and cleans interrupted staging files. Voice Studio handles full approved narration. Scene-specific timing and synchronization require a scene timeline in a later phase.
+**API Usage** records test and narration attempts, provider-reported tokens when present, cache hits, and local cooldowns. TTS shares the local Gemini caps, defaulting to 20 requests per UTC day and 3 per rolling minute. Google’s request and token quotas are project- and model-specific, with daily request resets at midnight Pacific. Live limits and remaining capacity are unknown in Y4. AI Studio shows the active limits for your project. Google documents an 8,192 input and 16,384 output token ceiling per request for the model, separate from rate quotas. The app honors provider retry delays within a bounded cooldown and submits each authorized request once. [Model limits](https://aistudio.google.com/docs/models/gemini-3.8-flash-tts) · [Rate limits](https://aistudio.google.com/docs/rate-limits)
+
+Only the verbatim narration and delivery guidance go to Gemini. Requests use `store=false`; Google’s free-tier data-use terms still apply. Pronunciation instructions go in speech metadata, where they guide delivery without changing the written script. Cached audio and take metadata stay in the local SQLite and audio stores. **Generate Voiceover** reuses matching audio when available. **Regenerate Voiceover · 1 request** explicitly requests a new rendition. Failed Gemini requests leave approved takes intact and offer Muuse as a manual choice. [Google data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention)
+
+### Manual Gemini TTS verification
+
+```sh
+cd /home/kali/Projects/y4-video-studio
+npm ci --engine-strict
+npm start
+```
+
+1. In **Settings → Gemini**, save an API key from a project with no paid billing, and save the Strict Free Mode confirmation. The TTS model is separate from the chat model selection.
+2. In **Voice Studio**, select the project and **Gemini TTS**, choose Charon, and optionally enter style and pronunciation guidance. Select **Generate Gemini test** and listen for clear Somali, the glottal stop in da’da, and English pronunciation of Google Gemini, API, and GitHub. Use **Generate Muuse test** for comparison. Choose **Approve Gemini test and prefer voice** to save the tested settings for this project.
+3. Approve a script beginning “Ma ogtahay”. Return to Voice Studio, authorize one Gemini request if needed, and choose **Generate Voiceover**. Play it, compare it with another take if available, and check the measured duration. Design Studio accepts 58–60 seconds, with the branded outro starting at 58 seconds. Adjust the approved script or audition new delivery settings if the duration falls outside that window. Audio is never sped up or cut to fit.
+4. Approve the take, open **Storyboard**, and plan the scenes for the new narration. Prior saved assignments can be restored by reapproving their take. Open **Design Studio**, review and approve the updated design, and play the opening in both orientations. You can create a three-second proof with the approved WAV. **API Usage** shows the test and narration records.
+5. To exercise fallback, select **Edge TTS · Muuse Neural**, then explicitly choose **Generate Voiceover**. Gemini quota and access errors offer a button to make the same provider selection. No other provider runs automatically.
 
 ## Footage and Media Library
 
@@ -119,7 +132,7 @@ See [MASTER_SPEC.md](MASTER_SPEC.md) for requirements and [ROADMAP.md](ROADMAP.m
 
 ## Google Flow Studio
 
-Google Flow Studio is an assisted workflow for an existing Google AI Plus subscription. It prepares video, scene illustration, and thumbnail prompts locally from the latest approved script. It uses the same scene splitting as Storyboard and can prepare prompts before voice approval. Approved Muuse narration still supplies Storyboard timing. Authentic, authorized website recordings and product demonstrations take precedence. A generated clip is labeled as an AI illustration and can fill a gap in its intended scene. Its clip ID and trim are shared across both orientations.
+Google Flow Studio is an assisted workflow for an existing Google AI Plus subscription. It prepares video, scene illustration, and thumbnail prompts locally from the latest approved script. It uses the same scene splitting as Storyboard and can prepare prompts before voice approval. Approved narration supplies Storyboard timing. Authentic, authorized website recordings and product demonstrations take precedence. A generated clip is labeled as an AI illustration and can fill a gap in its intended scene. Its clip ID and trim are shared across both orientations.
 
 Google documents the [Flow web application](https://labs.google/fx/tools/flow) and [supported regions](https://support.google.com/flow/answer/16353544?hl=en), including Uganda. We found no documented public API for generating with a consumer Flow subscription, fetching its balance, or collecting its downloads. Gemini Developer API media pricing applies separately. Google has retired the Veo preview models in that API. The app uses the official Flow browser page, an ordinary clipboard handoff and a local file picker. Strict Free Mode continues to govern the existing Gemini API. Flow Studio never calls a generation endpoint or initiates a purchase. [Gemini API pricing](https://aistudio.google.com/docs/pricing) · [Gemini API lifecycle](https://aistudio.google.com/docs/deprecations)
 
@@ -141,13 +154,13 @@ Google documents a daily credit pool and 200 additional credits per billing cycl
 
 ### Manual verification
 
-1. Open a project, approve its Somali script, and use Voice Studio to create and approve its Muuse narration. Plan scenes in Storyboard and look for authorized real footage first.
+1. Open a project, approve its Somali script, and use Voice Studio to create and approve its narration. Plan scenes in Storyboard and look for authorized real footage first.
 2. In **Google Flow Studio**, choose a scene video, scene illustration, or project thumbnail. Start with Nano Banana 2 Lite for a zero-credit thumbnail. For video, read the current credit balance from the Flow profile and enter it in the Credit Manager. Set daily and monthly allowances.
 3. Prepare a prompt, review one output's estimated cost, explicitly approve it, then choose **Copy prompt and open Flow**. Sign in to the Plus account in the browser. In the standard prompt box, choose the reviewed model, duration and resolution where applicable, set the output count to one, and paste the prompt. Compare the displayed cost before selecting Generate. If the cost differs, release the unused approval and leave generation unsubmitted. An approval can be released without ever generating.
 4. After generation, choose **Record generation**, confirm reuse permission, and import the downloaded file. Choose the correct approval for the file you downloaded. Open **Media Library** to preview and approve or reject it. Use **Prepare regeneration** to make a new prompt and approval for another attempt. PNG, JPEG, and WebP images up to 20 MB and MP4, MOV, WebM, and MKV video up to 200 MB are accepted subject to local validation. Original downloads are preserved.
 5. For a generated video, check the intended scene in Storyboard and compare landscape and portrait framing. Automatic assignment preserves authentic footage priority and manual clip assignments. Scene illustrations and thumbnails are reviewed assets and stay out of the moving-footage sequence.
 
-Automated Flow verification uses isolated local fixtures and a stubbed handoff. Flow prompts preserve the white, faceless style and specify silent visuals for Muuse narration without music or bottom subtitles. Approved Flow clips can fill gaps in the Design Studio composition.
+Automated Flow verification uses isolated local fixtures and a stubbed handoff. Flow prompts preserve the white, faceless style and specify silent visuals for approved Somali narration without music or bottom subtitles. Approved Flow clips can fill gaps in the Design Studio composition.
 
 ## Phase 6 · Design Studio
 
@@ -155,7 +168,7 @@ Design Studio recommends a template locally from the brief, approved Somali scri
 
 Both compositions use 1,800 frames at 30 FPS, with 1920 × 1080 landscape and 1080 × 1920 portrait layouts. They share the same source clips, in-points, narration, and scene boundaries. The final two seconds carry the animated original logo and “Follow Me”. A 58–60 second narration keeps any speech-free ending within the branded outro. Studio reports short or long narration and uncovered footage. Approved footage continues behind the outro until the assigned footage ends. The composition adds no music, subtitles, replacement stills, repeat loops, or narration time stretching.
 
-The interactive preview plays the existing FFmpeg proxies. The three-second motion proof uses the original approved opening footage, Remotion for visuals, and system FFmpeg to mux the approved Muuse narration. It renders at 768 × 432 landscape or 432 × 768 portrait in sandboxed Chrome or Chromium. Only one proof renders at a time, using CPU encoding, one Remotion worker, one video extraction thread, an 80 MiB frame cache, and two encoder threads. The full final export workflow, clip editing, and production preview approvals are reserved for later phases. [Remotion Free License eligibility](https://www.remotion.dev/docs/license/faq)
+The interactive preview plays the existing FFmpeg proxies. The three-second motion proof uses the original approved opening footage, Remotion for visuals, and system FFmpeg to mux the approved narration. It renders at 768 × 432 landscape or 432 × 768 portrait in sandboxed Chrome or Chromium. Only one proof renders at a time, using CPU encoding, one Remotion worker, one video extraction thread, an 80 MiB frame cache, and two encoder threads. The full final export workflow, clip editing, and production preview approvals are reserved for later phases. [Remotion Free License eligibility](https://www.remotion.dev/docs/license/faq)
 
 ### Launch and test
 
@@ -167,7 +180,7 @@ npm start
 
 Use the project’s pinned Node and npm versions. FFmpeg and FFprobe are needed for logo import and media preparation. The motion proof also requires an installed sandbox-capable Google Chrome or Chromium at a standard Linux path. The automated smoke test needs a desktop display.
 
-1. Open a project with a script beginning “Ma ogtahay”. Approve a 58–60 second Muuse take, then plan and assign enough approved moving footage in Storyboard. Assign at least two clips to one scene to check order and cuts.
+1. Open a project with a script beginning “Ma ogtahay”. Approve a 58–60 second narration take, then plan and assign enough approved moving footage in Storyboard. Assign at least two clips to one scene to check order and cuts.
 2. Open **Design Studio**. Select your project, compare the six gallery choices, and try a manual template, motion setting and transition.
 3. Select **Import original Y4 logo** and choose the original PNG, JPEG or WebP. Choose upper left or right, then use **Opening** and **Outro** in both orientation previews to inspect logo placement, narration, frame adaptation, and the closing text.
 4. Choose **Save design** and **Approve design**. Choose **Render three-second proof** in each format to verify the local encoder. Return to Storyboard and change an approved clip, then reopen Design Studio to see the approval become outdated.

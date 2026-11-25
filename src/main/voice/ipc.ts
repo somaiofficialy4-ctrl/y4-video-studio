@@ -1,10 +1,15 @@
 import { dialog } from 'electron';
 import { writeFile } from 'node:fs/promises';
-import { voiceChannels } from '../../voice-contracts.ts';
+import { geminiVoices, voiceChannels, type GeminiVoice, type VoiceProvider } from '../../voice-contracts.ts';
 import { projectId, record } from '../validation.ts';
-import { revision } from '../research/actions.ts';
+import { bounded, revision } from '../research/actions.ts';
 import { pronunciationEntry } from './pronunciation.ts';
 import type { VoiceService } from './service.ts';
+
+function provider(value: unknown): VoiceProvider {
+  if (value === 'edge' || value === 'gemini') return value;
+  throw new Error('Choose a supported narration provider.');
+}
 
 export function registerVoice(service: VoiceService, handle: (channel: string, action: (input: unknown) => unknown) => void): void {
   handle(voiceChannels.state, (id) => service.state(projectId(id)));
@@ -23,7 +28,32 @@ export function registerVoice(service: VoiceService, handle: (channel: string, a
   handle(voiceChannels.generate, (value) => {
     const input = record(value);
     if (typeof input.forceReview !== 'boolean') throw new Error('Choose whether to start a new voiceover review.');
-    return service.generate(projectId(input.project), revision(input.scriptRevision), input.forceReview);
+    const selected = input.provider === undefined ? 'edge' : provider(input.provider);
+    return service.generateSelected({ project: projectId(input.project), scriptRevision: revision(input.scriptRevision),
+      forceReview: input.forceReview, provider: selected, confirmed: input.confirmed === true, fresh: input.fresh === true });
+  });
+  handle(voiceChannels.sample, (value) => {
+    const input = record(value);
+    const selected = provider(input.provider);
+    const project = projectId(input.project);
+    if (selected === 'edge') return service.sample(project, selected);
+    const settings = record(input.settings);
+    if (typeof settings.voice !== 'string' || !Object.hasOwn(geminiVoices, settings.voice)) {
+      throw new Error('Choose an available Gemini voice.');
+    }
+    return service.sample(project, selected, {
+      voice: settings.voice as GeminiVoice, style: bounded(settings.style, 500, 'style', true).trim(),
+      pronunciation: bounded(settings.pronunciation, 500, 'pronunciation', true).trim(),
+    }, input.fresh === true);
+  });
+  handle(voiceChannels.sampleAudio, (value) => {
+    const input = record(value);
+    return service.sampleBytes(projectId(input.project), projectId(input.id));
+  });
+  handle(voiceChannels.reviewSample, (value) => {
+    const input = record(value);
+    if (typeof input.approve !== 'boolean') throw new Error('Choose a test review decision.');
+    return service.reviewSample(projectId(input.project), projectId(input.id), input.approve);
   });
   handle(voiceChannels.cancel, (project) => service.cancel(projectId(project)));
   handle(voiceChannels.review, (value) => {

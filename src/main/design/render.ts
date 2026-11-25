@@ -130,7 +130,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
         [...args.slice(0, -1), '-threads', '2', args.at(-1)!] : args,
       cancelSignal, overwrite: false,
     });
-    // Mux the approved Muuse WAV directly. This avoids AAC padding from Remotion's internal mix
+    // Mux the approved narration WAV directly. This avoids AAC padding from Remotion's internal mix
     // extending the container beyond the frame-exact duration.
     const controller = new AbortController();
     cancelSignal(() => controller.abort());

@@ -4,13 +4,18 @@ import { join } from 'node:path';
 import type { StudioDatabase } from '../database.ts';
 import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
-import { muuse } from '../../voice-contracts.ts';
-import type { AudioFormat, Pronunciation, VoiceState, VoiceVersion } from '../../voice-contracts.ts';
+import { geminiTtsModel, muuse, voiceTestText } from '../../voice-contracts.ts';
+import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceGeneration, VoiceProvider, VoiceSample, VoiceState, VoiceVersion } from '../../voice-contracts.ts';
 import { applyPronunciation, pronunciationEntry, pronunciationTerm, spokenNarration } from './pronunciation.ts';
 import type { VoiceAudio } from './audio.ts';
 
-type Asset = { asset: string; duration: number };
-type VersionRow = Asset & Omit<VoiceVersion, 'outdated' | 'voice'>;
+type Asset = Pick<VoiceVersion, 'duration' | 'voice' | 'provider' | 'model'> & { asset: string };
+type VersionRow = Asset & Omit<VoiceVersion, 'outdated'>;
+type SampleRow = Omit<VoiceSample, 'settings'> & { settings: string | null };
+type VoiceSpec = { text: string; rate: number; settings: GeminiVoiceSettings | null; sample: boolean };
+type GeminiSpeech = Pick<import('../ai-service.ts').AiService, 'synthesizeSpeech' | 'noteSpeechCache'>;
+const assetColumns = 'a.asset,a.duration,a.provider,a.model,a.voice';
+const hashInput = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const audioLimit = 24 * 1024 * 1024;
 
 export function approvedVersion(db: StudioDatabase, project: string) {
@@ -25,7 +30,8 @@ export function savedRate(db: StudioDatabase, project: string): number {
 export class VoiceService {
   private job?: { project: string; controller: AbortController };
   private probing?: ReturnType<VoiceAudio['check']>;
-  constructor(private readonly db: StudioDatabase, private readonly folder: string, private readonly audio: VoiceAudio) {
+  constructor(private readonly db: StudioDatabase, private readonly folder: string, private readonly audio: VoiceAudio,
+    private readonly gemini?: GeminiSpeech) {
     // Recover interrupted staging directories after the single-instance lock is acquired.
     try {
       this.assertDirectory(folder);
@@ -71,35 +77,125 @@ export class VoiceService {
       approved: approved ? { revision: approved.revision, narration: spokenNarration(approved) } : null,
       rate: savedRate(this.db, project), busy: this.job?.project === project,
       versions: this.rows(project).map((row) => this.version(row, approved?.revision)),
+      preferredGemini: this.preferred(project), samples: this.samples(project).map((row) => this.sampleVersion(row)),
     };
   }
   cancel(project: string): void {
     if (this.job?.project === project) this.job.controller.abort();
   }
 
-  async generate(project: string, revision: number, forceReview: boolean, expectedRate?: number,
+  private preferred(project: string): GeminiVoiceSettings | null {
+    const row = this.db.db.prepare('SELECT settings FROM preferred_gemini_voice WHERE project=?').get(project);
+    return typeof row?.settings === 'string' ? JSON.parse(row.settings) as GeminiVoiceSettings : null;
+  }
+
+  private samples(project: string) {
+    return this.db.db.prepare(`SELECT s.asset AS id,s.provider,a.voice,a.duration,s.status,s.settings
+      FROM voice_samples s JOIN voice_assets a ON a.asset=s.asset WHERE s.project=?`).all(project) as unknown as SampleRow[];
+  }
+
+  private sampleVersion(row: SampleRow): VoiceSample {
+    return { ...row, settings: row.settings === null ? null : JSON.parse(row.settings) as GeminiVoiceSettings };
+  }
+
+  sampleBytes(project: string, id: string): Uint8Array {
+    if (!this.samples(project).some((sample) => sample.id === id)) throw new Error('This test audio is no longer selected.');
+    return this.assetBytes(id, 'mp3');
+  }
+
+  reviewSample(project: string, id: string, approve: boolean): VoiceState {
+    if (this.job?.project === project) throw new Error('Wait for the current voice generation.');
+    const sample = this.samples(project).find((row) => row.id === id && row.provider === 'gemini');
+    if (!sample?.settings || !this.fileIsAvailable(id)) throw new Error('Generate and listen to a Gemini sample first.');
+    this.transaction(() => {
+      this.db.db.prepare('UPDATE voice_samples SET status=? WHERE project=? AND provider=?')
+        .run(approve ? 'approved' : 'rejected', project, 'gemini');
+      if (approve) this.db.db.prepare(`INSERT INTO preferred_gemini_voice VALUES (?,?)
+        ON CONFLICT(project) DO UPDATE SET settings=excluded.settings`).run(project, sample.settings);
+      else this.db.db.prepare('DELETE FROM preferred_gemini_voice WHERE project=? AND settings=?').run(project, sample.settings);
+    });
+    return this.state(project);
+  }
+
+  async sample(project: string, provider: VoiceProvider, settings?: GeminiVoiceSettings, fresh = false) {
+    this.db.open(project);
+    if (provider === 'gemini' && !settings) throw new Error('Choose a Gemini test voice.');
+    const useGemini = provider === 'gemini' ? settings! : null;
+    return this.makeAudio(project, {
+      settings: useGemini, rate: 0, sample: true,
+      text: useGemini ? voiceTestText : applyPronunciation(voiceTestText, this.dictionary()),
+    }, fresh, (asset) => {
+      const serialized = useGemini ? JSON.stringify(useGemini) : null;
+      const previous = this.samples(project).find((row) => row.provider === provider);
+      const status = previous?.id === asset.asset ? previous.status : 'preview';
+      this.db.db.prepare(`INSERT INTO voice_samples VALUES (?,?,?,?,?)
+        ON CONFLICT(project,provider) DO UPDATE SET asset=excluded.asset,settings=excluded.settings,status=excluded.status`)
+        .run(project, provider, asset.asset, serialized, status);
+      return { id: asset.asset, provider, settings: useGemini, status, voice: asset.voice, duration: asset.duration } satisfies VoiceSample;
+    });
+  }
+
+  async generateSelected(input: VoiceGeneration) {
+    const { project, scriptRevision, provider, confirmed, fresh, forceReview } = input;
+    if (provider !== 'gemini') return this.generate(project, scriptRevision, forceReview);
+    if (confirmed !== true) throw new Error('Explicitly approve this Gemini narration request first.');
+    const settings = this.preferred(project);
+    if (!settings) throw new Error('Generate, review, and approve a Gemini test before full narration.');
+    return this.generateTake(project, scriptRevision, forceReview, settings, fresh === true);
+  }
+
+  generate(project: string, revision: number, forceReview: boolean, expectedRate?: number,
     finish?: (version: VoiceVersion) => void): Promise<VoiceVersion> {
-    if (this.job) throw new Error('Another voiceover is running. Wait or cancel it first.');
+    return this.generateTake(project, revision, forceReview, null, false, expectedRate, finish);
+  }
+
+  private async generateTake(project: string, revision: number, forceReview: boolean, settings: GeminiVoiceSettings | null,
+    fresh: boolean, expectedRate?: number, finish?: (version: VoiceVersion) => void) {
     this.db.open(project);
     const script = approvedVersion(this.db, project);
     if (!script || script.revision !== revision) throw new Error('Approve the latest script version before generating voiceover.');
-    const rate = savedRate(this.db, project);
+    const rate = settings ? 0 : savedRate(this.db, project);
     if (expectedRate !== undefined && rate !== expectedRate) throw new Error('The voice rate changed. Ask for a new proposal or use Voice Studio.');
-    const text = applyPronunciation(spokenNarration(script), this.dictionary());
-    if (!text.trim() || text.length > 12_000) throw new Error('Approved narration is empty or exceeds the synthesis text limit.');
-    const hash = createHash('sha256').update(JSON.stringify(['edge-tts-muuse-v1', muuse, rate, text])).digest('hex');
-    const existing = this.db.db.prepare('SELECT asset,duration FROM voice_assets WHERE project=? AND hash=?')
-      .get(project, hash) as Asset | undefined;
-    if (existing) {
-      const prior = this.rows(project).find((row) => row.asset === existing.asset && row.scriptRevision === revision);
-      if (this.fileIsAvailable(existing.asset)) {
-        return this.transaction(() => {
-          const version = !forceReview && prior && prior.status !== 'rejected'
-            ? this.version(prior, revision) : this.addVersion(project, revision, existing, rate);
-          finish?.(version);
-          return version;
-        });
+    const narration = spokenNarration(script);
+    const text = settings ? narration : applyPronunciation(narration, this.dictionary());
+    if (!/^Ma ogtahay\b/i.test(narration) || !text.trim() || text.length > 12_000) {
+      throw new Error('Use an approved narration beginning “Ma ogtahay” within the synthesis text limit.');
+    }
+    if (settings && /[<>]/.test(text)) throw new Error('Remove angle-bracket speech tags in Script Editor and reapprove the script.');
+    return this.makeAudio(project, { text, rate, settings, sample: false }, fresh, (file) => {
+      if (approvedVersion(this.db, project)?.revision !== revision) {
+        throw new Error('The approved script changed during synthesis. Generate again from the new approval.');
       }
+      const prior = !forceReview && this.rows(project).find((row) =>
+        row.asset === file.asset && row.scriptRevision === revision);
+      const version = prior && prior.status !== 'rejected'
+        ? this.version(prior, revision) : this.addVersion(project, revision, file, rate);
+      finish?.(version);
+      return version;
+    });
+  }
+
+  private async makeAudio<T>(project: string, spec: VoiceSpec, fresh: boolean, save: (asset: Asset) => T): Promise<T> {
+    if (this.job) throw new Error('Another voiceover is running. Wait or cancel it first.');
+    const { settings, rate, text, sample } = spec;
+    const style = settings ? [
+      'Speak natural Somali as a professional male technology news presenter. Use clear, conversational pacing and brief natural pauses.',
+      'Read the transcript verbatim. Preserve Somali glottal stops such as da’da. Pronounce English technology terms and brand names naturally in English.',
+      sample ? 'Read this short audition at natural speed.' : 'Aim naturally for about 58 seconds when the text permits. Preserve every word.',
+      settings.style && 'Delivery preference: ' + settings.style,
+      settings.pronunciation && 'Pronunciation guidance: ' + settings.pronunciation,
+      'Record only the narrator. No music, effects, added speech, or vocal tags.',
+    ].filter(Boolean).join(' ') : '';
+    const hash = hashInput(settings ? ['gemini-tts-v1', geminiTtsModel, settings.voice, text, style, sample] :
+      sample ? ['edge-sample-v1', muuse, rate, text] : ['edge-tts-muuse-v1', muuse, rate, text]);
+    const existing = this.db.db.prepare('SELECT asset,duration,provider,model,voice FROM voice_assets WHERE project=? AND hash=?')
+      .get(project, hash) as Asset | undefined;
+    if (!fresh && existing && this.fileIsAvailable(existing.asset)) {
+      return this.transaction(() => {
+        const result = save(existing);
+        if (settings) this.gemini?.noteSpeechCache(sample);
+        return result;
+      });
     }
 
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
@@ -108,26 +204,43 @@ export class VoiceService {
     const controller = new AbortController();
     this.job = { project, controller };
     const { signal } = controller;
-    const textFile = join(staging, 'narration.txt');
-    const raw = join(staging, 'raw.mp3');
+    const format = settings ? 'wav' : 'mp3';
+    const raw = join(staging, 'raw.' + format);
     let published: string | undefined;
     try {
-      writeFileSync(textFile, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      await this.audio.synthesize(textFile, raw, rate, signal);
+      if (settings) {
+        if (!this.gemini) throw new Error('Gemini TTS is unavailable.');
+        const bytes = await this.gemini.synthesizeSpeech(settings.voice, text, style, sample, signal);
+        signal.throwIfAborted();
+        writeFileSync(raw, bytes, { mode: 0o600, flag: 'wx' });
+      } else {
+        const textFile = join(staging, 'narration.txt');
+        writeFileSync(textFile, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        await this.audio.synthesize(textFile, raw, rate, signal);
+        rmSync(textFile);
+      }
       signal.throwIfAborted();
-      const duration = await this.audio.process(raw, join(staging, 'voice.wav'), join(staging, 'voice.mp3'), signal);
+      const duration = await this.audio.process(raw, join(staging, 'voice.wav'), join(staging, 'voice.mp3'), signal, format);
       signal.throwIfAborted();
-      if (!Number.isFinite(duration) || duration <= 0) throw new Error('The generated voiceover has no measurable duration.');
+      if (!Number.isFinite(duration) || duration <= 0 || (sample && (duration < 1 || duration > 25))) {
+        throw new Error(sample ? 'The short test returned an invalid duration (expected 1–25 seconds).' : 'The generated voiceover has no measurable duration.');
+      }
       this.assertAudioFile(join(staging, 'voice.wav'));
       this.assertAudioFile(join(staging, 'voice.mp3'));
-      if (approvedVersion(this.db, project)?.revision !== revision) throw new Error('The approved script changed during synthesis. Generate again from the new approval.');
-      rmSync(textFile);
       rmSync(raw);
       const asset = randomUUID();
       const destination = join(this.folder, asset);
       renameSync(staging, destination);
       published = destination;
-      return this.storeAsset(project, hash, asset, duration, revision, rate, existing, finish);
+      const file: Asset = { asset, duration, voice: settings?.voice ?? muuse,
+        provider: settings ? 'gemini' : 'edge', model: settings ? geminiTtsModel : null };
+      return this.transaction(() => {
+        if (existing) this.db.db.prepare('UPDATE voice_assets SET hash=? WHERE project=? AND hash=?')
+          .run('replaced-' + existing.asset, project, hash);
+        this.db.db.prepare('INSERT INTO voice_assets(project,hash,asset,duration,provider,model,voice) VALUES (?,?,?,?,?,?,?)')
+          .run(project, hash, asset, duration, file.provider, file.model, file.voice);
+        return save(file);
+      });
     } catch (error) {
       if (published) rmSync(published, { force: true, recursive: true });
       if (signal.aborted) throw new Error('Voice generation was cancelled. No new take was saved.');
@@ -159,24 +272,11 @@ export class VoiceService {
   approvedFile(project: string, id: string) {
     const row = this.row(project, id);
     if (row.status !== 'approved' || row.scriptRevision !== approvedVersion(this.db, project)?.revision) {
-      throw new Error('Approve the current Muuse narration.');
+      throw new Error('Approve the current narration.');
     }
     return this.validateFile(row.asset, 'wav');
   }
 
-  private storeAsset(project: string, hash: string, asset: string, duration: number, revision: number, rate: number,
-    previous?: Asset, finish?: (version: VoiceVersion) => void): VoiceVersion {
-    return this.transaction(() => {
-      if (previous) {
-        // Keep previous history and redirect the cache key to the replacement files.
-        this.db.db.prepare('UPDATE voice_assets SET hash=? WHERE project=? AND hash=?').run('replaced-' + previous.asset, project, hash);
-      }
-      this.db.db.prepare('INSERT INTO voice_assets VALUES (?,?,?,?)').run(project, hash, asset, duration);
-      const version = this.addVersion(project, revision, { asset, duration }, rate);
-      finish?.(version);
-      return version;
-    });
-  }
   private addVersion(project: string, scriptRevision: number, file: Asset, rate: number): VoiceVersion {
     const row: VersionRow = { ...file, id: randomUUID(), scriptRevision, rate, status: 'preview', created: Date.now() };
     this.db.db.prepare('INSERT INTO voice_versions VALUES (?,?,?,?,?,?,?)')
@@ -184,20 +284,20 @@ export class VoiceService {
     return this.version(row, scriptRevision);
   }
   private rows(project: string): VersionRow[] {
-    return this.db.db.prepare(`SELECT v.id,v.scriptRevision,v.rate,v.status,v.created,a.asset,a.duration
+    return this.db.db.prepare(`SELECT v.id,v.scriptRevision,v.rate,v.status,v.created,${assetColumns}
       FROM voice_versions v JOIN voice_assets a ON a.asset=v.asset WHERE v.project=? ORDER BY v.created DESC,v.rowid DESC LIMIT 50`)
       .all(project) as unknown as VersionRow[];
   }
   private row(project: string, id: string): VersionRow {
-    const row = this.db.db.prepare(`SELECT v.id,v.scriptRevision,v.rate,v.status,v.created,a.asset,a.duration
+    const row = this.db.db.prepare(`SELECT v.id,v.scriptRevision,v.rate,v.status,v.created,${assetColumns}
       FROM voice_versions v JOIN voice_assets a ON a.asset=v.asset WHERE v.project=? AND v.id=?`).get(project, id);
     if (!row) throw new Error('Voiceover version could not be found for this project.');
     return row as unknown as VersionRow;
   }
   private version(row: VersionRow, current?: number): VoiceVersion {
-    const { id, scriptRevision, rate, status, created, duration } = row;
+    const { id, scriptRevision, rate, status, created, duration, voice, provider, model } = row;
     return { id, scriptRevision, rate, status: scriptRevision !== current && status === 'approved' ? 'preview' : status,
-      created, duration, voice: muuse, outdated: scriptRevision !== current };
+      created, duration, voice, provider, model, outdated: scriptRevision !== current };
   }
   private assertDirectory(path: string): void {
     if (!lstatSync(path).isDirectory()) throw new Error('Voiceover storage must be a regular local directory.');

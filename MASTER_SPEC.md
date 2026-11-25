@@ -24,7 +24,7 @@ Generate original, natural Somali narration for a 60-second video beginning with
 
 ## Voice and footage
 
-Use only the Edge TTS voice `so-SO-MuuseNeural`. Support a pronunciation dictionary, supported pronunciation corrections, natural speaking speed, duration measurement, preview, scene-level regeneration, and automatic synchronization. Aim for natural Somali and accurate English technical terms. Verify pronunciation by testing before making accuracy claims. Mute source footage by default. Use no background music or automatic bottom subtitles.
+Use the Somali-capable Gemini TTS model in Strict Free Mode after a user approves a test. Keep Edge TTS `so-SO-MuuseNeural` as the manual fallback. Support a pronunciation dictionary, supported pronunciation corrections, natural speaking speed, duration measurement, preview, scene-level regeneration, and automatic synchronization. Aim for natural Somali and accurate English technical terms. Verify pronunciation by testing before making accuracy claims. Mute source footage by default. Use no background music or automatic bottom subtitles.
 
 Support web media discovery, browser automation, website screen recording, authorized downloads, local media import, metadata inspection, and AI-assisted selection. Use real moving footage when required. Record actual authorized website or application demos for tutorials and comparisons where technically feasible. Prefer official or authorized gameplay and trailers. Respect authentication, DRM, access controls, and download restrictions. Store source URLs, permission records, and attribution requirements. Inform the user when suitable footage is unavailable. Avoid unrelated replacements and fabricated demonstrations.
 

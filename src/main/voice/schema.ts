@@ -27,3 +27,35 @@ export function migrateVoice(db: DatabaseSync): void {
     COMMIT;
   `);
 }
+
+export function migrateGeminiVoice(db: DatabaseSync): void {
+  const columns = new Set(db.prepare('PRAGMA table_info(voice_assets)').all().map(({ name }) => name));
+  const alterations = [
+    ['provider', "TEXT NOT NULL DEFAULT 'edge' CHECK(provider IN ('edge','gemini'))"],
+    ['model', 'TEXT'],
+    ['voice', "TEXT NOT NULL DEFAULT 'so-SO-MuuseNeural'"],
+  ].filter(([name]) => !columns.has(name)).map(([name, type]) => `ALTER TABLE voice_assets ADD COLUMN ${name} ${type};`);
+  db.exec(`
+    BEGIN IMMEDIATE;
+    ${alterations.join('\n')}
+    CREATE TABLE IF NOT EXISTS voice_samples (
+      project TEXT NOT NULL REFERENCES projects(id),
+      provider TEXT NOT NULL CHECK(provider IN ('edge','gemini')),
+      asset TEXT NOT NULL REFERENCES voice_assets(asset),
+      settings TEXT, status TEXT NOT NULL CHECK(status IN ('preview','approved','rejected')),
+      PRIMARY KEY(project,provider)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS preferred_gemini_voice (
+      project TEXT PRIMARY KEY REFERENCES projects(id), settings TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS media_plan_history (
+      project TEXT NOT NULL REFERENCES projects(id), voice TEXT NOT NULL REFERENCES voice_versions(id), payload TEXT NOT NULL,
+      PRIMARY KEY(project,voice)
+    ) STRICT;
+    UPDATE memories SET text='Use approved Gemini TTS settings or Edge Muuse Neural for Somali narration.'
+      WHERE id='seed-muuse' AND approved=0 AND updated=0
+      AND text='Use only Edge TTS so-SO-MuuseNeural for narration.';
+    PRAGMA user_version = 10;
+    COMMIT;
+  `);
+}

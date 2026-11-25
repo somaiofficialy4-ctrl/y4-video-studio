@@ -36,7 +36,7 @@ export class AiData {
       COMMIT;`);
   }
   block(until: number): void {
-    this.db.prepare('UPDATE ai_config SET blockedUntil=? WHERE id=1').run(until);
+    this.db.prepare('UPDATE ai_config SET blockedUntil=MAX(blockedUntil,?) WHERE id=1').run(until);
   }
 
   conversations(): Conversation[] {
@@ -117,10 +117,13 @@ export class AiData {
       COUNT(*) FILTER (WHERE status='failed') AS failures,
       COUNT(*) FILTER (WHERE status='stopped') AS stopped,
       COUNT(*) FILTER (WHERE status='cached') AS cacheHits,
+      COUNT(*) FILTER (WHERE kind IN ('tts-test','tts-narration') AND status!='cached') AS ttsRequests,
+      COUNT(*) FILTER (WHERE kind IN ('tts-test','tts-narration') AND status='cached') AS ttsCacheHits,
       SUM(input) AS input, SUM(output) AS output, SUM(providerCached) AS providerCached
-      FROM ai_usage WHERE started>=?`).get(utcStart(now)) as unknown as Omit<Usage, 'history'>;
+      FROM ai_usage WHERE started>=?`).get(utcStart(now)) as unknown as Omit<Usage, 'history' | 'dailyLimit' | 'minuteLimit' | 'blockedUntil'>;
     const history = this.db.prepare('SELECT * FROM ai_usage ORDER BY id DESC LIMIT 100').all() as unknown as UsageRow[];
-    return { ...total, history };
+    const { dailyLimit, minuteLimit, blockedUntil } = this.config();
+    return { ...total, history, dailyLimit, minuteLimit, blockedUntil };
   }
 
   cached(hash: string, now: number): string | undefined {

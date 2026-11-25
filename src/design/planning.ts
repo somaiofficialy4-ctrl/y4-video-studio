@@ -62,7 +62,7 @@ export function sequenceStoryboard(media: MediaState) {
   const issues: string[] = [];
   const narrationSeconds = media.voiceDuration ?? 0;
   const narrationFrames = frame(narrationSeconds);
-  if (!media.voice) issues.push('Approve the current Muuse narration.');
+  if (!media.voice) issues.push('Approve the current narration.');
   else if (narrationSeconds < outroStart / fps || narrationSeconds > totalFrames / fps) {
     issues.push(`Approved narration is ${narrationSeconds.toFixed(2)} s. Use a take between 58 and 60 s to fit the two-second branded outro without padding or cutting narration.`);
   }

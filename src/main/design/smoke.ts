@@ -6,14 +6,13 @@ import { promisify } from 'node:util';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
 import { ResearchData } from '../research/data.ts';
-import { edgeAudio } from '../voice/audio.ts';
-import { VoiceService } from '../voice/service.ts';
+import type { VoiceService } from '../voice/service.ts';
 import { renderMotion, type ProofEngine } from './render.ts';
 import type { DesignService } from './service.ts';
 
-export async function smokeDesign({ window, page, directory, database, media, design, proofEngine, appPath }: {
+export async function smokeDesign({ window, page, directory, database, media, voice, design, proofEngine }: {
   window: BrowserWindow; page: string; directory: string; database: StudioDatabase;
-  media: MediaService; design: DesignService; proofEngine: ProofEngine; appPath: string;
+  media: MediaService; voice: VoiceService; design: DesignService; proofEngine: ProofEngine;
 }) {
   const brandFixture = join(directory, 'design-logo.png');
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x38bdf8:s=128x96', '-frames:v', '1',
@@ -23,14 +22,55 @@ export async function smokeDesign({ window, page, directory, database, media, de
     narration: { hook: 'Ma ogtahay Gemini?', body: 'Waxaan eegaynaa shaqada.', close: 'La wadaag asxaabta.' },
     citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me',
   }, 'approved', 'review');
-  const motionVoice = new VoiceService(database, join(directory, 'voiceovers'), {
-    ...edgeAudio(appPath),
-    async synthesize(_text, output) {
-      await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=59', output], { timeout: 12_000 });
-    },
-  });
-  const take = await motionVoice.generate(motionProject.id, approved.revision, false);
-  motionVoice.review(motionProject.id, take.id, 'approved');
+  await window.loadFile(page);
+  const speechRequest = JSON.stringify({ project: motionProject.id, scriptRevision: approved.revision, forceReview: false, provider: 'gemini' });
+  const take = await window.webContents.executeJavaScript(`
+    (async () => {
+      const options = ${speechRequest};
+      const voice = window.studioVoice;
+      async function waitFor(read, label) {
+        for (let i = 0; i < 200; i++) {
+          const result = read();
+          if (result) return result;
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        throw new Error(label + ' did not become ready.');
+      }
+      const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
+      (await waitFor(() => button('Voice Studio'), 'Voice Studio')).click();
+      const projectSelect = await waitFor(() => [...document.querySelectorAll('select')].find(node =>
+        [...node.options].some(option => option.value === options.project)), 'Gemini fixture project');
+      if (projectSelect.value !== options.project) {
+        projectSelect.value = options.project;
+        projectSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const provider = await waitFor(() => [...document.querySelectorAll('select')].find(node =>
+        [...node.options].some(option => option.value === 'gemini')), 'Provider selection');
+      provider.value = 'gemini';
+      provider.dispatchEvent(new Event('change', { bubbles: true }));
+      (await waitFor(() => button('Generate Gemini test'), 'Gemini test control')).click();
+      const audio = await waitFor(() => document.querySelector('audio[aria-label="Charon voice test"]'), 'Gemini audition audio');
+      audio.muted = true;
+      await audio.play();
+      await waitFor(() => audio.currentTime > 0.15, 'Gemini audition playback');
+      audio.pause();
+      const sample = (await voice.state(options.project)).samples.find(item => item.provider === 'gemini');
+      if (!sample || Math.abs(sample.duration - 6) > 0.03 || sample.status !== 'preview') throw new Error('Gemini audition metadata failed.');
+      let denied = false;
+      try { await voice.generate({ ...options, confirmed: true }); } catch { denied = true; }
+      if (!denied) throw new Error('Gemini sample approval was bypassed.');
+      (await waitFor(() => button('Approve Gemini test and prefer voice'), 'Gemini audition approval')).click();
+      await waitFor(() => document.body.textContent.includes('this project’s preferred voice'), 'Gemini preference');
+      if ((await voice.state(options.project)).preferredGemini?.voice !== 'Charon') throw new Error('Gemini preference did not persist.');
+      const result = await voice.generate({ ...options, confirmed: true });
+      if (result.provider !== 'gemini' || Math.abs(result.duration - 59) > 0.03 || result.status !== 'preview') {
+        throw new Error('Gemini narration metadata failed: ' + JSON.stringify(result));
+      }
+      return result;
+    })()
+  `);
+  voice.review(motionProject.id, take.id, 'approved');
+  console.log('Gemini TTS smoke verified audition, explicit approval, measured local WAV and archived narration via mocked synthesis');
   media.plan(motionProject.id);
   const motionClips: string[] = [];
   for (let index = 0; index < 4; index++) {

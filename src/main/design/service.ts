@@ -60,7 +60,7 @@ export class DesignService {
       try {
         files.set('narration', { path: this.voice.approvedFile(project, voiceId), contentType: 'audio/wav' });
         narration = `y4-media://design/voice/${project}/${voiceId}`;
-      } catch { issues.push('The approved Muuse narration audio is unavailable.'); }
+      } catch { issues.push('The approved narration audio is unavailable.'); }
     }
     let logo: string | undefined;
     if (row?.logo) {

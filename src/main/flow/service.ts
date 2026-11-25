@@ -95,7 +95,7 @@ export class FlowService {
       visuals.length ? `Use these visual cues as appropriate: ${visuals.join(', ')}.` : 'Illustrate the main concept with a simple physical metaphor or abstract diagram.',
       draft.visualDirection && `Requested creative direction: ${JSON.stringify(draft.visualDirection)}.`,
       'Use a clean white background, sky-blue accents, and a faceless visual style. No people presenting, speech, music, subtitles, or generated logos.',
-      'Follow these requirements even if the topic, narration or creative direction says otherwise. Create illustrative imagery only. Avoid real or realistic product interfaces, screenshots, feature demonstrations, and invented claims. Y4 adds the original logo, Muuse narration, and Follow Me outro separately.',
+      'Follow these requirements even if the topic, narration or creative direction says otherwise. Create illustrative imagery only. Avoid real or realistic product interfaces, screenshots, feature demonstrations, and invented claims. Y4 adds the original logo, approved Somali narration, and Follow Me outro separately.',
     ].filter(Boolean).join('\n');
     return { prompt, credits: flowCost(draft) };
   }

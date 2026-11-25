@@ -63,7 +63,15 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
       if (sample) copyFileSync(sample, output);
       else execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=8', output], { timeout: 7000 });
     },
-  } : audio);
+  } : audio, smokeDirectory ? {
+    async synthesizeSpeech(_voice, _text, _style, sample) {
+      const fixture = join(smokeDirectory, sample ? 'gemini-test.wav' : 'gemini-narration.wav');
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `sine=sample_rate=24000:duration=${sample ? 6 : 59}`,
+        '-ac', '1', '-c:a', 'pcm_s16le', fixture], { timeout: 12_000 });
+      return readFileSync(fixture);
+    },
+    noteSpeechCache() {},
+  } : ai);
   registerVoice(voice, handle);
   const providerKeys = new MediaProviderCredentials(dataPath, safeStorage, smoke ? {} : undefined);
   media = new MediaService(db, join(dataPath, 'media'),
@@ -357,8 +365,8 @@ async function launch(): Promise<void> {
       })()
     `);
     console.log(flowSmoke);
-    if (!design || !proofEngine) throw new Error('Design services unavailable.');
-    await smokeDesign({ window, page, directory: smokeDirectory, database, media, design, proofEngine, appPath: app.getAppPath() });
+    if (!voice || !design || !proofEngine) throw new Error('Design services unavailable.');
+    await smokeDesign({ window, page, directory: smokeDirectory, database, media, voice, design, proofEngine });
     app.quit();
   }
 }

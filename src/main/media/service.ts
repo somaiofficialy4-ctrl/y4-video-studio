@@ -72,9 +72,10 @@ export class MediaService {
     return { script, voice: voice.id, duration: voice.duration };
   }
   private savedPlan(project: string, voice: string | undefined): SavedScene[] | null {
-    const plan = this.db.db.prepare('SELECT payload,voice FROM media_plans WHERE project=?').get(project);
-    return plan?.voice === voice && typeof plan?.payload === 'string'
-      ? JSON.parse(plan.payload) as SavedScene[] : null;
+    if (!voice) return null;
+    const plan = this.db.db.prepare('SELECT payload FROM media_plans WHERE project=? AND voice=?').get(project, voice) ??
+      this.db.db.prepare('SELECT payload FROM media_plan_history WHERE project=? AND voice=?').get(project, voice);
+    return typeof plan?.payload === 'string' ? JSON.parse(plan.payload) as SavedScene[] : null;
   }
 
   private atomic<T>(write: () => T): T {
@@ -90,6 +91,8 @@ export class MediaService {
   }
 
   private savePlan(project: string, voice: string, scenes: SavedScene[]) {
+    this.db.db.prepare(`INSERT INTO media_plan_history SELECT project,voice,payload FROM media_plans WHERE project=? AND voice<>?
+      ON CONFLICT(project,voice) DO UPDATE SET payload=excluded.payload`).run(project, voice);
     this.db.db.prepare(`INSERT INTO media_plans VALUES (?,?,?) ON CONFLICT(project)
       DO UPDATE SET voice=excluded.voice,payload=excluded.payload`).run(project, voice, JSON.stringify(scenes));
   }

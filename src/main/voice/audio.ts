@@ -8,7 +8,7 @@ import type { VoiceCheck } from '../../voice-contracts.ts';
 const exec = promisify(execFile);
 export interface VoiceAudio {
   synthesize(input: string, output: string, rate: number, signal: AbortSignal): Promise<void>;
-  process(raw: string, wav: string, mp3: string, signal: AbortSignal): Promise<number>;
+  process(raw: string, wav: string, mp3: string, signal: AbortSignal, format?: 'mp3' | 'wav'): Promise<number>;
   check(): Promise<VoiceCheck>;
 }
 
@@ -56,10 +56,10 @@ export function edgeAudio(appPath: string): VoiceAudio {
         throw edgeFailure(error);
       }
     },
-    async process(raw, wav, mp3, signal) {
+    async process(raw, wav, mp3, signal, format = 'mp3') {
       try {
         const options = ['-nostdin', '-v', 'error', '-n', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'file,pipe'];
-        await command('ffmpeg', [...options, '-f', 'mp3', '-i', raw, '-map', '0:a:0', '-vn', '-af',
+        await command('ffmpeg', [...options, '-f', format, '-i', raw, '-map', '0:a:0', '-vn', '-af',
           'loudnorm=I=-16:TP=-2.5:LRA=11,alimiter=limit=0.84:level=disabled:latency=1',
           '-map_metadata', '-1', '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', wav], 45_000, signal);
         await command('ffmpeg', [...options, '-f', 'wav', '-i', wav, '-map', '0:a:0', '-map_metadata', '-1',

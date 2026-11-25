@@ -66,7 +66,7 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
     });
   const brand = join(dir, 'brand');
   const design = new DesignService(db, media, voice, brand);
-  assert.match(design.state(project).issues.join(' '), /Muuse.*original Y4/);
+  assert.match(design.state(project).issues.join(' '), /current narration.*original Y4/);
   assert.throws(() => design.approve(project, 0), /Approve a script/);
   const script = new ResearchData(db.db).addVersion(project, 0, {
     narration: { hook: 'Ma ogtahay Gemini?', body: 'Waxaan eegaynaa shaqada.', close: 'La wadaag asxaabta.' },

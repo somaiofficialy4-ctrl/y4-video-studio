@@ -42,7 +42,7 @@ export interface Memory extends MemoryDraft { id: string }
 export interface UsageRow {
   id: number;
   started: number;
-  kind: 'chat' | 'connection' | 'analysis' | 'script';
+  kind: 'chat' | 'connection' | 'analysis' | 'script' | 'tts-test' | 'tts-narration';
   model: string | null;
   status: 'pending' | 'success' | 'failed' | 'stopped' | 'cached';
   input: number | null;
@@ -61,6 +61,11 @@ export interface Usage {
   output: number | null;
   providerCached: number | null;
   history: UsageRow[];
+  dailyLimit: number;
+  minuteLimit: number;
+  blockedUntil: number;
+  ttsRequests: number;
+  ttsCacheHits: number;
 }
 
 export interface AiApi {

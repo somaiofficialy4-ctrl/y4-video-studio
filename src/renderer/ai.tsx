@@ -424,7 +424,7 @@ export function UsagePage() {
   return <section className="card panel">
     <div className="panel-heading"><h2>Today’s usage (UTC)</h2><button className="secondary" disabled={busy}
       onClick={() => void run(async () => setUsage(await api.usage()))}>Refresh</button></div>
-    <p className="muted">Request counts are measured by this studio. Token totals come from responses that include usage metadata. Gemini remaining quota and reset time are unavailable here.</p>
+    <p className="muted">Request counts are measured by this studio. Token totals come from responses that include usage metadata. Google resets daily model quotas at midnight Pacific time. Project-specific requests, token limits, and remaining Gemini TTS quota are available in Google AI Studio and unknown here.</p>
     <ErrorText text={error} />
     {!usage && !error && <p className="muted">Loading usage…</p>}
     {usage && <>
@@ -433,6 +433,9 @@ export function UsagePage() {
         <dt>Failed</dt><dd>{usage.failures}</dd><dt>Stopped</dt><dd>{usage.stopped}</dd><dt>Local cache hits</dt><dd>{usage.cacheHits}</dd>
         <dt>Input tokens</dt><dd>{metric(usage.input)}</dd><dt>Output tokens</dt><dd>{metric(usage.output)}</dd>
         <dt>Provider cached tokens</dt><dd>{metric(usage.providerCached)}</dd>
+        <dt>Shared local limits</dt><dd>{usage.dailyLimit}/UTC day · {usage.minuteLimit}/rolling minute</dd>
+        {usage.blockedUntil > Date.now() && <><dt>Local cooldown until</dt><dd>{new Date(usage.blockedUntil).toLocaleString()}</dd></>}
+        <dt>Gemini TTS attempts</dt><dd>{usage.ttsRequests}</dd><dt>Gemini TTS local cache hits</dt><dd>{usage.ttsCacheHits}</dd>
       </dl>
       <h3>Recent requests</h3>
       {usage.history.length === 0 ? <p className="muted">No requests recorded.</p> :
@@ -441,7 +444,8 @@ export function UsagePage() {
           <tbody>{usage.history.map((row) => <tr key={row.id}>
             <td>{new Date(row.started).toISOString().replace('T', ' ').slice(0, 19)}</td>
             <td>{row.kind === 'analysis' ? 'Research analysis' : row.kind === 'script' ? 'Script draft'
-              : row.kind === 'connection' ? 'Connection test' : 'Chat'}{row.model && <small>{row.model}</small>}</td>
+              : row.kind === 'connection' ? 'Connection test' : row.kind === 'tts-test' ? 'Gemini TTS test'
+                : row.kind === 'tts-narration' ? 'Gemini TTS narration' : 'Chat'}{row.model && <small>{row.model}</small>}</td>
             <td>{row.status}{row.error && <small>{row.error}</small>}{row.diagnostic && <small>{row.diagnostic}</small>}</td>
             <td>{metric(row.input)}</td><td>{metric(row.output)}</td><td>{metric(row.providerCached)}</td>
           </tr>)}</tbody>
