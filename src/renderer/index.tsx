@@ -1,6 +1,5 @@
-import { DraftWarning } from './draft-preview.tsx';
 import { ContentPage, type ContentResearch, type ContentStep } from './content.tsx';
-import { PreviewPage } from './preview.tsx';
+import { ExportReadiness, PreviewPage } from './preview.tsx';
 import { TimelinePage } from './timeline.tsx';
 import { DesignPage } from './design.tsx';
 import { useEffect, useState } from 'react';
@@ -183,7 +182,7 @@ function App() {
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
       {page === 'System Health' && <SystemHealth />}
-      {page === 'Export Center' && productionProject && <DraftWarning project={productionProject} />}
+      {page === 'Export Center' && <ExportReadiness projects={projects ?? []} initialProject={productionProject} />}
       {!available.has(page) && <section className="card panel"><h2>Planned feature</h2>
         <p className="muted">{page} will become available in a later phase.</p></section>}
     </main>

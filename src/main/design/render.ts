@@ -12,6 +12,7 @@ import { makeCancelSignal, openBrowser, renderMedia, selectComposition } from '@
 import type { CancelSignal, ChromiumOptions } from '@remotion/renderer';
 import type { DesignCompositionProps } from '../../design/composition.tsx';
 import { dimensions, fps, outroStart, totalFrames, type DesignState, type Format } from '../../design/contracts.ts';
+import { narrationTimingIssue, productionCoverageIssue } from '../../design/timing.ts';
 import { mediaResponse, type LocalMedia } from './files.ts';
 
 const exec = promisify(execFile);
@@ -89,7 +90,16 @@ type RenderRequest = {
 let activeRender = false;
 export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile }: RenderRequest) {
   if (activeRender) throw new Error('Wait for the current local render to complete.');
-  if (state.approval !== 'approved' || state.issues.length) throw new Error('Approve the current, complete design before rendering.');
+  if (state.issues.length) throw new Error(state.issues[0]);
+  if (state.approval !== 'approved' || state.draftPreview) throw new Error('Approve the current, complete design before rendering.');
+  if (profile === 'production') {
+    const issue = narrationTimingIssue(state.narrationSeconds) ??
+      productionCoverageIssue(state.narrationSeconds!, state.manifest.scenes);
+    if (issue) throw new Error(issue);
+    if (state.manifest.scenes.some((scene) => scene.clips.some((clip) => !files.has(clip.id)))) {
+      throw new Error('Restore the missing approved footage before exporting.');
+    }
+  }
   activeRender = true;
   const proof = profile !== 'production';
   const from = profile === 'outro-proof' ? outroStart : 0;

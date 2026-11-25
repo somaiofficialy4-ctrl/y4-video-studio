@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import type { BrowserWindow } from 'electron';
 import { execFile, execFileSync } from 'node:child_process';
 import { makeCancelSignal } from '@remotion/renderer';
@@ -282,6 +283,19 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     verifyMotion(path, format === 'landscape' ? 768 : 432, format === 'landscape' ? 432 : 768, 3);
   }
   const { state, files, revalidate } = design.productionInputs(motionProject.id, Number(motionSmoke));
+  const checkExport = (candidate: typeof state) => renderMotion({
+    bundlePath: join(dirname(page), 'motion'), state: candidate, files, format: 'landscape',
+    outputLocation: join(directory, 'invalid-production.mp4'), cancelSignal: makeCancelSignal().cancelSignal, profile: 'production',
+  });
+  for (const narrationSeconds of [38.6, 63]) {
+    await assert.rejects(() => checkExport({ ...state, narrationSeconds }), /approve a 58–60 second take/);
+  }
+  const [firstScene, ...rest] = state.manifest.scenes;
+  await assert.rejects(() => checkExport({
+    ...state, manifest: { ...state.manifest, scenes: [{ ...firstScene, clips: [] }, ...rest] },
+  }), /continuous approved moving footage/);
+  await assert.rejects(() => checkExport({ ...state, draftPreview: true }), /Approve the current, complete design/);
+
   const outroProof = join(directory, 'motion-outro.mp4');
   const outroJob = makeCancelSignal();
   const outroTimeout = setTimeout(outroJob.cancel, 120_000);

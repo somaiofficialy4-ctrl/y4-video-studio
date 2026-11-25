@@ -56,6 +56,8 @@ export interface DesignManifest {
 }
 export interface DesignState {
   draftPreview?: boolean;
+  preview: import('./timing.ts').PreviewTiming;
+  narrationSeconds: number | null;
   settings: DesignSettings;
   recommendation: Template;
   reason: string;

@@ -1,6 +1,8 @@
 import type { Project } from '../contracts.ts';
 import type { MediaScene, MediaState, MediaAsset } from '../media-contracts.ts';
-import { fps, outroStart, totalFrames, type DesignScene, type DesignClip, type Template } from './contracts.ts';
+import { fps, type DesignScene, type DesignClip, type Template } from './contracts.ts';
+
+import { narrationTimingIssue } from './timing.ts';
 
 export function recommend(project: Pick<Project, 'category' | 'title' | 'notes'>, narration: string, assets: MediaAsset[]) {
   const topic = `${project.title} ${project.notes} ${narration}`;
@@ -38,7 +40,7 @@ const durationLabel = (frames: number) => (frames / fps).toFixed(2);
 function sequenceScene(scene: MediaScene, assets: Map<string, MediaAsset>, issues: string[]): DesignScene {
   let cursor = scene.start;
   const from = frame(scene.start);
-  const end = Math.min(totalFrames, frame(scene.end));
+  const end = frame(scene.end);
   if (scene.branding) return { index: scene.index, from, frames: Math.max(0, end - from), clips: [], branding: true };
   const clips: DesignClip[] = [];
   for (const clip of scene.clips) {
@@ -64,12 +66,18 @@ export function sequenceStoryboard(media: MediaState) {
   const narrationSeconds = media.voiceDuration ?? 0;
   const narrationFrames = frame(narrationSeconds);
   if (!media.voice) issues.push('Approve the current narration.');
-  else if (narrationSeconds < outroStart / fps || narrationSeconds > totalFrames / fps) {
-    issues.push(`Approved narration is ${narrationSeconds.toFixed(2)} s. Use a take between 58 and 60 s to fit the two-second branded outro without padding or cutting narration.`);
+  else {
+    const issue = narrationTimingIssue(media.voiceDuration);
+    if (issue) issues.push(issue);
   }
   if (media.voice && !media.scenes.length) issues.push('Plan and assign moving footage in Storyboard.');
   const approved = new Set(media.assignable);
   const assets = new Map(media.assets.filter((asset) => asset.status === 'approved' && approved.has(asset.id)).map((asset) => [asset.id, asset]));
   const scenes = media.scenes.map((scene) => sequenceScene(scene, assets, issues));
+  if (scenes.length && (scenes.some((scene, index) =>
+    scene.frames < 1 || scene.from !== (index ? scenes[index - 1].from + scenes[index - 1].frames : 0)) ||
+    scenes.at(-1)!.from + scenes.at(-1)!.frames !== narrationFrames)) {
+    issues.push('Replan the Storyboard so consecutive scenes cover the full approved narration.');
+  }
   return { scenes, issues, narrationFrames, assets: [...assets.values()] };
 }

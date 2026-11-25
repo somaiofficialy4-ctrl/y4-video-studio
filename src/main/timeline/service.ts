@@ -7,6 +7,7 @@ import { sceneKey } from '../media/plan.ts';
 import { workingVersion } from '../content/preview.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { provenance, sequenceStoryboard } from '../../design/planning.ts';
+import { previewTiming } from '../../design/timing.ts';
 import { totalFrames } from '../../design/contracts.ts';
 import { isBrandingScene, projectTimeline, reviewTimeline, sourceFrames, toFrame } from '../../timeline/planning.ts';
 import type { TimelineContent, TimelineEdit, TimelineState } from '../../timeline/contracts.ts';
@@ -63,6 +64,7 @@ export class TimelineService {
     const content = saved?.content ?? null;
     const assets = this.previewAssets(project, media, content);
     const issues = content ? reviewTimeline(content, assets, media.voice, script, media.voiceDuration) : [];
+    const previewScenes = content ? projectTimeline(content, assets) : sequenceStoryboard(media).scenes;
     let narrationUrl: string | null = null;
     if (content && !issues.some(({ code }) => code === 'source')) {
       try {
@@ -71,7 +73,8 @@ export class TimelineService {
       } catch { issues.push({ code: 'narration', message: 'The approved narration audio is unavailable.' }); }
     }
     return {
-      version: head?.version ?? null, epoch: head?.epoch ?? 0, content, issues,
+      version: head?.version ?? null, epoch: head?.epoch ?? 0, content, issues, previewScenes,
+      preview: previewTiming(media.voiceDuration, previewScenes),
       canUndo: saved?.parent != null, canRedo: !!head && (JSON.parse(head.redo) as number[]).length > 0,
       canImport: !!script && !!media.voice && media.scenes.length > 0,
       storyboardChanged: !!content && storyboardDigest(media) !== content.source.storyboard,

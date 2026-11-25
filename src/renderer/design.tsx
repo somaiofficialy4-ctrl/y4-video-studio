@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Player, type PlayerRef } from '@remotion/player';
 import type { Project } from '../contracts.ts';
 import { DesignComposition, type DesignCompositionProps } from '../design/composition.tsx';
-import { defaultDesign, dimensions, fps, outroStart, templates, totalFrames, type DesignApi, type DesignSettings,
+import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignSettings,
   type DesignState, type Format, type Template } from '../design/contracts.ts';
 import { layouts } from '../design/visuals.ts';
 
@@ -29,19 +29,20 @@ function GalleryTile({ template }: { template: Template }) {
 export function DesignPlayer({ state, settings, format }: { state: DesignState; settings: DesignSettings; format: Format }) {
   const player = useRef<PlayerRef>(null);
   const inputProps: DesignCompositionProps = useMemo(() => ({
-    manifest: state.manifest, settings, format,
+    manifest: state.manifest, preview: state.preview, settings, format,
     template: settings.template === 'automatic' ? state.recommendation : settings.template,
   }), [state, settings, format]);
   const size = dimensions[format];
   return <>
     <div className={`design-screen ${format}`}>
-      <Player ref={player} component={DesignComposition} inputProps={inputProps} durationInFrames={totalFrames}
+      <Player ref={player} component={DesignComposition} inputProps={inputProps} durationInFrames={state.preview.frames}
         compositionWidth={size.width} compositionHeight={size.height} fps={fps} controls numberOfSharedAudioTags={0} acknowledgeRemotionLicense
         style={{ width: '100%' }} renderLoading={() => <p>Loading composition…</p>} />
     </div>
+    <p className="muted">{size.width} × {size.height} · {fps} FPS · {(state.preview.frames / fps).toFixed(2)} s preview · Outro at {(state.preview.outroFrom / fps).toFixed(2)} s</p>
     <div className="actions">
       <button className="secondary" onClick={() => player.current?.seekTo(0)}>Opening</button>
-      <button className="secondary" onClick={() => player.current?.seekTo(outroStart + fps)}>Outro</button>
+      <button className="secondary" onClick={() => player.current?.seekTo(state.preview.outroFrom)}>Outro</button>
     </div>
   </>;
 }
@@ -122,7 +123,6 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
           </select></label>
         </div>
         <DesignPlayer key={format} state={state} settings={settings} format={format} />
-        <p className="muted">{dimensions[format].width} × {dimensions[format].height} · 30 FPS · 60 seconds</p>
         <div className="actions"><button className="secondary" disabled={busy || dirty || state.approval !== 'approved'}
           onClick={() => void run(async () => {
             const result = await api.renderProof({ ...revision, format });

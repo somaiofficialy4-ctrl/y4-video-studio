@@ -2,7 +2,7 @@ import { isBrandingScene } from '../timeline/planning.ts';
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Project } from '../contracts.ts';
-import { fps, outroStart, totalFrames, type Format } from '../design/contracts.ts';
+import { fps, totalFrames, type Format } from '../design/contracts.ts';
 import type { TimelineApi, TimelineEdit, TimelineState } from '../timeline/contracts.ts';
 
 declare global {
@@ -12,9 +12,6 @@ declare global {
 const seconds = (frames: number) => (frames / fps).toFixed(2);
 const errorText = (error: unknown) => String(error instanceof Error ? error.message : error)
   .replace(/^Error invoking remote method '[^']+': Error: /, '');
-const segment = (from: number, frames: number) => ({
-  left: `${from / totalFrames * 100}%`, width: `${frames / totalFrames * 100}%`,
-});
 
 export function TimelinePage({ projects, initialProject, openDesign, openStoryboard }: {
   projects: Project[]; initialProject: string; openDesign: (id: string) => void; openStoryboard: (id: string) => void;
@@ -65,8 +62,15 @@ function Editor({ project }: { project: string }) {
     } finally { setBusy(false); }
   }
 
+  const previewFrames = state?.preview.frames ?? totalFrames;
+  const outroFrom = state?.preview.outroFrom ?? 0;
+  const position = Math.min(playhead, previewFrames - 1);
+  const segment = (from: number, frames: number) => ({
+    left: `${from / previewFrames * 100}%`, width: `${frames / previewFrames * 100}%`,
+  });
+
   function seek(frame: number) {
-    const next = Math.max(0, Math.min(totalFrames - 1, frame));
+    const next = Math.max(0, Math.min(previewFrames - 1, frame));
     setPlayhead(next);
     if (audio.current && Number.isFinite(audio.current.duration)) {
       audio.current.currentTime = Math.min(next / fps, audio.current.duration);
@@ -76,15 +80,13 @@ function Editor({ project }: { project: string }) {
   const content = state?.content;
   const scene = content?.scenes.find(({ index }) => index === sceneIndex) ?? content?.scenes[0];
   const clip = scene?.clips.find(({ id }) => id === clipId);
-  const current = playhead < outroStart ? content?.scenes.find(({ from, frames }) =>
-    from <= playhead && playhead < from + frames) : undefined;
-  const branded = !!content && !!current && isBrandingScene(content, current.index);
-  const visible = branded ? undefined : current?.clips.find(({ from, frames, asset }) => from <= playhead && playhead < from + frames &&
-    state?.assets.some(({ id }) => id === asset));
-  const videoTime = visible ? (visible.trim + playhead - visible.from) / fps : 0;
+  const current = position < outroFrom ? state?.previewScenes.find(({ from, frames }) =>
+    from <= position && position < from + frames) : undefined;
+  const visible = current?.clips.find(({ from, frames }) => from <= position && position < from + frames);
+  const videoTime = visible ? (visible.trim + position - visible.from) / fps : 0;
   useEffect(() => {
     if (video.current?.readyState && Math.abs(video.current.currentTime - videoTime) > 0.025) video.current.currentTime = videoTime;
-  }, [videoTime, visible?.asset]);
+  }, [videoTime, visible?.id]);
 
   function timing(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -103,6 +105,7 @@ function Editor({ project }: { project: string }) {
         <button className="secondary" disabled={!state?.canRedo || busy} onClick={() => void change('redo')}>Redo</button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {state && <p className="muted">{seconds(previewFrames)} s preview · Outro at {seconds(outroFrom)} s</p>}
       {state && !content && <p className="muted">Approve narration and plan scenes in Storyboard before importing.</p>}
       {state?.storyboardChanged && <p className="muted">Storyboard assignments or scene timing changed. Reimport to use the current Storyboard.</p>}
       {!!state?.history.length && <details><summary>Revision history</summary><ol>
@@ -111,11 +114,11 @@ function Editor({ project }: { project: string }) {
     </section>
     {content && state && scene && <>
       <section className="card panel">
-        <div className="panel-heading"><h2>Track timing</h2><span>{seconds(playhead)} s · frame {playhead} of {totalFrames - 1}</span></div>
-        <label>Timeline playhead <input aria-label="Timeline playhead" type="range" min="0" max={totalFrames - 1}
-          value={playhead} onChange={(event) => seek(event.target.valueAsNumber)} /></label>
+        <div className="panel-heading"><h2>Track timing</h2><span>{seconds(position)} s · frame {position} of {previewFrames - 1}</span></div>
+        <label>Timeline playhead <input aria-label="Timeline playhead" type="range" min="0" max={previewFrames - 1}
+          value={position} onChange={(event) => seek(event.target.valueAsNumber)} /></label>
         <div className="timeline-tracks">
-          <div className="timeline-marker-column" aria-hidden="true"><span style={{ left: segment(playhead, 0).left }} /></div>
+          <div className="timeline-marker-column" aria-hidden="true"><span style={{ left: segment(position, 0).left }} /></div>
           <b>Narration</b><div className="timeline-lane"><span className="timeline-segment" style={segment(0, content.narrationFrames)}>Approved take</span></div>
           <b>Video footage</b><div className="timeline-lane">{content.scenes.flatMap((item) => item.clips.map((part, index) =>
             <button key={part.id} type="button" className="timeline-segment" style={segment(part.from, part.frames)}
@@ -127,9 +130,9 @@ function Editor({ project }: { project: string }) {
             className="timeline-segment" style={segment(item.from, item.frames)} aria-pressed={item.index === scene.index}
             onClick={() => { setSceneIndex(item.index); setClipId(''); seek(item.from); }}>{item.motion ? 'Scene ' : 'Off · '}{item.index + 1}</button>)}</div>
           <b>Branding and outro</b><div className="timeline-lane">
-            <span className="timeline-segment" style={segment(0, outroStart)}>Y4 branding</span>
-            <button className="timeline-segment" title="Follow Me" style={segment(outroStart, totalFrames - outroStart)}
-              onClick={() => seek(outroStart)} aria-label="Seek to Follow Me outro">↗</button>
+            <span className="timeline-segment" style={segment(0, outroFrom)}>Y4 branding</span>
+            <button className="timeline-segment" title="Follow Me" style={segment(outroFrom, previewFrames - outroFrom)}
+              onClick={() => seek(outroFrom)} aria-label="Seek to Follow Me outro">↗</button>
           </div>
         </div>
         {state.issues.length ? <ul aria-label="Timeline issues">{state.issues.map(({ code, message }, index) =>
@@ -145,18 +148,18 @@ function Editor({ project }: { project: string }) {
           <div className={`timeline-preview ${format}`}>
             {visible ? <video ref={video} muted preload="metadata" onLoadedMetadata={(event) => { event.currentTarget.currentTime = videoTime; }}
               style={{ objectFit: visible.framing[format] }}
-              src={`y4-media://design/clip/${project}/${visible.asset}`} />
-              : <p>{playhead >= outroStart || branded ? 'Follow Me'  : 'No moving footage at the playhead'}</p>}
+              src={`y4-media://design/clip/${project}/${visible.id}`} />
+              : <p>{position >= outroFrom ? 'Follow Me'  : 'No moving footage at the playhead'}</p>}
           </div>
-          {visible && <p>{state.assets.find(({ id }) => id === visible.asset)?.generated ? 'AI-generated illustration' : 'Approved moving footage'}</p>}
+          {visible && <p>{state.assets.find(({ id }) => id === visible.id)?.generated ? 'AI-generated illustration' : 'Approved moving footage'}</p>}
           {state.narrationUrl && <div><audio ref={audio} aria-label="Approved timeline narration" controls preload="metadata" src={state.narrationUrl}
             onLoadedMetadata={() => {
-              if (audio.current) audio.current.currentTime = Math.min(playhead / fps, audio.current.duration);
+              if (audio.current) audio.current.currentTime = Math.min(position / fps, audio.current.duration);
             }}
             onTimeUpdate={(event) => {
               const element = event.currentTarget;
               if (!element.paused || (element.seeking && element.currentTime < element.duration)) {
-                setPlayhead(Math.min(totalFrames - 1, Math.round(element.currentTime * fps)));
+                setPlayhead(Math.min(previewFrames - 1, Math.floor(element.currentTime * fps)));
               }
             }} /></div>}
           <p className="muted">Local source preview. Use Design Studio to see the animated template and original Y4 logo.</p>

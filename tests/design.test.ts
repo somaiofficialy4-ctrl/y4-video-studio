@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { dimensions, defaultDesign, fps, outroStart, templates, totalFrames } from '../src/design/contracts.ts';
 import { recommend, sequenceStoryboard } from '../src/design/planning.ts';
+import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../src/design/timing.ts';
 import { layouts, transitionAt } from '../src/design/visuals.ts';
 import { DesignService } from '../src/main/design/service.ts';
 import { mediaResponse } from '../src/main/design/files.ts';
@@ -144,6 +145,7 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   assert.ok(gap.issues.some(({ code }) => code === 'gap'));
   assert.ok(gap.issues.some(({ code }) => code === 'overlap'));
   assert.throws(() => production.revalidate(), /changed/);
+  assert.throws(() => timelineDesign.productionInputs(project, accepted.revision), /gap|overlap/);
   assert.throws(() => timelineDesign.approve(project, accepted.revision), /gap|overlap/);
   assert.throws(() => timeline.change(project, imported.epoch, 'undo'), /changed/);
 
@@ -205,4 +207,35 @@ test('a final Follow Me scene uses branding without requiring footage in Storybo
   assert.equal(projectTimeline(timeline, new Map()).at(-1)?.branding, true);
   assert.equal(reviewTimeline(timeline, new Map(), 'voice', 1, 59).some(({ message }) => message.includes('Scene 3')), false);
   assert.equal(outroStart, 1740);
+});
+
+test('draft timing preserves the full take and placed footage and shares the outro with a standalone spoken CTA', () => {
+  const coverage = [{ index: 0, from: 0, frames: 1135, clips: [] }];
+  const cta = { index: 1, from: 1135, frames: 23, clips: [], branding: true };
+  assert.deepEqual(previewTiming(38.6, [...coverage, cta]), { outroFrom: 1135, frames: 1195 });
+  assert.deepEqual(previewTiming(38.6, []), { outroFrom: 1158, frames: 1218 });
+  assert.deepEqual(previewTiming(3.01, []), { outroFrom: 91, frames: 151 });
+  assert.deepEqual(previewTiming(59, []), { outroFrom: 1770, frames: 1830 });
+  assert.deepEqual(previewTiming(63, [{ ...coverage[0], frames: 1891 }]), { outroFrom: 1891, frames: 1951 });
+  assert.deepEqual(previewTiming(63, [...coverage, { ...cta, frames: 755 }]), { outroFrom: 1135, frames: 1890 });
+  assert.match(narrationTimingIssue(38.6)!, /38.60 s.*58–60/);
+  assert.match(narrationTimingIssue(63)!, /63.00 s.*58–60/);
+  assert.equal(narrationTimingIssue(58), null);
+  assert.equal(narrationTimingIssue(60), null);
+  assert.ok(narrationTimingIssue(60.001));
+  const longPlan = { source: { script: 1, voice: 'voice', storyboard: 'fixture' }, narrationFrames: 1890,
+    scenes: [{ index: 0, from: 0, frames: 1890, clips: [], motion: true, narration: 'Example' }] };
+  assert.equal(projectTimeline(longPlan, new Map())[0].frames, 1890);
+  assert.ok(reviewTimeline(longPlan, new Map(), 'voice', 1, 63).some(({ code }) => code === 'narration'));
+});
+
+test('production coverage rejects missing or discontinuous scenes and footage', () => {
+  const clip = { id: 'asset', from: 0, frames: 1740, trim: 0, width: 640, height: 360,
+    framing: { portrait: 'contain', landscape: 'cover' }, provenance: 'Approved footage' } as const;
+  const scene = { index: 0, from: 0, frames: 1740, clips: [clip] };
+  assert.equal(productionCoverageIssue(58, [scene]), null);
+  assert.match(productionCoverageIssue(58, [])!, /full approved narration/);
+  assert.match(productionCoverageIssue(58, [{ ...scene, from: 1 }])!, /consecutive/);
+  assert.match(productionCoverageIssue(58, [{ ...scene, clips: [] }])!, /continuous approved moving footage/);
+  assert.match(productionCoverageIssue(58, [{ ...scene, clips: [{ ...clip, from: 1 }] }])!, /continuous approved moving footage/);
 });

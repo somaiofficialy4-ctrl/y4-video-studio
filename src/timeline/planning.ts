@@ -1,4 +1,5 @@
-import { fps, outroStart, totalFrames, type DesignScene } from '../design/contracts.ts';
+import { fps, totalFrames, type DesignScene } from '../design/contracts.ts';
+import { narrationTimingIssue } from '../design/timing.ts';
 import { provenance } from '../design/planning.ts';
 import { isFollowMe, type MediaAsset } from '../media-contracts.ts';
 import type { TimelineContent, TimelineIssue } from './contracts.ts';
@@ -18,10 +19,8 @@ export function reviewTimeline(content: TimelineContent, assets: ReadonlyMap<str
       toFrame(duration) !== content.narrationFrames) {
     add('source', 'The approved script or narration changed. Reimport the current Storyboard.');
   }
-  if (duration === null || duration < outroStart / fps || duration > totalFrames / fps) {
-    const measured = duration === null ? 'Narration is unavailable.' : `Approved narration is ${duration.toFixed(2)} s.`;
-    add('narration', `${measured} Approve a 58–60 second take and aim for 58 s so the branded outro plays on its own.`);
-  }
+  const timingIssue = narrationTimingIssue(duration);
+  if (timingIssue) add('narration', timingIssue);
   const last = content.scenes.at(-1);
   if (!last || last.from + last.frames !== content.narrationFrames) {
     add('narration', 'The scene sequence does not end at the measured narration frame.');
@@ -65,7 +64,7 @@ export function projectTimeline(content: TimelineContent, assets: ReadonlyMap<st
   let until = 0;
   return content.scenes.flatMap<DesignScene>((scene) => {
     const from = Math.max(scene.from, until, 0);
-    const end = Math.min(totalFrames, scene.from + scene.frames);
+    const end = scene.from + scene.frames;
     if (end <= from) return [];
     until = end;
     if (isBrandingScene(content, scene.index)) return [{ index: scene.index, from, frames: end - from, clips: [], branding: true }];

@@ -1,3 +1,5 @@
+import type { DesignScene } from '../design/contracts.ts';
+import type { PreviewTiming } from '../design/timing.ts';
 import type { SceneClip } from '../media-contracts.ts';
 
 export interface TimelineClip {
@@ -23,6 +25,8 @@ export interface TimelineState {
   canImport: boolean;
   storyboardChanged: boolean;
   content: TimelineContent | null;
+  preview: PreviewTiming;
+  previewScenes: DesignScene[];
   issues: TimelineIssue[];
   narrationUrl: string | null;
   hasLogo: boolean;

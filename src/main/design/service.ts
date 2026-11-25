@@ -4,6 +4,7 @@ import { constants, lstatSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { defaultDesign, type DesignState, type DesignSettings, type Format } from '../../design/contracts.ts';
+import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../../design/timing.ts';
 import { recommend, sequenceStoryboard } from '../../design/planning.ts';
 import type { StudioDatabase } from '../database.ts';
 import { imageFormats, prepareImage } from '../media/image.ts';
@@ -56,9 +57,13 @@ export class DesignService {
       try {
         const path = this.media.approvedSource(project, clip.id);
         files.set(clip.id, { path, contentType: 'application/octet-stream' });
-      } catch { sourceIssues.add(`Scene ${scene.index + 1} is missing an original approved clip. Reimport and approve the source.`); }
+      } catch { delete clip.url; sourceIssues.add(`Scene ${scene.index + 1} is missing an original approved clip. Reimport and approve the source.`); }
     }
     issues.push(...sourceIssues);
+    if (!issues.length && storyboard.voiceDuration !== null && !narrationTimingIssue(storyboard.voiceDuration)) {
+      const coverageIssue = productionCoverageIssue(storyboard.voiceDuration, scenes);
+      if (coverageIssue) issues.push(coverageIssue);
+    }
     if (draft) issues.unshift(draftPreviewWarning);
     if (!script || !/^Ma ogtahay\b/i.test(script.narration.hook.trim())) {
       issues.unshift('Approve a script with narration beginning “Ma ogtahay”.');
@@ -88,7 +93,8 @@ export class DesignService {
     const fingerprint = hash(timeline ? [...inputs, timeline.epoch] : inputs);
     const approval = row?.approval ? row.approval === fingerprint && !issues.length ? 'approved' : 'outdated' : 'draft';
     const state: DesignState = { ...(draft ? { draftPreview: true } : {}), settings, recommendation: suggested.template, reason: suggested.reason,
-      revision: row?.revision ?? 0, approval, issues, manifest };
+      revision: row?.revision ?? 0, approval, issues, manifest, narrationSeconds: storyboard.voiceDuration,
+      preview: previewTiming(storyboard.voiceDuration, scenes) };
     return { state, files, fingerprint };
   }
 
@@ -161,6 +167,7 @@ export class DesignService {
   productionInputs(project: string, revision: number) {
     this.checkedRow(project, revision);
     const { state, files, fingerprint } = this.inspect(project);
+    if (state.issues.length) throw new Error(state.issues[0]);
     if (!approvedVersion(this.studio, project) || state.approval !== 'approved') throw new Error('Approve the current, complete design before rendering.');
     const revalidate = () => {
       const current = this.inspect(project);

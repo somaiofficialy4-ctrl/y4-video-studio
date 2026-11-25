@@ -2,7 +2,8 @@ import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
 import { maxBatchReview, maxSceneClips, type FootageBatch, type FootageGrant, type MediaScene, type MediaApi, type MediaAsset, type MediaCandidate, type MediaProgress, type MediaSearchAttempt, type FootageKind, type MediaState, type Orientation } from '../media-contracts.ts';
-import { narrationLimit } from '../voice-contracts.ts';
+import { fps, type DesignState } from '../design/contracts.ts';
+import { narrationTimingIssue } from '../design/timing.ts';
 
 declare global { interface Window { studioMedia: MediaApi } }
 const media = window.studioMedia;
@@ -188,6 +189,7 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
 }) {
   const [project, setProject] = useState(initialProject || projects[0]?.id || '');
   const [state, setState] = useState<MediaState | null>(null);
+  const [design, setDesign] = useState<DesignState>();
   const [keywords, setKeywords] = useState('');
   const [alternatives, setAlternatives] = useState<string[]>([]);
   const [diagnostics, setDiagnostics] = useState<MediaSearchAttempt[]>([]);
@@ -248,6 +250,16 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
     });
   }
 
+  useEffect(() => {
+    let active = true;
+    if (storyboard && project && state) {
+      void window.studioDesign.state(project).then((result) => { if (active) setDesign(result); })
+        .catch(() => { if (active) setDesign(undefined); });
+    }
+    return () => { active = false; };
+  }, [storyboard, project, state]);
+  const timingIssue = state?.voiceDuration != null ? narrationTimingIssue(state.voiceDuration) : null;
+
   return <div className="ai-stack">
     <DraftWarning project={project} />
     <section className="card panel">
@@ -270,8 +282,8 @@ export function MediaPage({ projects, initialProject, storyboard = false }: {
         <button className="primary" disabled={!state.ready || busy}
           onClick={() => void run(async () => { setState(await media.plan(project)); setSearchScene(''); setItems([]); setDiagnostics([]); setAlternatives([]); })}>Plan scenes</button></div>
       {state.voiceDuration != null && <p className="muted">Estimated segment boundaries use {state.voiceDuration.toFixed(2)} seconds of approved narration.</p>}
-      {state.voiceDuration !== null && state.voiceDuration > narrationLimit &&
-        <p className="error">Narration exceeds the {narrationLimit}-second footage budget. Shorten the script and approve a new take.</p>}
+      {storyboard && design && <p className="muted">{(design.preview.frames / fps).toFixed(2)} s preview · Outro at {(design.preview.outroFrom / fps).toFixed(2)} s</p>}
+      {timingIssue && <p className="error">{timingIssue}</p>}
       {!state.ready && <p className="muted">Approve the current script and voiceover to plan scenes.</p>}
       {state.ready && !state.scenes.length && <p className="muted">Generate a scene plan to see which clips are needed.</p>}
       {state.scenes.map((scene) => <SceneFootage key={`${state.voice}/${scene.index}`} scene={scene} assets={state.assets} assignable={state.assignable}

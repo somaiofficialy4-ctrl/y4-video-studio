@@ -3,11 +3,13 @@ import { AbsoluteFill, Easing, Html5Audio, Html5Video, Img, OffthreadVideo, Sequ
   useCurrentFrame, useVideoConfig } from 'remotion';
 import { outroStart, totalFrames, type DesignClip, type DesignManifest, type DesignScene,
   type DesignSettings, type Format, type Template } from './contracts.ts';
+import type { PreviewTiming } from './timing.ts';
 import { layouts, transitionAt } from './visuals.ts';
 
 export type DesignCompositionProps = {
   manifest: DesignManifest; settings: DesignSettings; template: Template; format: Format;
   renderSources?: boolean;
+  preview?: PreviewTiming;
 };
 const ink = '#101820';
 const positive = '#15803D';
@@ -28,7 +30,7 @@ function Logo({ src, right }: { src?: string; right: boolean }) {
     top: '4%', width: '9%', height: '5%', objectFit: 'contain', objectPosition: right ? 'right center' : 'left center' }} />;
 }
 
-function Outro({ manifest, settings, format }: Pick<DesignCompositionProps, 'manifest' | 'settings' | 'format'>) {
+function Outro({ manifest, settings, format, preview }: Pick<DesignCompositionProps, 'manifest' | 'settings' | 'format' | 'preview'>) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const progress = interpolate(frame, [0, 0.47 * fps], [0, 1], clamp);
@@ -36,19 +38,19 @@ function Outro({ manifest, settings, format }: Pick<DesignCompositionProps, 'man
   const motion = settings.motion / 100;
   // Keep approved footage visible through its last frame, including a take that spans all 60 seconds.
   const remainingFootage = Math.max(0, manifest.narrationFrames - outroStart);
-  const clear = interpolate(frame, [remainingFootage - 1, remainingFootage + 8], [0, 1], clamp);
+  const clear = preview || remainingFootage === 0 ? 1 : interpolate(frame, [remainingFootage - 1, remainingFootage + 8], [0, 1], clamp);
   const portrait = format === 'portrait';
   return <AbsoluteFill data-outro style={{ pointerEvents: 'none' }}>
     <AbsoluteFill style={{ background: `radial-gradient(ellipse at center, ${settings.gradient} 0%, white 75%)`, opacity: clear }} />
     <div style={{ position: 'absolute', left: `${(portrait ? 50 : 81) + (portrait ? 0 : -31 * clear)}%`,
       top: `${91 - 41 * clear}%`, translate: `-50% calc(-50% + ${(1 - progress) * 40 * motion}px)`,
       display: 'grid', justifyItems: 'center', gap: 9 + 17 * clear, padding: '22px 44px', borderRadius: 32,
-      background: `rgba(255,255,255,${0.97 - clear * 0.97})`, opacity: progress,
+      background: `rgba(255,255,255,${0.97 - clear * 0.97})`, opacity: clear === 1 ? 0.55 + progress * 0.45 : progress,
       boxShadow: clear > 0.8 ? undefined : '0 10px 40px #17374F23' }}>
       {manifest.logo && <Img src={manifest.logo} alt="Y4" data-outro-logo style={{ width: 144 + 106 * clear, height: 70 + 80 * clear,
         objectFit: 'contain', scale: 1 + (progress - 1) * 0.25 * motion }} />}
       <div style={{ color: ink, fontSize: 62 + 42 * clear, fontWeight: 850, letterSpacing: '-0.065em',
-        opacity: text, whiteSpace: 'nowrap' }}>Follow Me</div>
+        opacity: clear === 1 ? 0.55 + text * 0.45 : text, whiteSpace: 'nowrap' }}>Follow Me</div>
       <div style={{ width: 160 * text, height: 7, borderRadius: 12, background: settings.accent }} />
     </div>
   </AbsoluteFill>;
@@ -183,10 +185,9 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
 
 function Scene({ scene, props }: { scene: DesignScene; props: DesignCompositionProps }) {
   const { fps } = useVideoConfig();
-  const frame = useCurrentFrame();
-  if (scene.branding && scene.from + frame >= outroStart) return null;
   if (scene.branding) return <AbsoluteFill style={{ background: 'white', justifyContent: 'center', alignItems: 'center' }}>
-    {props.manifest.logo && <Img src={props.manifest.logo} alt="Y4" style={{ width: '26%', height: '23%', objectFit: 'contain' }} />}
+    {props.manifest.logo ? <Img src={props.manifest.logo} alt="Y4" style={{ width: '26%', height: '23%', objectFit: 'contain' }} /> :
+      <p style={{ fontSize: 46 }}>Import the original Y4 logo</p>}
   </AbsoluteFill>;
   const shot = scene.motion === false ? { ...props, settings: { ...props.settings, motion: 0 } } : props;
   let cursor = scene.from;
@@ -210,18 +211,22 @@ function Scene({ scene, props }: { scene: DesignScene; props: DesignCompositionP
 export function DesignComposition(props: DesignCompositionProps) {
   const { manifest, settings } = props;
   const { fps } = useVideoConfig();
+  const closing = props.preview ?? { outroFrom: outroStart, frames: totalFrames };
   const scenes = manifest.scenes.filter(({ frames }) => frames > 0);
+  const frame = useCurrentFrame();
+  const inScene = scenes.some((scene) => scene.from <= frame && frame < scene.from + scene.frames);
   return <AbsoluteFill style={{ background: 'white', color: ink, fontFamily: 'system-ui, sans-serif' }}>
-    {scenes.length ? scenes.map((scene) => <Sequence key={scene.index} from={scene.from} durationInFrames={scene.frames}
+    {!inScene && frame < closing.outroFrom && <Shot {...props} scene={0} slot={0} />}
+    {scenes.map((scene) => <Sequence key={scene.index} from={scene.from} durationInFrames={scene.frames}
       premountFor={Math.round(fps / 3)}>
       <Scene scene={scene} props={props} />
-    </Sequence>) : <Shot {...props} scene={0} slot={0} />}
+    </Sequence>)}
     {manifest.narration && <Html5Audio src={manifest.narration} />}
-    <Sequence durationInFrames={outroStart}>
+    {closing.outroFrom > 0 && <Sequence durationInFrames={closing.outroFrom}>
       <Logo src={manifest.logo} right={settings.logoPosition === 'right'} />
-    </Sequence>
-    <Sequence from={outroStart} durationInFrames={totalFrames - outroStart}>
-      <Outro manifest={manifest} settings={settings} format={props.format} />
+    </Sequence>}
+    <Sequence from={closing.outroFrom} durationInFrames={closing.frames - closing.outroFrom}>
+      <Outro manifest={manifest} settings={settings} format={props.format} preview={props.preview} />
     </Sequence>
   </AbsoluteFill>;
 }

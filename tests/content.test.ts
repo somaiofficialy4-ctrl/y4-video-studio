@@ -248,7 +248,7 @@ test('Draft Preview enables local production modules while blocking final approv
   assert.equal(studio.draftPreview, true);
   assert.ok(studio.manifest.narration);
   assert.throws(() => design.approve(project, studio.revision), /Draft Preview/);
-  assert.throws(() => design.productionInputs(project, studio.revision), /before rendering/);
+  assert.throws(() => design.productionInputs(project, studio.revision), /factual verification pending/);
   assert.equal(approvedVersion(db, project), undefined);
   assert.throws(() => scripts.review(project, draft.revision, 'approved'), /review/);
   const changed = content.draft(project, source.id, draft.revision, source.text + ' Nala wadaag.', 'Somali', false);
