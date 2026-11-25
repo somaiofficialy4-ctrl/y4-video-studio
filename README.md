@@ -1,6 +1,18 @@
 # Y4 Video Studio
 
-Y4 Video Studio is a desktop workspace for planning faceless Somali video projects. The desktop workspace includes local projects, system diagnostics, a Gemini assistant, editable AI memory, API usage reporting, public-source research, trending topics, a Somali script editor, and Voice Studio and Media Library.
+Y4 Video Studio is a local-first desktop workspace for faceless Somali Tech & AI video production on Kali Linux. The roadmap extends it into a social media production and growth studio for TikTok, YouTube, Facebook and Instagram.
+
+## Current release and roadmap
+
+Phases 1–6.1 ship secure local projects and SQLite, Gemini chat and memory, public research and claim review, Somali script versions, measured voice takes, Media Library and Storyboard, assisted Google Flow and credit tracking, and Design Studio with short landscape and portrait proofs. Gemini Charon is the user-tested preference, with Muuse available as a manual fallback. The Script Editor still estimates narration at a fixed 126 words per minute.
+
+Planned work starts with measured narration estimates and the Smart Timeline in Phase 7, followed by production review and preview in Phase 8 and manual publishing packages in Phase 9. Cloud backup, subscription management, Growth Intelligence, connected analytics, and the installer follow. The first usable publishing release will rely on local features and manual upload. [Phase status and acceptance criteria](ROADMAP.md#existing-repository-audit) · [Product specification](MASTER_SPEC.md)
+
+Google AI Plus is an optional browser entitlement. Strict Free Mode uses a separate no-billing Gemini project. The roadmap covers assisted Deep Research and Flow, account-specific credit limits, regional and rights checks, and Drive backup with a local restore path. Local projects, approved media and takes remain usable after expiry. [Google capability matrix](ROADMAP.md#google-integration-decisions)
+
+Analytics is planned with authoritative provider data when an OAuth connection is permitted and CSV/manual entry on all four platforms. One original can have multiple posts. Period views and lifetime totals for a publication cohort will have separate labels. [Dashboard implementation plan](ROADMAP.md#phase-11--growth-intelligence-and-social-media-analytics)
+
+This roadmap update is documentation only. Phase 7 remains at the approval checkpoint.
 
 ## Run on Kali Linux x86_64
 
@@ -13,7 +25,7 @@ npm start
 
 Electron requires access to its Linux binary download on first installation or launch. Run the app as a normal desktop user with Chromium sandbox support enabled. If the desktop fails to open, check terminal output and the host's Electron system requirements.
 
-Use **Create Video** to enter a title, category, and notes. Select a saved project from Dashboard or Projects, edit its brief, and choose **Save project**. Changes persist after a successful save. **System Health** reports local hardware, disk space, and dependency versions. Production mode and render concurrency are stored preferences for later phases.
+Use **Create Video** to enter a title, category, and notes. Select a saved project from Dashboard or Projects, edit its brief, and choose **Save project**. Changes persist after a successful save. **System Health** reports local hardware, disk space, and dependency versions. Production mode and render concurrency are stored preferences. The Design Studio proof renderer runs one job at a time.
 
 ## Configure Gemini
 
