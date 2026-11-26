@@ -39,7 +39,7 @@ The registered inventory is 8 Remotion and 3 HyperFrames, with 15 empty categori
 - A scene template is an optional field in the existing SQLite timeline revision payload. Legacy revisions omit it. Manual assignment, recommendation, reset, Undo and Redo use the same revision history. The all-scene controls each save one revision. Reimport retains overrides for the same scene identity and script revision.
 - The shared renderer partitions the timeline by template at exact frame boundaries, runs the selected local engine sequentially, rejoins the visuals on the 30 FPS frame grid, and muxes the narration WAV once. The final scene design carries through the brand sequence. A change to another design on a scene that starts during the outro is rejected with a reason.
 - Whole-video and scene selection retain stable IDs. The gallery shows actual registered counts. Local ranking combines the existing topic/script recommendation with assigned footage, orientation, template framing, recent use, favorites, and a preference for lightweight preview on constrained devices.
-- An approved on-screen headline takes priority over the project name when the script supplies a suitable line. The imported-script workflow currently saves only the CTA in this field.
+- Content Import and Script Editor accept a publication headline stored with the script revision. Compositions use the approved headline, a suitable legacy on-screen line, or approved narration wording. Drafts without approved headline material display neutral Y4 branding. The internal project name stays in workspace navigation.
 
 ## Verification ledger
 

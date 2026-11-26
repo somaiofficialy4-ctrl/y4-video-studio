@@ -1,3 +1,4 @@
+import { publicationHeadline } from '../src/design/headline.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -267,5 +268,25 @@ test('Draft Preview enables local production modules while blocking final approv
   assert.equal(content.preview(project), false);
   assert.throws(() => content.enablePreview(project, draft.revision), /complete Somali imported draft/);
   assert.equal(content.state(project).script?.revision, changed.revision);
+  assert.equal(calls.length, 0);
+});
+
+
+test('The approved headline is revisioned separately from exact imported narration', (t) => {
+  const { content, project, original, noClaims, invoke, scripts, calls } = fixture(t);
+  const source = invoke(contentChannels.saveSource, original) as ImportSource;
+  const draft = content.draft(project, source.id, 0, source.text, 'Somali', false, 'Sida ay u shaqayso');
+  assert.equal(publicationHeadline(draft, true), 'Y4 Video Studio');
+  assert.equal(spokenNarration(draft), original.text);
+  invoke(contentChannels.review, { ...noClaims, revision: draft.revision });
+  const approved = scripts.review(project, draft.revision, 'approved');
+  assert.equal(publicationHeadline(approved, false), 'Sida ay u shaqayso');
+  const newDraft = scripts.save(project, approved.revision, {
+    ...approved, publicationHeadline: 'Tusaalaha cusub',
+  });
+  assert.equal(newDraft.publicationHeadline, 'Tusaalaha cusub');
+  assert.equal(spokenNarration(newDraft), original.text);
+  assert.throws(() => scripts.review(project, newDraft.revision, 'approved'), /factual/);
+  assert.equal(publicationHeadline({ ...approved, publicationHeadline: undefined }, false), 'Waxaan  eegaynaa shaqada.');
   assert.equal(calls.length, 0);
 });

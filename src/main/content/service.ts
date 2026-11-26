@@ -1,3 +1,4 @@
+import { validatePublicationHeadline } from '../research/headline.ts';
 import { officialClaimLinks, rankClaimSources, readClaims, writeClaim } from './claims.ts';
 import { draftPreviewVersion, enableDraftPreview } from './preview.ts';
 import { ResearchEngine } from '../research/engine.ts';
@@ -80,13 +81,16 @@ export class ContentService {
     return source;
   }
 
-  draft(project: string, id: string, revision: number, input: string, language: ImportLanguage, addHook: boolean) {
+  draft(project: string, id: string, revision: number, input: string, language: ImportLanguage, addHook: boolean, headlineInput?: string) {
     this.source(project, id);
     const text = addHook && !hasY4Hook(input) ? 'Ma ogtahay?\n\n' + input : input;
     exactText(text, maxScriptImportLength);
     const current = this.data.latest(project);
+    const headline = headlineInput === undefined && current?.imported?.id === id
+      ? current.publicationHeadline : validatePublicationHeadline(headlineInput);
     if (current && current.state !== 'rejected' && current.imported?.id === id &&
       current.imported.language === language && current.imported.verbatim === text &&
+      (current.publicationHeadline ?? '') === (headline ?? '') &&
       (current.revision === revision || current.origin === 'import')) return current;
     const narration = splitNarration(text);
     if (sections.some((section) => narration[section].length > 3000)) {
@@ -94,7 +98,7 @@ export class ContentService {
     }
     if (!wordCount(text)) throw new Error('Enter spoken narration.');
     return this.data.addVersion(project, revision, {
-      narration, citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me',
+      narration, citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me', ...(headline ? { publicationHeadline: headline } : {}),
       imported: { id, language, verbatim: text },
     }, 'draft', 'import');
   }

@@ -205,7 +205,8 @@ const initialContent: ScriptContent = { narration: { hook: '', body: '', close: 
   citations: { hook: [], body: [], close: [] }, onScreen: 'Y4 animated Follow Me outro' };
 
 function contentOf(version: ScriptVersion | undefined): ScriptContent {
-  return version ? { narration: version.narration, citations: version.citations, onScreen: version.onScreen } : initialContent;
+  return version ? { narration: version.narration, citations: version.citations, onScreen: version.onScreen,
+    ...(version.publicationHeadline ? { publicationHeadline: version.publicationHeadline } : {}) } : initialContent;
 }
 
 export function ScriptPage({ projects, initialProject, openResearch, openVoice, openContent }: {
@@ -282,6 +283,8 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice, 
           <button className="secondary" type="button" disabled={!words}
             onClick={() => void run(() => generate(key))}>Regenerate {labels[key].toLowerCase()}</button>
         </div>)}
+        <label>Publication headline<input value={draft.publicationHeadline ?? ''} maxLength={100}
+          onChange={(event) => setDraft({ ...draft, publicationHeadline: event.target.value })} /></label>
         <label>On-screen text and outro<textarea value={draft.onScreen} maxLength={400} rows={2}
           onChange={(event) => setDraft({ ...draft, onScreen: event.target.value })} /></label>
         <div className="actions">

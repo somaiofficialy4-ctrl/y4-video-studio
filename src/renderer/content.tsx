@@ -78,6 +78,7 @@ function ContentWorkspace({ project, active, kind, onResearch, onStep }: {
   const [file, setFile] = useState('');
   const [format, setFormat] = useState<ImportSource['format']>('text');
   const [language, setLanguage] = useState<ImportLanguage>('Somali');
+  const [publicationHeadline, setPublicationHeadline] = useState('');
   const [draftText, setDraftText] = useState('');
   const [draftLanguage, setDraftLanguage] = useState<ImportLanguage>('Somali');
   const [addHook, setAddHook] = useState(false);
@@ -88,6 +89,7 @@ function ContentWorkspace({ project, active, kind, onResearch, onStep }: {
   function openSource(value: ImportSource, script: ContentState['script']) {
     setSource(value);
     const useDraft = script?.imported?.id === value.id;
+    setPublicationHeadline(useDraft ? script.publicationHeadline ?? '' : '');
     setDraftText(useDraft ? draftWording(script) : value.text);
     setDraftLanguage(useDraft ? script.imported!.language : value.language);
     setAddHook(false);
@@ -133,7 +135,7 @@ function ContentWorkspace({ project, active, kind, onResearch, onStep }: {
     if (!source || !state) return;
     const prior = state.script;
     if (prior?.state === 'approved' && !window.confirm('Save a new draft? Voice and production approvals depend on the current approved script.')) return;
-    const saved = await api.draft({ project: id, id: source.id, revision: prior?.revision ?? 0, text, language, addHook: addHook && text === draftText });
+    const saved = await api.draft({ project: id, id: source.id, revision: prior?.revision ?? 0, text, language, publicationHeadline, addHook: addHook && text === draftText });
     setState(await api.state(id));
     openSource(source, saved);
     setNotice(startWorkflow ? 'Video workflow started. Review the saved draft below before approving narration.'
@@ -233,6 +235,8 @@ function ContentWorkspace({ project, active, kind, onResearch, onStep }: {
           : <p className="muted">No source links supplied.</p>}
         <details><summary>Original imported text</summary><div className="user-text imported-source">{source.text}</div></details>
         <fieldset disabled={busy}>
+          <label>Publication headline<input maxLength={100} value={publicationHeadline}
+            onChange={(event) => setPublicationHeadline(event.target.value)} /></label>
           <label>Narration draft<textarea rows={8} value={draftText} maxLength={maxImportLength}
             onChange={(event) => { setDraftText(event.target.value); setAddHook(false); }} /></label>
           <label>Narration language<select value={draftLanguage} onChange={(event) => setDraftLanguage(event.target.value as ImportLanguage)}>
@@ -247,7 +251,7 @@ function ContentWorkspace({ project, active, kind, onResearch, onStep }: {
           {(markup || bracketed) && <p>Markup is preserved. Review headings, links and speech tags for text you intend to narrate.</p>}
           <div className="actions">
             <button className="secondary" onClick={() => void run(() => saveDraft(source.text, source.language))}>Use Original Script</button>
-            <button className="secondary" disabled={(exactSource && draftLanguage === source.language && !addHook) || !draftText.trim()}
+            <button className="secondary" disabled={(exactSource && draftLanguage === source.language && !addHook && publicationHeadline === (script?.publicationHeadline ?? '')) || !draftText.trim()}
               onClick={() => void run(() => saveDraft(draftText, draftLanguage))}>Save Edited Draft</button>
             <button className="secondary" disabled={!draftText.trim()} onClick={() => void run(() => transform('improve'))}>Improve with AI</button>
             <button className="secondary" disabled={!draftText.trim()} onClick={() => void run(() => transform('translate'))}>Translate to Somali</button>
@@ -255,12 +259,12 @@ function ContentWorkspace({ project, active, kind, onResearch, onStep }: {
             <button className="secondary" disabled={!isDraft} onClick={factCheck}>Fact Check</button>
             <button disabled={!draftText.trim()} onClick={() => {
               if (script?.state === 'approved' && script.imported?.id === source.id && state.review &&
-                draftWording(script) === draftText && script.imported.language === draftLanguage) {
+                draftWording(script) === draftText && script.imported.language === draftLanguage && publicationHeadline === (script.publicationHeadline ?? '')) {
                 onStep('Voice Studio', id);
                 return;
               }
               if (isDraft && script.imported?.id === source.id &&
-                draftWording(script) === draftText && script.imported.language === draftLanguage && !addHook) {
+                draftWording(script) === draftText && script.imported.language === draftLanguage && !addHook && publicationHeadline === (script.publicationHeadline ?? '')) {
                 setNotice('Review and approve the saved draft below to continue to Voice Studio.');
                 return;
               }

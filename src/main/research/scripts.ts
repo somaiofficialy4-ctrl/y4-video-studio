@@ -1,3 +1,4 @@
+import { validatePublicationHeadline } from './headline.ts';
 import { hasY4Hook } from '../../content-contracts.ts';
 import { readImportReview } from '../content/review.ts';
 import { narrationEstimate } from '../voice/estimate.ts';
@@ -28,6 +29,8 @@ export function readScript(value: unknown, allowed: Set<string>): ScriptContent 
   const citations = record(input.citations);
   const result = structuredClone(blankScript);
   result.onScreen = bounded(input.onScreen, 400, 'on-screen text', true);
+  const headline = validatePublicationHeadline(input.publicationHeadline);
+  if (headline) result.publicationHeadline = headline;
   for (const name of sections) {
     result.narration[name] = bounded(narration[name], 3000, 'narration', true);
     const urls = citations[name];

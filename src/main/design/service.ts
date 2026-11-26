@@ -1,3 +1,4 @@
+import { publicationHeadline } from '../../design/headline.ts';
 import { closingTemplateIssue } from '../../design/segments.ts';
 import type { TimelineService } from '../timeline/service.ts';
 import type { TemplateId } from '../../design/catalog.ts';
@@ -91,9 +92,7 @@ export class DesignService {
     const assigned = new Set(scenes.flatMap(({ clips }) => clips.map(({ id }) => id)));
     const suggested = recommend(brief, script ? Object.values(script.narration).join(' ') : '', assets.filter(({ id }) => assigned.has(id)));
     const settings = row ? JSON.parse(row.settings) as DesignSettings : defaultDesign;
-    const approvedHeadline = !draft && script?.state === 'approved' ? script.onScreen.split(/\r?\n/)
-      .map((line) => line.trim()).find((line) => line && line.length <= 100 && !/\bfollow me\b/i.test(line)) : undefined;
-    const manifest = { title: approvedHeadline ?? brief.title, scenes, narration, narrationFrames, logo };
+    const manifest = { title: publicationHeadline(script, draft), scenes, narration, narrationFrames, logo };
     const closingIssue = closingTemplateIssue({ settings, recommendation: suggested.template, manifest }, outroStart);
     if (closingIssue) issues.push(closingIssue);
     const inputs = [settings, suggested.template, script?.revision, voiceId, manifest];

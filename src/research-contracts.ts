@@ -64,6 +64,7 @@ export interface Topics {
 export interface ScriptContent {
   narration: Record<Section, string>;
   onScreen: string;
+  publicationHeadline?: string;
   citations: Record<Section, string[]>;
 }
 

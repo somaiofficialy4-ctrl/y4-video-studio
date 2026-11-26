@@ -53,8 +53,11 @@ export function registerContent(content: ContentService, handle: (channel: strin
     const input = record(value);
     const language = importLanguages.find((name) => name === input.language);
     if (!language || typeof input.addHook !== 'boolean') throw new Error('Confirm the language and whether to add the hook.');
+    if (input.publicationHeadline !== undefined && typeof input.publicationHeadline !== 'string') {
+      throw new Error('Enter a plain text publication headline.');
+    }
     return content.draft(projectId(input.project), projectId(input.id), revision(input.revision),
-      exactText(input.text, maxScriptImportLength), language, input.addHook);
+      exactText(input.text, maxScriptImportLength), language, input.addHook, input.publicationHeadline);
   });
   handle(contentChannels.transform, (value) => {
     const input = record(value);

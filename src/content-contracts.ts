@@ -58,7 +58,7 @@ export interface ContentApi {
   state(project: string): Promise<ContentState>;
   source(input: { project: string; id: string }): Promise<ImportSource>;
   saveSource(input: Omit<ImportSource, 'id' | 'created'> & { project: string }): Promise<ImportSource>;
-  draft(input: { project: string; id: string; revision: number; text: string; language: ImportLanguage; addHook: boolean }): Promise<ScriptVersion>;
+  draft(input: { project: string; id: string; revision: number; text: string; language: ImportLanguage; addHook: boolean; publicationHeadline?: string }): Promise<ScriptVersion>;
   transform(input: { project: string; id: string; mode: TransformMode; text: string; confirmed: boolean }): Promise<string>;
   review(input: ImportReview & { project: string; revision: number; confirmed: boolean }): Promise<ImportReview>;
 }
