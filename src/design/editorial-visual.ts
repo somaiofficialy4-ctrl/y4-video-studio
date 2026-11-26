@@ -55,11 +55,12 @@ export function editorialLayout(recipe: EditorialRecipe, format: Format, setting
   };
 }
 
-export function editorialGraphic(recipe: EditorialRecipe, scene: number, count: number, accent: string, gradient: string) {
+export function editorialGraphic(recipe: EditorialRecipe, scene: number, count: number, accent: string, gradient: string,
+  motif = recipe.motif) {
   const coordinate = (box: Box, rest: CSSProperties = {}) => ({ ...place(box), ...rest });
   const rule = (box: Box, background = accent) => coordinate(box, { background });
   const step = Math.min(scene, Math.max(0, count - 1));
-  switch ((step % 2 && recipe.chapterMotif) || recipe.motif) {
+  switch (motif) {
     case 'index':
       return Array.from({ length: 4 }, (_, i) => rule([3 + i * 24, 13, 18, 71], i === step % 4 ? accent : gradient));
     case 'compare':
@@ -112,4 +113,18 @@ export function editorialEntrance(recipe: EditorialRecipe, remaining: number, sc
     case 'shutter': return { clipPath: `inset(${20 * remaining}% 0 ${20 * remaining}% 0)`, opacity: 1 - .3 * remaining };
     case 'still': return {};
   }
+}
+
+export function editorialGraphicLayers(recipe: EditorialRecipe, format: Format, scene: number, count: number,
+  accent: string, gradient: string) {
+  const shapes = editorialGraphic(recipe, scene, count, accent, gradient);
+  if (!recipe.treatment) return [{ style: { display: 'contents' }, shapes }];
+  if (!recipe.chapterMotif || recipe.chapterMotif === recipe.motif) return [{ style: place([0, 0, 100, 100]), shapes }];
+  const [, , w, h] = recipe[format][2];
+  const vertical = w * (format === 'portrait' ? 9 : 16) < h * (format === 'portrait' ? 16 : 9);
+  return [
+    { style: place(vertical ? [0, 0, 100, 65] : [0, 0, 65, 100]), shapes },
+    { style: place(vertical ? [0, 71, 100, 29] : [71, 0, 29, 100]),
+      shapes: editorialGraphic(recipe, scene, count, accent, gradient, recipe.chapterMotif) },
+  ];
 }

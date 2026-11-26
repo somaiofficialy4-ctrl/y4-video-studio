@@ -104,7 +104,7 @@ test('Authored editorial layouts have distinct geometry and bounded, non-overlap
       const rects = recipe[format];
       const signature = JSON.stringify(rects);
       if (recipe.treatment) {
-        const visual = JSON.stringify([rects, recipe.frame, recipe.motif, recipe.reveal, recipe.treatment]);
+        const visual = JSON.stringify([rects, recipe.frame, recipe.motif, recipe.reveal, recipe.treatment, recipe.chapterMotif]);
         assert.ok(!editions.has(visual), `Duplicated edition structure for ${id} · ${format}`);
         editions.add(visual);
       } else {

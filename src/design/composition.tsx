@@ -1,5 +1,5 @@
 import { remotionRecipe } from './editorial-recipes.ts';
-import { editorialDefaults, editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
+import { editorialDefaults, editorialEntrance, editorialGraphicLayers, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
 import { AbsoluteFill, Easing, Html5Audio, Html5Video, Img, OffthreadVideo, Sequence, interpolate,
   useCurrentFrame, useVideoConfig } from 'remotion';
@@ -168,7 +168,10 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
           fontSize: 21, fontWeight: 700, background: 'white', color: ink, borderRadius: 5 }}>{clip.provenance}</span>}
       </div>
       {custom.graphics && <div aria-hidden="true" style={{ ...visual.graphic, ...editorialEntrance(editorial, graphicRemaining) }}>
-        {editorialGraphic(editorial, scene, sceneCount, settings.accent, settings.gradient).map((style, index) => <i key={index} style={style} />)}
+        {editorialGraphicLayers(editorial, format, scene, sceneCount, settings.accent, settings.gradient)
+          .map(({ style, shapes }, group) => <div key={group} style={style}>
+            {shapes.map((shape, index) => <i key={index} style={shape} />)}
+          </div>)}
       </div>}
     </AbsoluteFill>;
   }

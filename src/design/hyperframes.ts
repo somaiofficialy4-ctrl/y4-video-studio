@@ -1,5 +1,5 @@
 import { hyperframesRecipe, type HyperFramesEditorialId } from './editorial-recipes.ts';
-import { editorialDefaults, editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
+import { editorialDefaults, editorialEntrance, editorialGraphicLayers, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
 import { fonts, sizedArea } from './style.ts';
 import { dimensions, fps, type DesignSettings, type DesignManifest, type Format } from './contracts.ts';
@@ -81,8 +81,9 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
         .map(({ index }) => `<li${index === chapter ? ' class="active"' : ''}>Cutubka ${index + 1}</li>`).join('')}</ol>` : ''}
     </section>`);
     if (editorial && recipe) {
-      const graphics = customization.graphics ? editorialGraphic(recipe, chapter, manifest.scenes.filter(({ branding }) => !branding).length,
-        accent, gradient).map((shape) => `<i style="${escape(css(shape))}"></i>`).join('') : '';
+      const graphics = customization.graphics ? editorialGraphicLayers(recipe, format, chapter, manifest.scenes.filter(({ branding }) => !branding).length,
+        accent, gradient).map(({ style, shapes }) => `<div style="${escape(css(style))}">${shapes
+          .map((shape) => `<i style="${escape(css(shape))}"></i>`).join('')}</div>`).join('') : '';
       const caption = label.split(' · ')[1];
       const chrome = editorial.bar ? `<div style="height:${editorial.bar}px;border-bottom:1px solid #d9e6ef;color:#e0f2fe;
         padding-left:${14 * scale}px;font-size:${24 * scale}px">${recipe.frame === 'browser' ? '●  ●  ●' : ''}</div>` : '';

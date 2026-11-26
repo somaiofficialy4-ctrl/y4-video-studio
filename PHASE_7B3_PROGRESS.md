@@ -4,30 +4,30 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 
 ## Catalog checkpoint
 
-- **Implemented** · 261/1,000 (133/500 Remotion and 128/500 HyperFrames).
+- **Implemented** · 445/1,000 (225/500 Remotion and 220/500 HyperFrames).
 - **Frame-verified in both orientations** · 71 from the baseline.
 - **Fully verified per template** · No catalog-wide count established. Opening frame evidence and full-master fixture coverage are recorded below.
-- **Remaining to implement** · 739 (367 Remotion, 372 HyperFrames).
-- **Remaining opening proof pairs** · 190 registered designs.
+- **Remaining to implement** · 555 (275 Remotion, 280 HyperFrames).
+- **Remaining opening proof pairs** · 374 registered designs.
 
 | Category | Remotion | HyperFrames |
 | --- | ---: | ---: |
-| Technology News | 2 | 1 |
-| AI News and Updates | 2 | 3 |
+| Technology News | 20 | 20 |
+| AI News and Updates | 20 | 20 |
 | AI Product Showcase | 2 | 1 |
 | Website Demonstration | 2 | 2 |
 | Mobile App Showcase | 1 | 2 |
 | Software Comparison | 2 | 1 |
-| Cybersecurity Alerts | 2 | 1 |
+| Cybersecurity Alerts | 20 | 20 |
 | Technology Explainers | 2 | 2 |
 | Cinematic Technology | 20 | 20 |
 | Minimalist Professional | 20 | 20 |
 | Futuristic Technology | 20 | 20 |
 | Animated Infographics | 3 | 2 |
 | 3D Motion Graphics | 20 | 20 |
-| Gaming News | 1 | 1 |
+| Gaming News | 20 | 20 |
 | Documentary Technology | 2 | 1 |
-| Breaking News | 1 | 2 |
+| Breaking News | 20 | 20 |
 | Product Reviews | 2 | 1 |
 | Step-by-Step Tutorials | 1 | 1 |
 | Social Media Technology | 1 | 1 |
@@ -39,6 +39,7 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 | Experimental Motion Design | 20 | 20 |
 
 - Batch 1 registered 190 designs. Structural catalog checks passed in both orientations.
+- Batch 2 registered 184 designs. Structural catalog checks passed in both orientations.
 
 The expansion uses category briefs, 20 editorial directions, 14 independently arranged landscape and portrait compositions, and shared footage, typography, graphic and motion primitives. Edition IDs route through the existing engine selectors. The default edition treatment uses a white field. It preserves approved headlines and clip provenance, and scene graphics derive from actual timeline position. The gallery shows its preview prompt until a render-derived poster is installed.
 
