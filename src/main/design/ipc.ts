@@ -1,6 +1,6 @@
-import { hyperframesTemplate } from '../../design/hyperframes.ts';
+import { templateId } from './gallery.ts';
 import { dialog } from 'electron';
-import { designChannels, templates, type DesignSettings } from '../../design/contracts.ts';
+import { designChannels, type DesignSettings } from '../../design/contracts.ts';
 import { projectId, record } from '../validation.ts';
 import type { DesignService } from './service.ts';
 
@@ -16,16 +16,21 @@ function color(value: unknown) {
 
 function settings(input: unknown): DesignSettings {
   const { template, transition, motion, logoPosition, accent, gradient } = record(input);
-  if (typeof template !== 'string' || (template !== 'automatic' && template !== hyperframesTemplate.id && !Object.hasOwn(templates, template)) ||
-    (transition !== 'slide' && transition !== 'wipe' && transition !== 'fade') ||
+  if ((transition !== 'slide' && transition !== 'wipe' && transition !== 'fade') ||
     (typeof motion !== 'number' || !Number.isInteger(motion) || motion < 0 || motion > 100) ||
     (logoPosition !== 'left' && logoPosition !== 'right')) throw new Error('Choose valid design settings.');
-  return { template: template as DesignSettings['template'], motion, transition, accent: color(accent),
+  return { template: template === 'automatic' ? template : templateId(template), motion, transition, accent: color(accent),
     gradient: color(gradient), logoPosition };
 }
 
 export function registerDesign(design: DesignService, handle: (channel: string, action: (value: unknown) => unknown) => void,
   pickLogo = () => dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Logo', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })) {
+  handle(designChannels.gallery, () => design.gallery());
+  handle(designChannels.setFavorite, (input) => {
+    const { id, favorite } = record(input);
+    if (typeof favorite !== 'boolean') throw new Error('Choose whether to save the template to favorites.');
+    return design.favorite(templateId(id), favorite);
+  });
   handle(designChannels.state, (input) => design.state(projectId(input)));
   handle(designChannels.save, (input) => {
     const request = record(input);

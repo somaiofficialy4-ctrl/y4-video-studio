@@ -73,6 +73,8 @@ Flow and the Developer API describe Google’s position on generated-output owne
 
 - **7B.3A in progress.** Pinned the local HyperFrames CLI and added the Interface Walkthrough integration alongside the six existing Remotion designs. The completion criteria include both engines, both catalogs, the advanced gallery and mixed-engine scene editing. This phase stays open until those criteria are met.
 
+- **7B.3D gallery foundation.** Added engine and category filters, search, bounded pages, random selection, and persistent favorites and recently used designs. Scene-aware dual-engine recommendation remains in scope for this phase.
+
 ## Phase 8 — AI Director, Advanced Research, Video Analyzer, Quality Control, and Preview
 
 **Dependencies**

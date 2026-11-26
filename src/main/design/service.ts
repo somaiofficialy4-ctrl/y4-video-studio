@@ -1,4 +1,6 @@
 import type { TimelineService } from '../timeline/service.ts';
+import type { TemplateId } from '../../design/catalog.ts';
+import { galleryPreferences, noteTemplateUse, setGalleryFavorite } from './gallery.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
@@ -113,10 +115,25 @@ export class DesignService {
         logo=excluded.logo, approval=excluded.approval`).run(project, revision + 1, JSON.stringify(settings), logo, approval);
   }
 
+  gallery() { return galleryPreferences(this.studio.db); }
+
+  favorite(id: TemplateId, favorite: boolean) { return setGalleryFavorite(this.studio.db, id, favorite); }
+
   save(project: string, revision: number, settings: DesignSettings) {
     const row = this.checkedRow(project, revision);
-    if (row?.settings !== JSON.stringify(settings)) this.write(project, revision, settings, row?.logo ?? null, null);
-    return this.state(project);
+    if (row?.settings === JSON.stringify(settings)) return this.state(project);
+    const db = this.studio.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      this.write(project, revision, settings, row?.logo ?? null, null);
+      const state = this.state(project);
+      noteTemplateUse(db, settings.template === 'automatic' ? state.recommendation : settings.template);
+      db.exec('COMMIT');
+      return state;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   approve(project: string, revision: number) {

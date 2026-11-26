@@ -200,6 +200,17 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       }
       const frame = await waitFor(() => document.querySelector('[data-template=showcase] [data-stage]'), 'Landscape stage');
       if (!frame.style.width || document.querySelectorAll('.design-choice').length !== 7) throw new Error('Design gallery missing.');
+      button('HyperFrames').click();
+      await waitFor(() => document.querySelectorAll('.design-choice').length === 1 &&
+        document.querySelector('.design-choice').textContent.includes('Interface Walkthrough'), 'HyperFrames filter');
+      document.querySelector('[aria-label="Add Interface Walkthrough to favorites"]').click();
+      await waitFor(() => document.querySelector('[aria-label="Remove Interface Walkthrough from favorites"]')?.getAttribute('aria-pressed') === 'true',
+        'Saved gallery favorite');
+      button('Favorites').click();
+      await waitFor(() => document.querySelectorAll('.design-choice').length === 1, 'Favorites collection');
+      button('Browse').click();
+      button('All Templates').click();
+      await waitFor(() => document.querySelectorAll('.design-choice').length === 7, 'Full gallery');
       (await waitFor(() => button('Import original Y4 logo'), 'Logo picker')).click();
       await waitFor(() => document.querySelector('[data-y4-logo]')?.naturalWidth > 0, 'Imported logo');
       const template = [...document.querySelectorAll('.design-choice')].find(node => node.textContent.includes('Website and App Demonstration'));
@@ -230,6 +241,10 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       document.querySelector('.design-screen button[aria-label="Pause video"]')?.click();
       const approved = await api.state(project);
       if (approved.approval !== 'approved' || approved.settings.template !== 'demo') throw new Error('Design was not persisted.');
+      const usage = await api.gallery();
+      if (usage.recent[0] !== 'demo' || !usage.favorites.includes('hf-interface-walkthrough')) {
+        throw new Error('Template usage or favorites were not saved.');
+      }
       button('Timeline Editor').click();
       await waitFor(() => document.querySelector('h1')?.textContent === 'Timeline Editor', 'Timeline page');
       change(await waitFor(() => select(project), 'Timeline project'), project);

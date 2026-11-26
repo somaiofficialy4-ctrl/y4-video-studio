@@ -7,12 +7,13 @@ import { DesignComposition, type DesignCompositionProps } from '../design/compos
 import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignSettings,
   type DesignState, type Format, type Template } from '../design/contracts.ts';
 import { hyperframesTemplate } from '../design/hyperframes.ts';
+import type { GalleryPreferences } from '../design/catalog.ts';
+import { TemplateGallery } from './template-gallery.tsx';
 import { layouts } from '../design/visuals.ts';
 
 declare global { interface Window { studioDesign: DesignApi } }
 
 const api = window.studioDesign;
-const gallery = Object.keys(templates) as Template[];
 const describe = (problem: unknown) => problem instanceof Error ?
   problem.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'The design operation failed.';
 
@@ -115,12 +116,13 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [preferences, setPreferences] = useState<GalleryPreferences>({ favorites: [], recent: [] });
   const [proof, setProof] = useState<{ url: string; format: Format }>();
 
   useEffect(() => {
     let current = true;
-    void api.state(project).then((value) => {
-      if (current) { setState(value); setSettings(value.settings); }
+    void Promise.all([api.state(project), api.gallery()]).then(([value, gallery]) => {
+      if (current) { setState(value); setSettings(value.settings); setPreferences(gallery); }
     }).catch((problem: unknown) => { if (current) setError(describe(problem)); });
     return () => { current = false; };
   }, [project]);
@@ -150,22 +152,12 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
         </button>
       </div>
       <p><strong>{templates[state.recommendation].name}</strong> · {state.reason}</p>
-      <div className="design-gallery" aria-label="Template gallery">
-        {gallery.map((template) => <button type="button" key={template} disabled={busy}
-          className="design-choice" aria-pressed={template === selected} onClick={() => set('template', template)}>
-          <GalleryTile template={template} />
-          <strong>{templates[template].name}</strong>
-          <small>Remotion · {templates[template].description}</small>
-        </button>)}
-        <button type="button" disabled={busy} className="design-choice"
-          aria-pressed={selected === hyperframesTemplate.id} onClick={() => set('template', hyperframesTemplate.id)}>
-          <div className="design-tile design-tile-walkthrough" aria-hidden="true">
-            <span className="design-tile-heading" /><span className="design-tile-frame"><i /><i /><i /></span>
-          </div>
-          <strong>{hyperframesTemplate.name}</strong>
-          <small>HyperFrames · {hyperframesTemplate.description}</small>
-        </button>
-      </div>
+      <TemplateGallery selected={selected} favorite={preferences.favorites} recent={preferences.recent}
+        recommended={state.recommendation} disabled={busy} choose={(id) => set('template', id)}
+        toggleFavorite={(id, favorite) => void run(async () => setPreferences(await api.setFavorite({ id, favorite })))}
+        thumbnail={(id) => id === hyperframesTemplate.id ? <div className="design-tile design-tile-walkthrough" aria-hidden="true">
+          <span className="design-tile-heading" /><span className="design-tile-frame"><i /><i /><i /></span>
+        </div> : <GalleryTile template={id} />} />
     </section>
     <div className="design-workbench">
       <section className="card panel">
@@ -184,7 +176,11 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
         {proof?.format === format && <video className="media-preview" controls preload="metadata" src={proof.url} />}
       </section>
       <section className="card panel">
-        <h2>Animation and brand</h2>
+        <div className="panel-heading"><h2>Animation and brand</h2>
+          <button className="secondary" disabled={busy} onClick={() => {
+            setSettings({ ...defaultDesign, template: settings.template }); setProof(undefined);
+          }}>Reset to Default</button>
+        </div>
         <fieldset className="design-fields" disabled={busy}>
           <label>Motion intensity · {settings.motion}<input type="range" min="0" max="100" value={settings.motion}
             onChange={(event) => set('motion', Number(event.target.value))} /></label>
@@ -214,7 +210,9 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
           <button className="secondary" disabled={busy} onClick={() => openStoryboard(project)}>Open Storyboard</button>
           <button className="secondary" disabled={busy} onClick={() => void run(async () => update(await api.state(project)))}>Reload</button>
           <button className="secondary" disabled={busy || (!dirty && state.revision > 0)} onClick={() => void run(async () => {
-            update(await api.save({ ...revision, settings })); setNotice('Design saved.');
+            update(await api.save({ ...revision, settings }));
+            setPreferences(await api.gallery());
+            setNotice('Design saved.');
           })}>Save design</button>
           <button className="primary" disabled={busy || dirty || !state.revision || !!state.issues.length || state.approval === 'approved'}
             onClick={() => void run(async () => {

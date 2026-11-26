@@ -90,7 +90,7 @@ test('Schema v10 upgrades without losing an approved Charon take or rewriting it
 
   const upgraded = new StudioDatabase(path);
   try {
-    assert.equal(upgraded.db.prepare('PRAGMA user_version').get()?.user_version, 13);
+    assert.equal(upgraded.db.prepare('PRAGMA user_version').get()?.user_version, 14);
     assert.equal(upgraded.open(project).title, 'Legacy project');
     assert.equal(upgraded.db.prepare('SELECT status FROM voice_versions').get()?.status, 'approved');
     assert.equal(upgraded.db.prepare('SELECT hash FROM voice_assets').get()?.hash, hash);

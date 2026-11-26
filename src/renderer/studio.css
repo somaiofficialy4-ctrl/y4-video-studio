@@ -155,6 +155,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
   padding: 9px; display: grid; align-content: start; gap: 7px; color: #edf5ff; }
 .design-choice small { color: #adc0d0; line-height: 1.35; }
 .design-choice:hover, .design-choice[aria-pressed="true"] { border-color: #38bdf8; background: #10283b; }
+.design-gallery-item { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.design-gallery-item .design-choice { height: 100%; }
+.design-favorite { justify-self: end; min-width: 2.5rem; }
 .design-tile { aspect-ratio: 16 / 9; background: linear-gradient(135deg, #fff 50%, #e0f2fe); border-radius: 7px;
   color: #154965; position: relative; overflow: hidden; isolation: isolate; }
 .design-tile-heading { position: absolute; height: 6%; background: #141f2b; border-radius: 10px; }

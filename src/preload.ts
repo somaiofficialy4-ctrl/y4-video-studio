@@ -119,6 +119,8 @@ contextBridge.exposeInMainWorld('studioFlow', flow);
 
 
 const design: DesignApi = {
+  gallery: () => ipcRenderer.invoke(designChannels.gallery),
+  setFavorite: (input) => ipcRenderer.invoke(designChannels.setFavorite, input),
   state: (project) => ipcRenderer.invoke(designChannels.state, project),
   save: (input) => ipcRenderer.invoke(designChannels.save, input),
   approve: (input) => ipcRenderer.invoke(designChannels.approve, input),
