@@ -6,7 +6,8 @@ import { Player, type PlayerRef } from '@remotion/player';
 import type { Project } from '../contracts.ts';
 import { DesignComposition, type DesignCompositionProps } from '../design/composition.tsx';
 import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignSettings,
-  type DesignState, type Format, type Template } from '../design/contracts.ts';
+  type DesignState, type Format, type RemotionTemplateId } from '../design/contracts.ts';
+import { remotionRecipe, hyperframesRecipe } from '../design/editorial-recipes.ts';
 import { needsEncodedPreview } from '../design/segments.ts';
 import { isHyperFramesTemplate } from '../design/hyperframes.ts';
 import type { GalleryPreferences } from '../design/catalog.ts';
@@ -18,6 +19,15 @@ declare global { interface Window { studioDesign: DesignApi } }
 const api = window.studioDesign;
 const describe = (problem: unknown) => problem instanceof Error ?
   problem.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'The design operation failed.';
+
+function TemplatePoster({ id, format }: { id: string; format: Format }) {
+  const [unavailable, setUnavailable] = useState(false);
+  return unavailable ? (remotionRecipe(id) || hyperframesRecipe(id))
+    ? <span className="muted">Render preview to see this design</span> : null
+    : <img className="design-poster" alt="" loading="lazy" onError={() => setUnavailable(true)}
+      width={format === 'landscape' ? 256 : 144} height={format === 'landscape' ? 144 : 256}
+      src={`./template-thumbnails/${id}-${format}.webp`} />;
+}
 
 export function DesignPlayer({ project, state, settings, format }: {
   project: string; state: DesignState; settings: DesignSettings; format: Format;
@@ -64,7 +74,7 @@ function EncodedPreview({ project, state, format, saved }: {
 }
 
 function RemotionPlayer({ state, settings, format, template }: {
-  state: DesignState; settings: DesignSettings; format: Format; template: Template;
+  state: DesignState; settings: DesignSettings; format: Format; template: RemotionTemplateId;
 }) {
   const player = useRef<PlayerRef>(null);
   const inputProps: DesignCompositionProps = useMemo(() => ({
@@ -154,9 +164,7 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
         recommended={rankTemplates({ ...preferences, primary: state.recommendation, reason: state.reason, topic: state.manifest.title,
           format, clips: state.manifest.scenes.flatMap(({ clips }) => clips) })} disabled={busy} choose={(id) => set('template', id)}
         toggleFavorite={(id, favorite) => void run(async () => setPreferences(await api.setFavorite({ id, favorite })))}
-        thumbnail={(id) => <img className="design-poster" alt="" loading="lazy"
-          width={format === 'landscape' ? 256 : 144} height={format === 'landscape' ? 144 : 256}
-          src={`./template-thumbnails/${id}-${format}.webp`} />} />
+        thumbnail={(id) => <TemplatePoster key={`${id}/${format}`} id={id} format={format} />} />
     </section>
     <div className="design-workbench">
       <section className="card panel">

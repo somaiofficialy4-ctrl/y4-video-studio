@@ -11,6 +11,7 @@ import { catalog } from '../../design/catalog.ts';
 import { hyperframesTemplate } from '../../design/hyperframes.ts';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
+import { verifyCatalogBatch } from './catalog-batch.ts';
 import { renderMotion, type ProofEngine } from './render.ts';
 import type { DesignService } from './service.ts';
 
@@ -201,9 +202,13 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         throw new Error('Unexpected design fixture inputs ' + JSON.stringify(state.issues));
       }
       const frame = await waitFor(() => document.querySelector('[data-template=showcase] [data-stage]'), 'Landscape stage');
-      if (!frame.style.width || document.querySelectorAll('.design-choice').length !== ${catalog.length}) throw new Error('Design gallery missing.');
+      if (!frame.style.width || document.querySelectorAll('.design-choice').length !== ${Math.min(12, catalog.length)}) throw new Error('Design gallery missing.');
       document.querySelector('[aria-label="Template engine"] button:last-child').click();
-      await waitFor(() => document.querySelectorAll('.design-choice').length === ${catalog.filter(({ engine }) => engine === 'HyperFrames').length} &&
+      const search = [...document.querySelectorAll('label')].find(node => node.textContent.includes('Template search')).querySelector('input');
+      const inputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const searchFor = (value) => { inputValue.call(search, value); search.dispatchEvent(new Event('input', {bubbles: true})); };
+      searchFor('Interface Walkthrough');
+      await waitFor(() => document.querySelectorAll('.design-choice').length === 1 &&
         [...document.querySelectorAll('.design-choice')].some(node => node.textContent.includes('Interface Walkthrough')), 'HyperFrames filter');
       document.querySelector('[aria-label="Add Interface Walkthrough to favorites"]').click();
       await waitFor(() => document.querySelector('[aria-label="Remove Interface Walkthrough from favorites"]')?.getAttribute('aria-pressed') === 'true',
@@ -212,7 +217,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       await waitFor(() => document.querySelectorAll('.design-choice').length === 1, 'Favorites collection');
       button('Browse').click();
       document.querySelector('[aria-label="Template engine"] button:first-child').click();
-      await waitFor(() => document.querySelectorAll('.design-choice').length === ${catalog.length}, 'Full gallery');
+      searchFor('');
+      await waitFor(() => document.querySelectorAll('.design-choice').length === ${Math.min(12, catalog.length)}, 'Full gallery');
       (await waitFor(() => button('Import original Y4 logo'), 'Logo picker')).click();
       await waitFor(() => document.querySelector('[data-y4-logo]')?.naturalWidth > 0, 'Imported logo');
       const template = [...document.querySelectorAll('.design-choice')].find(node => node.textContent.includes('Website and App Demonstration'));
@@ -308,6 +314,13 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     })()
   `);
   console.log('Phase 7A verified Storyboard import, four timing tracks, proxy seeking, persistent edits, undo/redo and Design Studio reapproval');
+  const batchDir = process.env.Y4_CATALOG_BATCH_DIR;
+  if (batchDir) {
+    await verifyCatalogBatch({ design, project: motionProject.id, revision: Number(motionSmoke),
+      bundlePath: join(dirname(page), 'motion'), batchDir });
+    return;
+  }
+
   for (const format of ['landscape', 'portrait'] as const) {
     const request = JSON.stringify({ project: motionProject.id, revision: Number(motionSmoke), format });
     const result: { url: string } = await window.webContents.executeJavaScript(`window.studioDesign.renderProof(${request})`);

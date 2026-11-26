@@ -1,4 +1,5 @@
 import { templates, type DesignSettings, type Template } from './contracts.ts';
+import { hyperframesEditorial, remotionEditorial, type HyperFramesEditorialId, type RemotionEditorialId } from './editorial-recipes.ts';
 import { hyperframesTemplates } from './hyperframes.ts';
 
 export const categories = [
@@ -41,6 +42,14 @@ export const catalog: readonly TemplateEntry[] = [
     const id = key as Template;
     return { ...details, id, engine: 'Remotion', category: legacyCategories[id] };
   }),
+  ...Object.entries(remotionEditorial).map(([id, design]): TemplateEntry => ({
+    id: id as RemotionEditorialId, name: design.name, category: design.category, engine: 'Remotion',
+    description: `${design.label} · ${design.frame} footage frame`,
+  })),
+  ...Object.entries(hyperframesEditorial).map(([id, design]): TemplateEntry => ({
+    id: id as HyperFramesEditorialId, name: design.name, category: design.category, engine: 'HyperFrames',
+    description: `${design.label} · ${design.frame} footage frame`,
+  })),
   ...hyperframesTemplates.map((entry): TemplateEntry => ({ ...entry, engine: 'HyperFrames' })),
 ];
 

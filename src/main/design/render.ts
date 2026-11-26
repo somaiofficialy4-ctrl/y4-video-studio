@@ -88,12 +88,12 @@ function renderProps(state: DesignState, format: Format, url: (id: string) => st
 
 type RenderRequest = {
   bundlePath: string; state: DesignState; files: ReadonlyMap<string, LocalMedia>;
-  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview'; proofStart?: number;
+  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview'; proofStart?: number; proofFrames?: number;
 };
 
 // Both engines share the render slot, approval gates and narration mux.
 let activeRender = false;
-export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0 }: RenderRequest) {
+export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0, proofFrames = 3 * fps }: RenderRequest) {
   if (activeRender) throw new Error('Wait for the current local render to complete.');
   if (profile === 'preview' && !needsEncodedPreview(state)) throw new Error('The current design uses the live Remotion preview.');
   if (profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
@@ -108,10 +108,11 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
   }
   const proof = profile !== 'production';
   const from = profile === 'outro-proof' ? outroStart : profile === 'proof' ? proofStart : 0;
-  if (!Number.isInteger(from) || from < 0 || (profile === 'proof' && from + 3 * fps > totalFrames)) {
+  if (!Number.isInteger(from) || from < 0 || (profile === 'proof' && (!Number.isInteger(proofFrames) || proofFrames < 1 ||
+      proofFrames > 3 * fps || from + proofFrames > totalFrames))) {
     throw new Error('The selected proof range is outside the production timeline.');
   }
-  const to = profile === 'preview' ? state.preview.frames - 1 : profile === 'proof' ? from + 3 * fps - 1 : totalFrames - 1;
+  const to = profile === 'preview' ? state.preview.frames - 1 : profile === 'proof' ? from + proofFrames - 1 : totalFrames - 1;
   const controller = new AbortController();
   cancelSignal(() => controller.abort());
   const frameCount = to - from + 1;

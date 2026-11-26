@@ -214,7 +214,13 @@ npm run build
 npm run smoke
 ```
 
-Run `Y4_VERIFY_ACTIVE_CATALOG=1 npm run smoke` to encode opening proofs in both orientations for every currently registered template. The default smoke run covers the Website Demonstration template from each engine and both HyperFrames outros.
+Run the resumable local catalog verifier for the authored templates. It checks eight moving frames per template and orientation through the registered engine, creates a WebP poster, and writes a consolidated `report.json` plus per-orientation receipts. Receipts are reused when the renderer and recipe fingerprints and poster checksum match. The committed verification ledger and posters can seed a fresh cache.
+
+```sh
+Y4_CATALOG_BATCH_DIR=/tmp/y4-editorial-batch Y4_CATALOG_INSTALL=1 npm run catalog:batch
+```
+
+To bound a session, set `Y4_CATALOG_LIMIT` to the maximum number of new orientation jobs, or select one engine with `Y4_CATALOG_ENGINE=Remotion` or `Y4_CATALOG_ENGINE=HyperFrames`. Set `Y4_CATALOG_INCLUDE_LEGACY=1` to include the original designs. The full-size production checks use separate smoke options so catalog authoring can reuse existing master evidence.
 
 Optionally run `Y4_VERIFY_FULL_DESIGN=1 npm run smoke` to encode and verify the complete 60-second Full HD landscape fixture. It uses local test media, takes longer than the normal smoke suite, and discards the fixture video afterward.
 

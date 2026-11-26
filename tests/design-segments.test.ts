@@ -1,3 +1,4 @@
+import { catalog } from '../src/design/catalog.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { defaultDesign, type DesignState } from '../src/design/contracts.ts';
@@ -43,6 +44,6 @@ test('Phone framing can outrank a recently used whole-video recommendation for v
   const [{ id, reason }] = rankTemplates({ primary: 'demo', reason: 'A product demonstration.',
     topic: 'Android mobile app', format: 'portrait', recent: ['demo'], favorites: [],
     clips: [{ width: 1080, height: 1920, provenance: 'Product footage' }] });
-  assert.equal(id, 'hf-phone-review');
+  assert.equal(catalog.find((entry) => entry.id === id)?.category, 'Mobile App Showcase');
   assert.match(reason, /mobile app.*Tall moving footage/);
 });

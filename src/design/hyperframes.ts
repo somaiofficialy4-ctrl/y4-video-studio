@@ -1,3 +1,6 @@
+import { hyperframesRecipe, type HyperFramesEditorialId } from './editorial-recipes.ts';
+import { editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
+import type { CSSProperties } from 'react';
 import { defaultStyle, fonts, sizedArea } from './style.ts';
 import { dimensions, fps, type DesignSettings, type DesignManifest, type Format } from './contracts.ts';
 
@@ -16,10 +19,10 @@ export const hyperframesTemplates = [
     description: 'Archival-style video panel and a scene-by-scene chronology with an active chapter marker.' },
 ] as const;
 
-export type HyperFramesTemplateId = typeof hyperframesTemplates[number]['id'];
+export type HyperFramesTemplateId = typeof hyperframesTemplates[number]['id'] | HyperFramesEditorialId;
 
 export function isHyperFramesTemplate(template: unknown): template is HyperFramesTemplateId {
-  return hyperframesTemplates.some(({ id }) => id === template);
+  return typeof template === 'string' && (!!hyperframesRecipe(template) || hyperframesTemplates.some(({ id }) => id === template));
 }
 
 export function hyperframesArea(id: HyperFramesTemplateId, format: Format) {
@@ -30,6 +33,10 @@ export function hyperframesArea(id: HyperFramesTemplateId, format: Format) {
 
 const escape = (value: string) => value.replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
+const css = (styles: CSSProperties) => Object.entries(styles)
+  .filter(([, value]) => value !== undefined)
+  .map(([key, value]) => `${key.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase())}:${typeof value === 'number' &&
+    !['opacity', 'fontWeight', 'lineHeight'].includes(key) ? `${value}px` : value}`).join(';');
 const color = (value: string, fallback: string) => /^#[\da-f]{6}$/i.test(value) ? value : fallback;
 
 export function walkthroughHtml({ manifest, settings, format, from, frames, outroFrom, scale, asset }: {
@@ -40,6 +47,8 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
   const portrait = format === 'portrait';
   const customization = settings.style ?? defaultStyle;
   const template = isHyperFramesTemplate(settings.template) ? settings.template : hyperframesTemplate.id;
+  const recipe = hyperframesRecipe(template);
+  const editorial = recipe ? editorialLayout(recipe, format, settings, scale) : undefined;
   const phone = template === 'hf-phone-review';
   const history = template === 'hf-history-rail';
   const area = sizedArea(hyperframesArea(template, format), customization.frameSize);
@@ -58,7 +67,7 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
     `id="${id}" data-start="${(start - from) / fps}" data-duration="${(stop - start) / fps}" data-track-index="${track}"`;
   const sections: string[] = [];
   let serial = 0;
-  function shot(start: number, stop: number, label: string, video?: string, trim = 0, contain = false, animate = true, chapter = 0) {
+  function shot(start: number, stop: number, label: string, video?: string, trim = 0, contain = false, animate = true, chapter = 0, clipAspect = 16 / 9) {
     start = Math.max(start, from);
     stop = Math.min(end, stop);
     if (stop <= start) return;
@@ -71,12 +80,30 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       ${history ? `<ol class="chapters">${manifest.scenes.filter(({ branding }) => !branding)
         .map(({ index }) => `<li${index === chapter ? ' class="active"' : ''}>Cutubka ${index + 1}</li>`).join('')}</ol>` : ''}
     </section>`);
+    if (editorial && recipe) {
+      const graphics = customization.graphics ? editorialGraphic(recipe, chapter, manifest.scenes.filter(({ branding }) => !branding).length,
+        accent, gradient).map((shape) => `<i style="${escape(css(shape))}"></i>`).join('') : '';
+      const caption = label.split(' · ')[1];
+      const chrome = editorial.bar ? `<div style="height:${editorial.bar}px;border-bottom:1px solid #d9e6ef;color:#e0f2fe;
+        padding-left:${14 * scale}px;font-size:${24 * scale}px">${recipe.frame === 'browser' ? '●  ●  ●' : ''}</div>` : '';
+      sections[sections.length - 1] = `<section class="clip shot editorial ${animate && motion ? 'animated' : ''}" ${timing(`shot-${id}`, start, stop, 0)}>
+        <div style="${escape(css(editorial.stage))}">${chrome}${video ? '' : '<div class="missing">Missing approved footage</div>'}</div>
+        <div class="editorial-title" style="${escape(css(editorial.headline))}"><div style="${escape(css(editorial.label))}">${escape(recipe.label)}${caption ? ` · ${escape(caption)}` : ''}</div>
+        <h1 style="${escape(css(editorial.title))}">${escape(manifest.title)}</h1></div>
+        <div class="editorial-graphic" style="${escape(css(editorial.graphic))}" aria-hidden="true">${graphics}</div></section>`;
+    }
     if (video) {
+      const stage = editorial?.screen;
+      const ratio = stage ? (width * stage.w) / Math.max(1, height * stage.h - 100 * editorial.bar / scale) : undefined;
+      if (ratio && Math.min(clipAspect / ratio, ratio / clipAspect) < .7) contain = true;
       const zoom = contain ? 1 : 1 + customization.cameraZoom / 100;
       const inset = 50 * (1 - 1 / zoom);
+      const position = stage ? `left:calc(${stage.x}% + ${3 * scale}px);top:calc(${stage.y}% + ${editorial.bar + 3 * scale}px);
+        width:calc(${stage.w}% - ${6 * scale}px);height:calc(${stage.h}% - ${editorial.bar + 6 * scale}px);
+        border-radius:${(customization.radius ?? 8) * scale}px;` : '';
       sections.push(`<video ${timing(`video-${id}`, start, stop, 1)} class="clip footage${animate && motion ? ` animated ${transition}` : ''}"
         src="${escape(video)}" muted playsinline data-volume="0" data-media-start="${trim / fps}"
-        style="object-fit:${contain ? 'contain' : 'cover'};object-position:${customization.focusX}% ${customization.focusY}%;
+        style="${position}object-fit:${contain ? 'contain' : 'cover'};object-position:${customization.focusX}% ${customization.focusY}%;
         scale:${zoom};--zoom-inset:${inset}%"></video>`);
     }
   }
@@ -102,7 +129,7 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
         shot(start, stop, source ? `${name} · ${clip.provenance}` : name,
           source, clip.trim + start - clip.from,
           clip.framing[format] === 'contain' || (phone && Math.min(clip.width / clip.height / phoneRatio, phoneRatio / (clip.width / clip.height)) < .75),
-          scene.motion !== false, scene.index);
+          scene.motion !== false, scene.index, clip.width / clip.height);
         cursor = stop;
       }
       if (cursor < sceneEnd) shot(cursor, sceneEnd, `Step ${scene.index + 1}`);
@@ -155,6 +182,9 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       .missing{display:grid;place-items:center;height:80%;color:#891d26;font-weight:700;font-size:${36 * scale}px}
       .logo{position:absolute;${settings.logoPosition === 'right' ? 'right' : 'left'}:7%;top:5%;width:12%;height:5%;object-fit:contain}
       .closing{display:grid;place-items:center;text-align:center}.closing img{width:${240 * scale}px;height:${155 * scale}px;object-fit:contain}
+      .editorial h1{font-family:inherit}.editorial-graphic i{display:block}
+      ${recipe?.reveal !== 'still' && recipe ? `.editorial.animated .editorial-title,.editorial.animated .editorial-graphic{animation:editorial-enter .46s ease-out both}
+        @keyframes editorial-enter{from{${css(editorialEntrance(recipe,motion,scale))}}to{opacity:1;transform:none;clip-path:none}}` : ''}
       .outro strong{display:block;font-size:${94 * scale}px;letter-spacing:-.055em;color:#101820}
       .outro strong::after{display:block;content:'';margin:.1em auto 0;width:55%;height:${8 * scale}px;background:${accent}}
       .shot.animated header,.outro div{animation:reveal .55s ease-out both}

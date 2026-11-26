@@ -1,14 +1,16 @@
+import { remotionRecipe } from './editorial-recipes.ts';
+import { editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
 import { AbsoluteFill, Easing, Html5Audio, Html5Video, Img, OffthreadVideo, Sequence, interpolate,
   useCurrentFrame, useVideoConfig } from 'remotion';
 import { outroStart, totalFrames, type DesignClip, type DesignManifest, type DesignScene,
-  type DesignSettings, type Format, type Template } from './contracts.ts';
+  type DesignSettings, type Format, type Template, type RemotionTemplateId } from './contracts.ts';
 import type { PreviewTiming } from './timing.ts';
 import { defaultStyle, fonts, sizedArea, type DesignStyle } from './style.ts';
 import { layouts, transitionAt } from './visuals.ts';
 
 export type DesignCompositionProps = {
-  manifest: DesignManifest; settings: DesignSettings; template: Template; format: Format;
+  manifest: DesignManifest; settings: DesignSettings; template: RemotionTemplateId; format: Format;
   renderSources?: boolean;
   preview?: PreviewTiming;
 };
@@ -137,7 +139,38 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
 }) {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
-  const layout = layouts[template][format];
+  const editorial = remotionRecipe(template);
+  if (editorial) {
+    const visual = editorialLayout(editorial, format, settings, 1);
+    const custom = settings.style ?? defaultStyle;
+    const remaining = (1 - interpolate(frame + elapsed, [0, Math.round(fps * .45)], [0, 1], clamp)) * settings.motion / 100;
+    const sceneCount = manifest.scenes.filter(({ branding }) => !branding).length;
+    const cut = transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
+    return <AbsoluteFill data-template={template} style={{ background: custom.background === 'white' ? 'white' :
+      `linear-gradient(155deg, white 50%, ${settings.gradient})` }}>
+      <div style={{ ...visual.headline, ...editorialEntrance(editorial, remaining) }}>
+        <div style={visual.label}>{editorial.label}</div><h1 style={visual.title}>{manifest.title}</h1>
+      </div>
+      <div data-stage style={{ ...visual.stage, opacity: cut.opacity, clipPath: `inset(0 ${cut.inset}% 0 0)`,
+        translate: `${cut.shift}px 0` }}>
+        {visual.bar > 0 && <div aria-hidden="true" style={{ height: visual.bar, borderBottom: '2px solid #d9e6ef',
+          color: '#e0f2fe', paddingLeft: 16, fontSize: 24, fontWeight: 700 }}>{editorial.frame === 'browser' ? '●  ●  ●' : ''}</div>}
+        <div style={{ position: 'absolute', inset: `${visual.bar}px 0 0`, overflow: 'hidden' }}>
+          {clip?.url ? <ClipImage clip={clip} format={format}
+            frameAspect={(width * visual.screen.w / 100) / Math.max(1, height * visual.screen.h / 100 - visual.bar)}
+            strength={settings.motion / 100} renderSources={!!renderSources} zoom={1 - remaining} customization={custom} /> :
+            <div style={{ color: 'white', padding: 24, fontSize: 32 }}>Missing approved footage</div>}
+        </div>
+        {clip && <span data-provenance style={{ position: 'absolute', left: 14, top: visual.bar + 14, padding: '4px 8px',
+          fontSize: 21, fontWeight: 700, background: 'white', color: ink, borderRadius: 5 }}>{clip.provenance}</span>}
+      </div>
+      {custom.graphics && <div aria-hidden="true" style={{ ...visual.graphic, ...editorialEntrance(editorial, remaining) }}>
+        {editorialGraphic(editorial, scene, sceneCount, settings.accent, settings.gradient).map((style, index) => <i key={index} style={style} />)}
+      </div>}
+    </AbsoluteFill>;
+  }
+  const legacy = template as Template;
+  const layout = layouts[legacy][format];
   const strength = settings.motion / 100;
   const customization = settings.style ?? defaultStyle;
   const entrance = interpolate(frame + elapsed, [0, Math.max(1, (0.18 + strength * 0.22) * fps)], [0, 1], clamp);
@@ -166,11 +199,11 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
 
   return <AbsoluteFill data-template={template} style={{ background: 'white', color: ink,
     backgroundImage: customization.background === 'white' ? undefined : `radial-gradient(ellipse at ${portrait ? '50% 65%' : '78% 55%'}, ${settings.gradient}, white 66%)` }}>
-    {customization.graphics && <Motif template={template} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} playback={sceneFrames ? Math.min(1, (frame + elapsed + 1) / sceneFrames) : zoom} />}
+    {customization.graphics && <Motif template={legacy} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} playback={sceneFrames ? Math.min(1, (frame + elapsed + 1) / sceneFrames) : zoom} />}
     <div style={{ ...location(headline), overflow: 'hidden', translate: `0 ${(1 - emphasis) * 32 * strength}px`,
       opacity: 0.55 + emphasis * 0.45 }}>
       <div style={{ fontSize: portrait ? 30 : 26, letterSpacing: '0.06em', fontWeight: 780, color: template === 'alert' ? warning : '#164963' }}>
-        {labels[template]}
+        {labels[legacy]}
       </div>
       <div style={{ fontSize: size * customization.textSize / 100, fontFamily: fonts[settings.style?.font ?? (template === 'documentary' ? 'editorial' : template === 'terminal' ? 'mono' : 'system')], lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
         marginTop: 12, overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical',

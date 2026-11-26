@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node scripts/test.mjs",
+    "catalog:batch": "node scripts/catalog-batch.mjs",
     "smoke": "npm run build && electron . --y4-smoke"
   },
   "dependencies": {

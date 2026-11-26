@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { hyperframesRecipe, remotionRecipe } from '../src/design/editorial-recipes.ts';
 import { layouts } from '../src/design/visuals.ts';
 import { isHyperFramesTemplate } from '../src/design/hyperframes.ts';
 import { catalog, categories, filterCatalog } from '../src/design/catalog.ts';
@@ -14,7 +15,7 @@ test('Gallery registers only runnable template IDs and filters by engine, catego
   assert.equal(categories.length, 25);
   assert.equal(new Set(catalog.map(({ id }) => id)).size, catalog.length);
   for (const { engine, id } of catalog) {
-    assert.ok(engine === 'HyperFrames' ? isHyperFramesTemplate(id) : Object.hasOwn(layouts, id), `Missing renderer for ${id}`);
+    assert.ok(engine === 'HyperFrames' ? isHyperFramesTemplate(id) : Object.hasOwn(layouts, id) || !!remotionRecipe(id), `Missing renderer for ${id}`);
   }
   const release = process.env.Y4_REQUIRE_COMPLETE_CATALOG === '1';
   for (const engine of ['Remotion', 'HyperFrames'] as const) {
@@ -28,8 +29,9 @@ test('Gallery registers only runnable template IDs and filters by engine, catego
   }
   assert.deepEqual(filterCatalog({ engine: 'HyperFrames', category: 'Website Demonstration', search: 'interface WALK' })
     .map(({ id }) => id), ['hf-interface-walkthrough']);
-  assert.deepEqual(filterCatalog({ engine: 'Remotion', category: 'Website Demonstration', search: '' })
-    .map(({ id }) => id), ['demo']);
+  const website = filterCatalog({ engine: 'Remotion', category: 'Website Demonstration', search: '' });
+  assert.ok(website.some(({ id }) => id === 'demo'));
+  assert.ok(website.every(({ engine, category }) => engine === 'Remotion' && category === 'Website Demonstration'));
   assert.throws(() => templateId('unknown'), /known template/);
 });
 
@@ -56,13 +58,53 @@ test('Gallery preferences persist and do not change project data or erase recent
 
 
 test('Every registered gallery design ships with distinct lightweight WebP render posters', () => {
+  const evidence = JSON.parse(readFileSync('CATALOG_VERIFICATION.json', 'utf8')) as {
+    id: string; engine: string; format: string; width: number; height: number; fps: number; frames: number; posterHash: string;
+  }[];
+  const records = new Map(evidence.map((sample) => [`${sample.id}/${sample.format}`, sample]));
+  assert.equal(records.size, evidence.length, 'Duplicate catalog verification receipt');
   const hashes = new Set<string>();
-  for (const { id } of catalog) for (const format of ['landscape', 'portrait'] as const) {
+  for (const { id, engine } of catalog) for (const format of ['landscape', 'portrait'] as const) {
     const image = readFileSync(join('src/renderer/template-thumbnails', `${id}-${format}.webp`));
     assert.equal(image.toString('ascii', 8, 12), 'WEBP');
     assert.ok(image.length > 256 && image.length <= 32 * 1024, `${id} · ${format} must use a lightweight poster`);
     const hash = createHash('sha256').update(image).digest('hex');
     assert.ok(!hashes.has(hash), `Duplicate poster for ${id} · ${format}`);
     hashes.add(hash);
+    if (remotionRecipe(id) || hyperframesRecipe(id)) {
+      const sample = records.get(`${id}/${format}`);
+      assert.ok(sample, `Missing an actual render receipt for ${id}/${format}`);
+      assert.equal(sample.engine, engine);
+      assert.equal(sample.posterHash, hash);
+      assert.equal(sample.fps, 30);
+      assert.equal(sample.frames, 8);
+      assert.equal(sample.width, format === 'landscape' ? 768 : 432);
+      assert.equal(sample.height, format === 'landscape' ? 432 : 768);
+    }
+  }
+});
+
+
+test('Authored editorial layouts have distinct geometry and bounded, non-overlapping regions in both formats', () => {
+  const editorials = catalog.flatMap(({ id }) => {
+    const recipe = remotionRecipe(id) ?? hyperframesRecipe(id);
+    return recipe ? [{ id, recipe }] : [];
+  });
+  assert.ok(editorials.length >= 40);
+  for (const format of ['landscape', 'portrait'] as const) {
+    const geometries = new Set<string>();
+    for (const { id, recipe } of editorials) {
+      const rects = recipe[format];
+      const signature = JSON.stringify(rects);
+      assert.ok(!geometries.has(signature), `Duplicated visual geometry for ${id} · ${format}`);
+      geometries.add(signature);
+      for (const [index, [x, y, w, h]] of rects.entries()) {
+        assert.ok(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 100 && y + h <= 100, id);
+        for (const [left, top, wide, tall] of rects.slice(index + 1)) {
+          assert.ok(x >= left + wide || left >= x + w || y >= top + tall || top >= y + h,
+            `Overlapping visual regions for ${id} · ${format}`);
+        }
+      }
+    }
   }
 });

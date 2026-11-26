@@ -9,6 +9,7 @@ export const templates = {
   explainer: { name: 'Technology Explainer', description: 'Chapter markers and a progressive visual path.' },
 } as const;
 export type Template = keyof typeof templates;
+export type RemotionTemplateId = Template | import('./editorial-recipes.ts').RemotionEditorialId;
 export type Format = 'landscape' | 'portrait';
 export const fps = 30;
 export const totalFrames = 60 * fps;
@@ -19,7 +20,7 @@ export const dimensions = {
 } satisfies Record<Format, { width: number; height: number }>;
 
 export interface DesignSettings {
-  template: Template | import('./hyperframes.ts').HyperFramesTemplateId | 'automatic';
+  template: RemotionTemplateId | import('./hyperframes.ts').HyperFramesTemplateId | 'automatic';
   motion: number;
   transition: 'slide' | 'wipe' | 'fade';
   accent: string;
