@@ -4,11 +4,11 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 
 ## Catalog checkpoint
 
-- **Implemented** · 629/1,000 (316/500 Remotion and 313/500 HyperFrames).
+- **Implemented** · 813/1,000 (407/500 Remotion and 406/500 HyperFrames).
 - **Frame-verified in both orientations** · 71 from the baseline.
 - **Fully verified per template** · No catalog-wide count established. Opening frame evidence and full-master fixture coverage are recorded below.
-- **Remaining to implement** · 371 (184 Remotion, 187 HyperFrames).
-- **Remaining opening proof pairs** · 558 registered designs.
+- **Remaining to implement** · 187 (93 Remotion, 94 HyperFrames).
+- **Remaining opening proof pairs** · 742 registered designs.
 
 | Category | Remotion | HyperFrames |
 | --- | ---: | ---: |
@@ -19,21 +19,21 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 | Mobile App Showcase | 20 | 20 |
 | Software Comparison | 20 | 20 |
 | Cybersecurity Alerts | 20 | 20 |
-| Technology Explainers | 2 | 2 |
+| Technology Explainers | 20 | 20 |
 | Cinematic Technology | 20 | 20 |
 | Minimalist Professional | 20 | 20 |
 | Futuristic Technology | 20 | 20 |
-| Animated Infographics | 3 | 2 |
+| Animated Infographics | 20 | 20 |
 | 3D Motion Graphics | 20 | 20 |
 | Gaming News | 20 | 20 |
 | Documentary Technology | 2 | 1 |
 | Breaking News | 20 | 20 |
 | Product Reviews | 20 | 20 |
-| Step-by-Step Tutorials | 1 | 1 |
+| Step-by-Step Tutorials | 20 | 20 |
 | Social Media Technology | 1 | 1 |
-| Data Visualization | 1 | 1 |
+| Data Visualization | 20 | 20 |
 | Digital Business | 1 | 1 |
-| Programming and Development | 2 | 1 |
+| Programming and Development | 20 | 20 |
 | Open Source Software | 1 | 1 |
 | Technology History | 2 | 2 |
 | Experimental Motion Design | 20 | 20 |
@@ -41,6 +41,7 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 - Batch 1 registered 190 designs. Structural catalog checks passed in both orientations.
 - Batch 2 registered 184 designs. Structural catalog checks passed in both orientations.
 - Batch 3 registered 184 designs. Structural catalog checks passed in both orientations.
+- Batch 4 registered 184 designs. Structural catalog checks passed in both orientations.
 
 The expansion uses category briefs, 20 editorial directions, 14 independently arranged landscape and portrait compositions, and shared footage, typography, graphic and motion primitives. Edition IDs route through the existing engine selectors. The default edition treatment uses a white field. It preserves approved headlines and clip provenance, and scene graphics derive from actual timeline position. The gallery shows its preview prompt until a render-derived poster is installed.
 
