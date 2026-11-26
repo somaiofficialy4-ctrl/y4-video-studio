@@ -1,14 +1,14 @@
 # Phase 7B.3 progress
 
-Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requires manual authorization.
+Catalog verification is complete. The preserved baseline is commit `c3b0eef`. Phase 8 awaits manual authorization.
 
 ## Catalog checkpoint
 
 - **Implemented** · 1,000/1,000 (500/500 Remotion and 500/500 HyperFrames).
-- **Frame-verified in both orientations** · 633 through verification chunk 11 (500 Remotion and 133 HyperFrames).
-- **Fully verified per template** · No catalog-wide count established. Opening frame evidence and full-master fixture coverage are recorded below.
+- **Frame-verified in both orientations** · 1,000/1,000 (500 Remotion and 500 HyperFrames).
+- **Fully verified per template** · Full-duration master checks cover the mixed-engine and HyperFrames-only fixture profiles in both orientations.
 - **Remaining to implement** · 0 (0 Remotion, 0 HyperFrames).
-- **Remaining opening proof pairs** · 367 through verification chunk 11, all HyperFrames.
+- **Remaining opening proof pairs** · 0.
 
 | Category | Remotion | HyperFrames |
 | --- | ---: | ---: |
@@ -44,7 +44,7 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 - Batch 4 registered 184 designs. Structural catalog checks passed in both orientations.
 - Batch 5 registered 187 designs. Structural catalog checks passed in both orientations.
 
-The expansion uses category briefs, 20 editorial directions, 14 independently arranged landscape and portrait compositions, and shared footage, typography, graphic and motion primitives. Edition IDs route through the existing engine selectors. The default edition treatment uses a white field. It preserves approved headlines and clip provenance, and scene graphics derive from actual timeline position. The gallery shows its preview prompt until a render-derived poster is installed.
+The expansion uses category briefs, 20 editorial directions, 14 independently arranged landscape and portrait compositions, and shared footage, typography, graphic and motion primitives. Edition IDs route through the existing engine selectors. The default edition treatment uses a white field. It preserves approved headlines and clip provenance, and scene graphics derive from actual timeline position. The gallery ships one render-derived poster per design and orientation.
 
 ## Implementation
 
@@ -55,8 +55,8 @@ The expansion uses category briefs, 20 editorial directions, 14 independently ar
 
 ## Verification ledger
 
-- Through chunk 11, the continuous verification had installed 1,124 edition receipts and reported zero failures. All Remotion opening proof pairs and posters are complete. The verification runner continues with HyperFrames.
-- The first four full-verification chunks rendered 400 orientation proofs and reused the representative receipts with zero reported failures. Proof commit `77df047` holds the four chunks and 566 posters. The ongoing batch writes newer evidence to the ledger after each completed chunk.
+- The existing continuous verifier exited successfully. Its final report recorded 34 rendered and 1,824 reused edition orientation jobs, with zero pending and zero failures. All 1,858 edition jobs match installed receipts. The committed ledger contains 1,978 receipts including 120 baseline editorial checks. Prior smoke evidence covers the 22 legacy orientation checks.
+- The strict gallery suite passed all four checks with both catalog release gates enabled. It confirmed all 25 category balances and engine IDs, saved favorites, distinct layouts, and 2,000 unique lightweight WebP posters with matching checksums for all receipt-backed renders. The desktop build copied all 2,000 posters byte-for-byte.
 
 - Both native portrait fixture masters passed at 1080×1920, H.264, 30 FPS, 1,800 frames and 60.000 seconds. The mixed-engine and HyperFrames-only profiles each passed the branded ending check and preserved the 59-second narration track with no detected silence of 40 ms or longer at −45 dB. Reproduce both with `Y4_VERIFY_PORTRAIT_MASTERS=1 npm run smoke`.
 
@@ -72,9 +72,15 @@ The expansion uses category briefs, 20 editorial directions, 14 independently ar
 - The active catalog matrix rendered all 11 baseline IDs in both orientations. Each opening proof was 90 frames at 30 FPS, 768×432 or 432×768. The smoke suite also checked the original HyperFrames design’s outro in both orientations.
 - The 22 gallery posters are WebP frames extracted from those approved fixture renders. Together they occupy 69,070 bytes. Electron loaded all 11 lazy posters in each orientation and the HyperFrames filter returned exactly three designs. Reproduce them with `Y4_TEMPLATE_THUMBNAILS_DIR` set to an existing empty directory when running `npm run smoke`. Each registered ID needs a distinct landscape and portrait poster.
 
-## Remaining work and continuation
+## Manual gallery check
 
-Render outstanding editions through the registered engines. This local batch command resumes from matching recipe and rendering fingerprints and installs successful posters and receipts.
+1. Run `npm start` and open Design Studio in an existing project with approved narration and footage.
+2. Confirm the gallery shows 1,000 designs. Filter one category and switch between Remotion and HyperFrames to check 20 designs per engine. Page forward and switch orientations to check the posters.
+3. Select a design from each engine. Save and approve it, then render the three-second proof. Check for moving footage and the approved publication headline. In Timeline Editor, assign the engines to neighboring scenes and check the cut in Video Preview.
+
+## Reproducing verification and scope
+
+For future catalog changes, this local command reuses matching receipts and renders the remaining registered editions through their engines.
 
 ```sh
 Y4_CATALOG_CONTINUE=1 Y4_CATALOG_EDITIONS_ONLY=1 Y4_CATALOG_BATCH_DIR=/tmp/y4-edition-verification Y4_CATALOG_INSTALL=1 npm run catalog:batch
