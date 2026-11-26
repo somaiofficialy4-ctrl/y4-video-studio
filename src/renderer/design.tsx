@@ -1,3 +1,5 @@
+import { TypographyStudio } from './typography.tsx';
+import { catalog } from '../design/catalog.ts';
 import { rankTemplates } from '../design/recommendations.ts';
 import { draftPreviewWarning } from '../content-contracts.ts';
 import { DraftWarning } from './draft-preview.tsx';
@@ -168,6 +170,10 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
         thumbnail={(id) => <TemplatePoster key={`${id}/${format}`} id={id} format={format} />} />
     </section>
     <div className="design-workbench">
+      <section className="card panel typography-panel">
+        <TypographyStudio value={settings.typography} change={(typography) => set('typography', typography)}
+          format={format} title={state.manifest.title} category={catalog.find(({ id }) => id === selected)?.category ?? ''} disabled={busy} />
+      </section>
       <section className="card panel">
         <div className="panel-heading"><h2>Design preview</h2>
           <label>Format<select value={format} onChange={(event) => setFormat(event.target.value === 'portrait' ? 'portrait' : 'landscape')}>

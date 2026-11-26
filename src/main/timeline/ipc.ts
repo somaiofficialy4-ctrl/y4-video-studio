@@ -1,3 +1,4 @@
+import { validateTypography } from '../../typography/settings.ts';
 import { templateId } from '../design/gallery.ts';
 import { timelineChannels, type TimelineEdit } from '../../timeline/contracts.ts';
 import { totalFrames } from '../../design/contracts.ts';
@@ -11,7 +12,7 @@ function integer(value: unknown, name: string, min: number, max: number) {
   return value;
 }
 
-function operation(value: unknown): TimelineEdit | 'import' | 'undo' | 'redo' {
+function operation(value: unknown, imported: (id: string) => boolean): TimelineEdit | 'import' | 'undo' | 'redo' {
   if (value === 'import' || value === 'undo' || value === 'redo') return value;
   const input = record(value);
   const kind = input.kind;
@@ -23,6 +24,7 @@ function operation(value: unknown): TimelineEdit | 'import' | 'undo' | 'redo' {
     return { kind, mode, format };
   }
   const scene = integer(input.scene, 'scene', 0, 99);
+  if (kind === 'typography') return { kind, scene, typography: input.typography === null ? null : validateTypography(input.typography, imported) };
   if (kind === 'design') {
     const template = input.template;
     const format = input.format;
@@ -42,10 +44,10 @@ function operation(value: unknown): TimelineEdit | 'import' | 'undo' | 'redo' {
   return kind === 'add' ? { kind, scene, asset: projectId(input.asset), ...times } : { kind, scene, clip, ...times };
 }
 
-export function registerTimeline(service: TimelineService, handle: (channel: string, action: (input: unknown) => unknown) => void) {
+export function registerTimeline(service: TimelineService, handle: (channel: string, action: (input: unknown) => unknown) => void, imported: (id: string) => boolean = () => false) {
   handle(timelineChannels.state, (input) => service.state(projectId(input)));
   handle(timelineChannels.change, (input) => {
     const value = record(input);
-    return service.change(projectId(value.project), integer(value.epoch, 'edit revision', 0, Number.MAX_SAFE_INTEGER - 1), operation(value.edit));
+    return service.change(projectId(value.project), integer(value.epoch, 'edit revision', 0, Number.MAX_SAFE_INTEGER - 1), operation(value.edit, imported));
   });
 }

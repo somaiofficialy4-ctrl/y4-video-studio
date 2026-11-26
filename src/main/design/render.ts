@@ -79,7 +79,8 @@ function renderProps(state: DesignState, format: Format, url: (id: string) => st
   const selected = state.settings.template;
   if (isHyperFramesTemplate(selected)) throw new Error('HyperFrames templates require the HyperFrames renderer.');
   return {
-    manifest: { ...state.manifest, logo: url('logo'), narration: undefined,
+    manifest: { ...state.manifest, ...(state.manifest.importedFonts ? { importedFonts: state.manifest.importedFonts.map((font) =>
+      ({ ...font, url: url(font.id) })) } : {}), logo: url('logo'), narration: undefined,
       scenes: state.manifest.scenes.map((scene) => ({ ...scene, clips: scene.clips.map((clip) => ({ ...clip, url: url(clip.id) })) })) },
     settings: state.settings, format,
     template: selected === 'automatic' ? state.recommendation : selected, renderSources: true,
@@ -143,7 +144,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
         }
         await renderHyperFrames({ state: segmentState, files, format, from: run.from, frames: run.end - run.from,
           outroFrom: profile === 'preview' ? state.preview.outroFrom : outroStart, scale: proof ? 0.4 : 1,
-          browser: browserExecutable, output, signal: controller.signal });
+          browser: browserExecutable, fontDir: join(bundlePath, 'public'), output, signal: controller.signal });
       } else {
         if (!(await stat(bundlePath)).isDirectory()) throw new Error('Build the Remotion bundle before rendering.');
         if (!server) {

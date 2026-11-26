@@ -1,3 +1,4 @@
+import type { TypographyFonts } from './typography-fonts.ts';
 import { publicationHeadline } from '../../design/headline.ts';
 import { closingTemplateIssue } from '../../design/segments.ts';
 import type { TimelineService } from '../timeline/service.ts';
@@ -27,7 +28,7 @@ export class DesignService {
   private logoBusy = false;
 
   constructor(private readonly studio: StudioDatabase, private readonly media: MediaService,
-    private readonly voice: VoiceService, private readonly folder: string, private readonly engine?: ProofEngine, private readonly timeline?: TimelineService) {}
+    private readonly voice: VoiceService, private readonly folder: string, private readonly engine?: ProofEngine, private readonly timeline?: TimelineService, readonly typographyFonts?: TypographyFonts) {}
 
   private row(project: string) {
     return this.studio.db.prepare('SELECT revision,settings,logo,approval FROM project_designs WHERE project=?').get(project) as
@@ -92,7 +93,19 @@ export class DesignService {
     const assigned = new Set(scenes.flatMap(({ clips }) => clips.map(({ id }) => id)));
     const suggested = recommend(brief, script ? Object.values(script.narration).join(' ') : '', assets.filter(({ id }) => assigned.has(id)));
     const settings = row ? JSON.parse(row.settings) as DesignSettings : defaultDesign;
-    const manifest = { title: publicationHeadline(script, draft), scenes, narration, narrationFrames, logo };
+    const typographyScenes = !draft && (settings.typography || scenes.some((scene) => scene.typography))
+      ? scenes.map((scene) => ({ ...scene, ...(scene.branding ? {} : { typographyContext: storyboard.scenes.find(({ index }) =>
+        index === scene.index)?.narration }) }))
+      : scenes;
+    const fontIds = new Set([settings.typography, ...scenes.map(({ typography }) => typography)]
+      .flatMap((typography) => [typography?.font, typography?.pairing].filter((id): id is string => id?.startsWith('custom-') ?? false)));
+    const importedFonts = [...fontIds].flatMap((id) => {
+      const font = this.typographyFonts?.get(id);
+      if (!font) { issues.push('Restore the selected imported font or choose another font.'); return []; }
+      files.set(id, this.typographyFonts!.file(id));
+      return [font];
+    });
+    const manifest = { ...(importedFonts.length ? { importedFonts } : {}), title: publicationHeadline(script, draft), scenes: typographyScenes, narration, narrationFrames, logo };
     const closingIssue = closingTemplateIssue({ settings, recommendation: suggested.template, manifest }, outroStart);
     if (closingIssue) issues.push(closingIssue);
     const inputs = [settings, suggested.template, script?.revision, voiceId, manifest];
@@ -219,6 +232,7 @@ export class DesignService {
 
   file(parts: string[]): LocalMedia {
     const [kind, project, id] = parts;
+    if (kind === 'font' && parts.length === 2 && this.typographyFonts) return this.typographyFonts.file(project);
     if (kind === 'proof' && parts.length === 2 && this.engine) return this.engine.file(project);
     if (parts.length !== 3 || !knownId.test(project) || !knownId.test(id)) throw new Error('Invalid production media.');
     if (kind === 'clip') {

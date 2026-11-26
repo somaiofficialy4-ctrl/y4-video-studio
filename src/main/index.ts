@@ -1,3 +1,4 @@
+import { TypographyFonts } from './design/typography-fonts.ts';
 import { TimelineService } from './timeline/service.ts';
 import { registerTimeline } from './timeline/ipc.ts';
 import { registerDesign } from './design/ipc.ts';
@@ -33,7 +34,7 @@ const smoke = process.argv.includes('--y4-smoke');
 const smokeDirectory = smoke ? mkdtempSync(join(tmpdir(), 'y4-smoke-')) : null;
 if (smokeDirectory) app.setPath('userData', smokeDirectory);
 app.disableHardwareAcceleration();
-protocol.registerSchemesAsPrivileged([{ scheme: 'y4-media', privileges: { standard: true, secure: true, stream: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: 'y4-media', privileges: { standard: true, secure: true, stream: true, corsEnabled: true } }]);
 
 let window: BrowserWindow | null = null;
 let database: StudioDatabase | undefined;
@@ -90,10 +91,13 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   registerMedia(media, providerKeys, handle);
   proofEngine = new ProofEngine(join(__dirname, 'motion'));
   const timeline = new TimelineService(db, media, voice);
-  registerTimeline(timeline, handle);
-  design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine, timeline);
+  const typographyFonts = new TypographyFonts(join(dataPath, 'typography-fonts'), join(__dirname, 'typography-fonts.py'));
+  registerTimeline(timeline, handle, (id) => !!typographyFonts.get(id));
+  design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine, timeline, typographyFonts);
   registerDesign(design, handle, smokeDirectory ? async () => ({
     canceled: false, filePaths: [join(smokeDirectory, 'design-logo.png')],
+  }) : undefined, smokeDirectory ? async () => ({
+    canceled: false, filePaths: [join(__dirname, 'typography-fonts', 'orbitron.ttf')],
   }) : undefined);
   registerFlow(new FlowService(db, media), handle, smokeDirectory ? {
     open: async (url) => { if (url !== flowUrl) throw new Error('Unexpected Flow URL.'); },
@@ -129,7 +133,10 @@ async function launch(): Promise<void> {
       const url = new URL(request.url);
       const timeFragment = /^#t=\d+(?:\.\d+)?(?:,\d+(?:\.\d+)?)?$/;
       if (design && url.hostname === 'design' && !url.search && (!url.hash || timeFragment.test(url.hash))) {
-        return mediaResponse(design.file(url.pathname.slice(1).split('/')), request);
+        const parts = url.pathname.slice(1).split('/');
+        const response = mediaResponse(design.file(parts), request);
+        if (parts[0] === 'font') response.headers.set('Access-Control-Allow-Origin', 'null');
+        return response;
       }
       if (media) return previewResponse(media, request);
     } catch { /* File is unavailable. */ }

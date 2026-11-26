@@ -1,3 +1,6 @@
+import { StyledTitle } from '../typography/title.tsx';
+import { reserveTitle, titleLayout } from '../typography/layout.ts';
+import { catalog } from './catalog.ts';
 import { remotionRecipe } from './editorial-recipes.ts';
 import { editorialDefaults, editorialEntrance, editorialGraphicLayers, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
@@ -140,6 +143,11 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
   const editorial = remotionRecipe(template);
+  const renderTitle = (box: { x: number; y: number; w: number; h: number }, footage: typeof box, label: string) => settings.typography &&
+    <StyledTitle plan={titleLayout({ settings: settings.typography, title: manifest.title, label, box: reserveTitle(box, footage), width, height, scale: 1,
+      imported: manifest.importedFonts, topic: manifest.scenes.find(({ index }) => index === scene)?.typographyContext, tallFootage: !!clip && clip.height > clip.width,
+      category: editorial?.category ?? catalog.find(({ id }) => id === template)?.category ?? '', motion: settings.motion })}
+      frame={frame + elapsed} encoded={!!renderSources} />;
   if (editorial) {
     const visual = editorialLayout(editorial, format, settings, 1);
     const custom = settings.style ?? editorialDefaults(editorial);
@@ -151,9 +159,11 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
     const cut = transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
     return <AbsoluteFill data-template={template} style={{ background: custom.background === 'white' ? 'white' :
       `linear-gradient(155deg, white 50%, ${settings.gradient})` }}>
-      <div style={{ ...visual.headline, ...editorialEntrance(editorial, remaining) }}>
+      {settings.typography ? renderTitle(
+        { x: editorial[format][1][0], y: editorial[format][1][1], w: editorial[format][1][2], h: editorial[format][1][3] }, visual.screen, editorial.label
+      ) : <div style={{ ...visual.headline, ...editorialEntrance(editorial, remaining) }}>
         <div style={visual.label}>{editorial.label}</div><h1 style={visual.title}>{manifest.title}</h1>
-      </div>
+      </div>}
       <div data-stage style={{ ...visual.stage, opacity: cut.opacity, clipPath: `inset(0 ${cut.inset}% 0 0)`,
         translate: `${cut.shift}px 0` }}>
         {visual.bar > 0 && <div aria-hidden="true" style={{ height: visual.bar, borderBottom: '2px solid #d9e6ef',
@@ -206,7 +216,7 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
   return <AbsoluteFill data-template={template} style={{ background: 'white', color: ink,
     backgroundImage: customization.background === 'white' ? undefined : `radial-gradient(ellipse at ${portrait ? '50% 65%' : '78% 55%'}, ${settings.gradient}, white 66%)` }}>
     {customization.graphics && <Motif template={legacy} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} playback={sceneFrames ? Math.min(1, (frame + elapsed + 1) / sceneFrames) : zoom} />}
-    <div style={{ ...location(headline), overflow: 'hidden', translate: `0 ${(1 - emphasis) * 32 * strength}px`,
+    {settings.typography ? renderTitle(headline, stage, labels[legacy]) : <div style={{ ...location(headline), overflow: 'hidden', translate: `0 ${(1 - emphasis) * 32 * strength}px`,
       opacity: 0.55 + emphasis * 0.45 }}>
       <div style={{ fontSize: portrait ? 30 : 26, letterSpacing: '0.06em', fontWeight: 780, color: template === 'alert' ? warning : '#164963' }}>
         {labels[legacy]}
@@ -214,7 +224,7 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
       <div style={{ fontSize: size * customization.textSize / 100, fontFamily: fonts[settings.style?.font ?? (template === 'documentary' ? 'editorial' : template === 'terminal' ? 'mono' : 'system')], lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
         marginTop: 12, overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical',
         WebkitLineClamp: headline.h >= 29 ? 4 : 2, overflow: 'hidden' }}>{manifest.title}</div>
-    </div>
+    </div>}
     <div data-stage style={{ ...location(stage), borderRadius: radius, overflow: 'hidden',
       background: template === 'demo' ? '#F9FCFF' : `linear-gradient(135deg, white, ${settings.gradient})`,
       boxShadow: template === 'showcase' ? '0 27px 65px #0c426b38' : '0 14px 35px #15395026',
@@ -247,7 +257,10 @@ function Scene({ scene, props }: { scene: DesignScene; props: DesignCompositionP
     {props.manifest.logo ? <Img src={props.manifest.logo} alt="Y4" style={{ width: '26%', height: '23%', objectFit: 'contain' }} /> :
       <p style={{ fontSize: 46 }}>Import the original Y4 logo</p>}
   </AbsoluteFill>;
-  const shot = scene.motion === false ? { ...props, settings: { ...props.settings, motion: 0 } } : props;
+  const shot = scene.motion === false || scene.typography ? { ...props, settings: {
+    ...props.settings, ...(scene.motion === false ? { motion: 0 } : {}),
+    ...(scene.typography ? { typography: scene.typography } : {}),
+  } } : props;
   let cursor = scene.from;
   const takes = [];
   for (const [slot, clip] of scene.clips.entries()) {

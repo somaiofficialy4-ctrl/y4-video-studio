@@ -1,3 +1,6 @@
+import type { ImportedFont } from '../typography/catalog.ts';
+import type { TypographySettings } from '../typography/settings.ts';
+
 export const templates = {
   news: { name: 'Modern Tech News', description: 'Editorial headline, live ticker motif and a newsroom frame.' },
   showcase: { name: 'AI Product Showcase', description: 'A floating product stage with a focused reveal.' },
@@ -26,6 +29,7 @@ export interface DesignSettings {
   accent: string;
   gradient: string;
   logoPosition: 'left' | 'right';
+  typography?: TypographySettings;
   style?: import('./style.ts').DesignStyle;
 }
 export const defaultDesign: DesignSettings = {
@@ -51,8 +55,11 @@ export interface DesignScene {
   motion?: boolean;
   branding?: boolean;
   template?: import('./catalog.ts').TemplateId;
+  typography?: TypographySettings;
+  typographyContext?: string;
 }
 export interface DesignManifest {
+  importedFonts?: ImportedFont[];
   title: string;
   scenes: DesignScene[];
   narration?: string;
@@ -73,6 +80,8 @@ export interface DesignState {
   manifest: DesignManifest;
 }
 export interface DesignApi {
+  importedFonts(): Promise<ImportedFont[]>;
+  importFont(input: { authorized: boolean }): Promise<ImportedFont | null>;
   gallery(): Promise<import('./catalog.ts').GalleryPreferences>;
   setFavorite(input: { id: import('./catalog.ts').TemplateId; favorite: boolean }): Promise<import('./catalog.ts').GalleryPreferences>;
   state(project: string): Promise<DesignState>;
@@ -84,6 +93,7 @@ export interface DesignApi {
   renderProof(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
 }
 export const designChannels = {
+  importedFonts: 'design:imported-fonts', importFont: 'design:import-font',
   gallery: 'design:gallery', setFavorite: 'design:favorite',
   state: 'design:state', save: 'design:save', approve: 'design:approve',
   importLogo: 'design:logo', renderProof: 'design:proof',

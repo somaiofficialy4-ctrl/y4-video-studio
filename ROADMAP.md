@@ -77,6 +77,10 @@ Flow and the Developer API describe Google’s position on generated-output owne
 
 - **7B.3E customization foundation.** Persisted dual-engine styling controls in project designs, with legacy defaults and reset. Mixed-engine scene composition and full-catalog benchmarking remain open.
 
+## Phase 7C — Advanced Typography and Text Design Studio
+
+Phase 7B.3 is manually approved. Phase 7C adds the offline Typography Studio to Design Studio and Timeline Editor. Its shared title compositor uses project and scene settings, approved publication text, locally bundled fonts and existing template title regions. The catalog targets and verification evidence are tracked in [PHASE_7C_PROGRESS.md](PHASE_7C_PROGRESS.md). Manual Phase 7C approval is required before Phase 8.
+
 ## Phase 8 — AI Director, Advanced Research, Video Analyzer, Quality Control, and Preview
 
 **Dependencies**

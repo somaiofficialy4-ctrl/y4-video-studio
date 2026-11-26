@@ -1,3 +1,4 @@
+import { fontById, fontFile } from '../../typography/catalog.ts';
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, copyFile, mkdtemp, rm, stat, statfs, writeFile } from 'node:fs/promises';
@@ -12,9 +13,9 @@ import type { LocalMedia } from './files.ts';
 const exec = promisify(execFile);
 const resolve = createRequire(__filename).resolve;
 
-export async function renderHyperFrames({ state, files, format, from, frames, outroFrom, scale, browser, output, signal }: {
+export async function renderHyperFrames({ state, files, format, from, frames, outroFrom, scale, browser, output, signal, fontDir }: {
   state: DesignState; files: ReadonlyMap<string, LocalMedia>; format: Format;
-  from: number; frames: number; outroFrom: number; scale: number; browser: string; output: string; signal: AbortSignal;
+  from: number; frames: number; outroFrom: number; scale: number; browser: string; fontDir: string; output: string; signal: AbortSignal;
 }) {
   let cli: string;
   try {
@@ -43,9 +44,26 @@ export async function renderHyperFrames({ state, files, format, from, frames, ou
       await copyFile(file.path, join(project, name), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
       assets.set(id, name);
     }
-    await writeFile(join(project, 'index.html'), walkthroughHtml({
+    const selectedFonts = new Map<string, string>();
+    const html = walkthroughHtml({
       manifest: state.manifest, settings: state.settings, format, from, frames, outroFrom, scale, asset: (id) => assets.get(id),
-    }));
+      fontAsset: (id) => {
+        const imported = state.manifest.importedFonts?.find((font) => font.id === id);
+        if (imported) {
+          const file = files.get(id);
+          if (!file) throw new Error('Imported font is unavailable.');
+          const name = `${id}.${imported.extension}`;
+          selectedFonts.set(name, file.path);
+          return name;
+        }
+        if (!fontById.has(id)) throw new Error('Unknown typography asset.');
+        const file = fontFile(id);
+        selectedFonts.set(file, join(fontDir, file));
+        return file;
+      },
+    });
+    for (const [file, source] of selectedFonts) await copyFile(source, join(project, file), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+    await writeFile(join(project, 'index.html'), html);
     // Only the local project, bundled runtime and staged media are visible to the composition.
     // Do not propagate provider credentials or CLI settings from the parent process.
     const env = {

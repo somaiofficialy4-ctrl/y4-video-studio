@@ -1,3 +1,5 @@
+import { TypographyStudio } from './typography.tsx';
+import type { TypographySettings } from '../typography/settings.ts';
 import { catalog, type TemplateId } from '../design/catalog.ts';
 import { isBrandingScene } from '../timeline/planning.ts';
 import { DraftWarning } from './draft-preview.tsx';
@@ -210,6 +212,9 @@ function Editor({ project }: { project: string }) {
               {catalog.map(({ id, name, engine }) => <option key={id} value={id}>{name} · {engine}</option>)}
             </select>
           </label>}
+          {!isBrandingScene(content, scene.index) && <SceneTypography key={`${scene.index}/${state.epoch}`}
+            value={scene.typography} title={state.publicationHeadline} format={format} busy={busy} category={catalog.find(({ id }) => id === scene.template)?.category ?? ''}
+            save={(typography) => void change({ kind: 'typography', scene: scene.index, typography: typography ?? null })} />}
           {isBrandingScene(content, scene.index) ? <p>The branded Follow Me outro needs no external footage.</p> : <>
           <label>Clip <select value={clip?.id ?? ''} onChange={(event) => setClipId(event.target.value)}>
             <option value="">Add approved clip</option>
@@ -236,5 +241,17 @@ function Editor({ project }: { project: string }) {
         </section>
       </div>
     </>}
+  </>;
+}
+
+function SceneTypography({ value, title, format, category, busy, save }: {
+  value?: TypographySettings; title: string; format: Format; category: string; busy: boolean;
+  save: (value?: TypographySettings) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  return <>
+    <TypographyStudio value={draft} change={setDraft} title={title} format={format} category={category} disabled={busy} />
+    {JSON.stringify(value) !== JSON.stringify(draft) &&
+      <button type="button" className="secondary" disabled={busy} onClick={() => save(draft)}>Save scene typography</button>}
   </>;
 }

@@ -1,3 +1,4 @@
+import type { TypographySettings } from '../typography/settings.ts';
 import type { TemplateId } from '../design/catalog.ts';
 import type { DesignScene } from '../design/contracts.ts';
 import type { PreviewTiming } from '../design/timing.ts';
@@ -7,7 +8,7 @@ export interface TimelineClip {
   id: string; asset: string; from: number; frames: number; trim: number; framing: SceneClip['framing'];
 }
 export interface TimelineScene {
-  index: number; from: number; frames: number; narration: string; motion: boolean; template?: TemplateId; clips: TimelineClip[];
+  index: number; from: number; frames: number; narration: string; motion: boolean; template?: TemplateId; typography?: TypographySettings; clips: TimelineClip[];
 }
 export interface TimelineContent {
   source: { script: number; voice: string; storyboard: string };
@@ -19,6 +20,7 @@ export interface TimelineIssue {
   message: string;
 }
 export interface TimelineState {
+  publicationHeadline: string;
   version: number | null;
   epoch: number;
   canUndo: boolean;
@@ -37,6 +39,7 @@ export interface TimelineState {
 }
 export type TimelineEdit =
   | { kind: 'design-all'; mode: 'automatic' | 'reset'; format: import('../design/contracts.ts').Format }
+  | { kind: 'typography'; scene: number; typography: TypographySettings | null }
   | { kind: 'design'; scene: number; template: TemplateId | 'automatic' | null; format?: import('../design/contracts.ts').Format }
   | { kind: 'scene'; scene: number; frames: number; motion: boolean }
   | { kind: 'clip'; scene: number; clip: string; from: number; frames: number; trim: number }

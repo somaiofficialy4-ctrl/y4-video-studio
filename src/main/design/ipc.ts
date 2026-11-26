@@ -1,3 +1,4 @@
+import { validateTypography } from '../../typography/settings.ts';
 import { templateId } from './gallery.ts';
 import { dialog } from 'electron';
 import { designChannels, type DesignSettings } from '../../design/contracts.ts';
@@ -37,17 +38,32 @@ function style(input: unknown): DesignStyle {
   };
 }
 
-function settings(input: unknown): DesignSettings {
-  const { template, transition, motion, logoPosition, accent, gradient, style: custom } = record(input);
+function settings(input: unknown, imported: (id: string) => boolean): DesignSettings {
+  const { template, transition, motion, logoPosition, accent, gradient, style: custom, typography } = record(input);
   if ((transition !== 'slide' && transition !== 'wipe' && transition !== 'fade') ||
     (typeof motion !== 'number' || !Number.isInteger(motion) || motion < 0 || motion > 100) ||
     (logoPosition !== 'left' && logoPosition !== 'right')) throw new Error('Choose valid design settings.');
   return { template: template === 'automatic' ? template : templateId(template), motion, transition, accent: color(accent),
-    gradient: color(gradient), logoPosition, ...(custom === undefined ? {} : { style: style(custom) }) };
+    gradient: color(gradient), logoPosition, ...(typography === undefined ? {} : { typography: validateTypography(typography, imported) }), ...(custom === undefined ? {} : { style: style(custom) }) };
 }
 
 export function registerDesign(design: DesignService, handle: (channel: string, action: (value: unknown) => unknown) => void,
-  pickLogo = () => dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Logo', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })) {
+  pickLogo = () => dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Logo', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] }),
+  pickFont = () => dialog.showOpenDialog({ properties: ['openFile'], filters: [
+    { name: 'Font', extensions: ['ttf', 'otf', 'woff', 'woff2'] },
+  ] })) {
+  const knownFont = (id: string) => !!design.typographyFonts?.get(id);
+  handle(designChannels.importedFonts, () => design.typographyFonts?.list() ?? []);
+  let pickingFont = false;
+  handle(designChannels.importFont, async (input) => {
+    if (record(input).authorized !== true) throw new Error('Confirm that you have permission to use this font.');
+    if (!design.typographyFonts || pickingFont) throw new Error('The font picker is unavailable.');
+    pickingFont = true;
+    try {
+      const file = await pickFont();
+      return file.canceled || !file.filePaths[0] ? null : await design.typographyFonts.import(file.filePaths[0]);
+    } finally { pickingFont = false; }
+  });
   handle(designChannels.gallery, () => design.gallery());
   handle(designChannels.setFavorite, (input) => {
     const { id, favorite } = record(input);
@@ -57,7 +73,7 @@ export function registerDesign(design: DesignService, handle: (channel: string, 
   handle(designChannels.state, (input) => design.state(projectId(input)));
   handle(designChannels.save, (input) => {
     const request = record(input);
-    return design.save(projectId(request.project), revisionNumber(request.revision), settings(request.settings));
+    return design.save(projectId(request.project), revisionNumber(request.revision), settings(request.settings, knownFont));
   });
   handle(designChannels.approve, (input) => {
     const request = record(input);

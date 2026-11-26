@@ -16,12 +16,15 @@ await Promise.all([
     jsx: 'automatic', minify: true,
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
+  copyFile('scripts/typography-fonts.py', 'dist/typography-fonts.py'),
   copyFile('src/renderer/index.html', 'dist/index.html'),
+  cp('assets/typography-fonts', 'dist/typography-fonts', { recursive: true }),
   cp('src/renderer/template-thumbnails', 'dist/template-thumbnails', { recursive: true }),
 ]);
 
 // Bundle sequentially to cap peak memory on the target dual-core machine.
 await bundle({
+  publicDir: resolve('assets/typography-fonts'),
   entryPoint: resolve('src/design/root.tsx'), outDir: resolve('dist/motion'),
   webpackOverride: (config) => ({ ...config, devtool: false }),
   enableCaching: false, keyboardShortcutsEnabled: false, askAIEnabled: false, interactivityEnabled: false,

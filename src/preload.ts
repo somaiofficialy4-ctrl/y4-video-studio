@@ -119,6 +119,8 @@ contextBridge.exposeInMainWorld('studioFlow', flow);
 
 
 const design: DesignApi = {
+  importedFonts: () => ipcRenderer.invoke(designChannels.importedFonts),
+  importFont: (input) => ipcRenderer.invoke(designChannels.importFont, input),
   gallery: () => ipcRenderer.invoke(designChannels.gallery),
   setFavorite: (input) => ipcRenderer.invoke(designChannels.setFavorite, input),
   state: (project) => ipcRenderer.invoke(designChannels.state, project),

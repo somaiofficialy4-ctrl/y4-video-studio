@@ -1,3 +1,4 @@
+import { publicationHeadline } from '../../design/headline.ts';
 import { rankTemplates } from '../../design/recommendations.ts';
 import { galleryPreferences } from '../design/gallery.ts';
 import { availableParallelism } from 'node:os';
@@ -9,7 +10,7 @@ import type { MediaState } from '../../media-contracts.ts';
 import { maxSceneClips } from '../../media-contracts.ts';
 import { sceneKey } from '../media/plan.ts';
 import { ResearchData } from '../research/data.ts';
-import { canPreviewScript, workingVersion } from '../content/preview.ts';
+import { canPreviewScript, draftPreviewVersion, workingVersion } from '../content/preview.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { provenance, recommend, sequenceStoryboard } from '../../design/planning.ts';
 import { previewTiming } from '../../design/timing.ts';
@@ -81,7 +82,8 @@ export class TimelineService {
 
   state(project: string): TimelineState {
     const media = this.media.state(project);
-    const script = workingVersion(this.studio, project)?.revision;
+    const scriptVersion = workingVersion(this.studio, project);
+    const script = scriptVersion?.revision;
     const head = this.head(project);
     const saved = head ? this.snapshot(project, head.version) : null;
     const content = saved?.content ?? null;
@@ -98,6 +100,7 @@ export class TimelineService {
     const eligibility = this.storyboardImport(project, script, media);
     const importBlocker = 'blocker' in eligibility ? eligibility.blocker : null;
     return {
+      publicationHeadline: publicationHeadline(scriptVersion, !!draftPreviewVersion(this.studio, project)),
       version: head?.version ?? null, epoch: head?.epoch ?? 0, content, issues, previewScenes,
       preview: previewTiming(media.voiceDuration, previewScenes),
       canUndo: saved?.parent != null, canRedo: !!head && (JSON.parse(head.redo) as number[]).length > 0,
@@ -162,13 +165,16 @@ export class TimelineService {
     if ('blocker' in eligibility) throw new Error(eligibility.blocker);
     const { scenes } = sequenceStoryboard(media);
     const overrides = new Map(previous?.source.script === eligibility.revision
-      ? previous.scenes.filter(({ template }) => template).map((scene) => [sceneKey(scene), scene.template]) : []);
+      ? previous.scenes.map((scene) => [sceneKey(scene), {
+        ...(scene.template ? { template: scene.template } : {}),
+        ...(scene.typography ? { typography: scene.typography } : {}),
+      }]) : []);
     return {
       source: { script: eligibility.revision, voice: eligibility.voice, storyboard: storyboardDigest(media) },
       narrationFrames: toFrame(eligibility.duration),
       scenes: scenes.map((scene, index) => ({
         index: scene.index, from: scene.from, frames: scene.frames, narration: media.scenes[index].narration, motion: true,
-        ...(overrides.has(sceneKey(media.scenes[index])) ? { template: overrides.get(sceneKey(media.scenes[index])) } : {}),
+        ...overrides.get(sceneKey(media.scenes[index])),
         clips: scene.clips.map(({ id, from, frames, trim, framing }, slot) => ({
           id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing,
         })),
@@ -212,7 +218,11 @@ export class TimelineService {
     }
     const scene = content.scenes.find(({ index }) => index === edit.scene);
     if (!scene) throw new Error('Choose a saved timeline scene.');
-    if (edit.kind === 'design') {
+    if (edit.kind === 'typography') {
+      if (isBrandingScene(content, scene.index)) throw new Error('The branded outro uses its original typography.');
+      if (edit.typography) scene.typography = edit.typography;
+      else delete scene.typography;
+    } else if (edit.kind === 'design') {
       if (isBrandingScene(content, scene.index)) throw new Error('The branded outro follows the preceding scene design.');
       if (edit.template === null) delete scene.template;
       else if (edit.template === 'automatic') {

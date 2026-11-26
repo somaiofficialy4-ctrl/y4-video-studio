@@ -80,6 +80,6 @@ export function projectTimeline(content: TimelineContent, assets: ReadonlyMap<st
       return [{ id: asset.id, from: clipFrom, frames, trim, width: asset.width, height: asset.height,
         framing: clip.framing, provenance: provenance(asset) }];
     });
-    return [{ index: scene.index, from, frames: end - from, clips, motion: scene.motion, ...(scene.template ? { template: scene.template } : {}) }];
+    return [{ index: scene.index, from, frames: end - from, clips, motion: scene.motion, ...(scene.template ? { template: scene.template } : {}), ...(scene.typography ? { typography: scene.typography } : {}) }];
   });
 }

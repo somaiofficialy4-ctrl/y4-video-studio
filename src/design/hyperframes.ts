@@ -1,3 +1,5 @@
+import { markupTitle } from '../typography/html.ts';
+import { reserveTitle, titleLayout } from '../typography/layout.ts';
 import { hyperframesRecipe, type HyperFramesEditorialId } from './editorial-recipes.ts';
 import { editorialDefaults, editorialEntrance, editorialGraphicLayers, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
@@ -39,9 +41,9 @@ const css = (styles: CSSProperties) => Object.entries(styles)
     !['opacity', 'fontWeight', 'lineHeight'].includes(key) ? `${value}px` : value}`).join(';');
 const color = (value: string, fallback: string) => /^#[\da-f]{6}$/i.test(value) ? value : fallback;
 
-export function walkthroughHtml({ manifest, settings, format, from, frames, outroFrom, scale, asset }: {
+export function walkthroughHtml({ manifest, settings, format, from, frames, outroFrom, scale, asset, fontAsset = () => undefined }: {
   manifest: DesignManifest; settings: DesignSettings; format: Format;
-  from: number; frames: number; outroFrom: number; scale: number; asset: (id: string) => string | undefined;
+  from: number; frames: number; outroFrom: number; scale: number; asset: (id: string) => string | undefined; fontAsset?: (id: string) => string | undefined;
 }) {
   const { width, height } = dimensions[format];
   const portrait = format === 'portrait';
@@ -66,14 +68,25 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
   const timing = (id: string, start: number, stop: number, track: number) =>
     `id="${id}" data-start="${(start - from) / fps}" data-duration="${(stop - start) / fps}" data-track-index="${track}"`;
   const sections: string[] = [];
+  const fontStyles = new Map<string, string>();
+  const scenesByIndex = new Map(manifest.scenes.map((scene) => [scene.index, scene]));
   let serial = 0;
   function shot(start: number, stop: number, label: string, video?: string, trim = 0, contain = false, animate = true, chapter = 0, clipAspect = 16 / 9) {
     start = Math.max(start, from);
     stop = Math.min(end, stop);
     if (stop <= start) return;
     const id = ++serial;
+    const scene = scenesByIndex.get(chapter);
+    const text = scene?.typography ?? settings.typography;
+    const [x, y, w, h] = recipe?.[format][1] ?? headerArea;
+    const styledTitle = text ? markupTitle(titleLayout({ settings: text, title: manifest.title,
+      label: label.includes(' · ') ? `${recipe?.label ?? label.split(' · ')[0]} · ${label.split(' · ')[1]}` : recipe?.label ?? label,
+      category: recipe?.category ?? hyperframesTemplates.find(({ id }) => id === template)?.category ?? '',
+      box: reserveTitle({ x, y, w, h }, editorial?.screen ?? area), width, height, scale, imported: manifest.importedFonts, topic: scene?.typographyContext,
+      tallFootage: clipAspect < 1, motion: animate ? settings.motion : 0,
+    }), scale, fps, Math.max(0, start - (scene?.from ?? start)), fontStyles, fontAsset) : '';
     sections.push(`<section class="clip shot${animate && motion ? ' animated' : ''}" ${timing(`shot-${id}`, start, stop, 0)}>
-      <header><p>${escape(label)}</p><h1>${escape(manifest.title)}</h1></header>
+      ${styledTitle || `<header><p>${escape(label)}</p><h1>${escape(manifest.title)}</h1></header>`}
       <div class="browser"><div class="toolbar">${phone ? '<span class="speaker"></span>' :
         history ? '<span class="archive-mark"></span>' : '<i></i><i></i><i></i><span></span>'}</div>
       ${video ? '' : '<div class="missing">Missing approved footage</div>'}</div>
@@ -89,8 +102,8 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
         padding-left:${14 * scale}px;font-size:${24 * scale}px">${recipe.frame === 'browser' ? '●  ●  ●' : ''}</div>` : '';
       sections[sections.length - 1] = `<section class="clip shot editorial ${animate && motion ? 'animated' : ''}" ${timing(`shot-${id}`, start, stop, 0)}>
         <div style="${escape(css(editorial.stage))}">${chrome}${video ? '' : '<div class="missing">Missing approved footage</div>'}</div>
-        <div class="editorial-title" style="${escape(css(editorial.headline))}"><div style="${escape(css(editorial.label))}">${escape(recipe.label)}${caption ? ` · ${escape(caption)}` : ''}</div>
-        <h1 style="${escape(css(editorial.title))}">${escape(manifest.title)}</h1></div>
+        ${styledTitle || `<div class="editorial-title" style="${escape(css(editorial.headline))}"><div style="${escape(css(editorial.label))}">${escape(recipe.label)}${caption ? ` · ${escape(caption)}` : ''}</div>
+        <h1 style="${escape(css(editorial.title))}">${escape(manifest.title)}</h1></div>`}
         <div class="editorial-graphic" style="${escape(css(editorial.graphic))}" aria-hidden="true">${graphics}</div></section>`;
     }
     if (video) {
@@ -199,6 +212,7 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       @keyframes wipe{from{clip-path:inset(var(--zoom-inset) calc(var(--zoom-inset) + ${40 * motion}%) var(--zoom-inset) var(--zoom-inset))}
         to{clip-path:inset(var(--zoom-inset))}}
       @keyframes reveal{from{transform:translateY(${32 * scale * motion}px);opacity:${1 - .45 * motion}}to{transform:none;opacity:1}}
+      ${[...fontStyles.values()].join('\n')}
     </style></head><body><main id="y4" class="${phone ? 'phone' : history ? 'history' : 'walkthrough'}" data-composition-id="y4" data-no-timeline data-start="0"
       data-duration="${frames / fps}" data-width="${width * scale}" data-height="${height * scale}">${sections.join('\n')}</main></body></html>`;
 }

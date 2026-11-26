@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import type { BrowserWindow } from 'electron';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { makeCancelSignal } from '@remotion/renderer';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
@@ -24,6 +25,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     '-threads', '1', '-update', '1', brandFixture], { timeout: 10_000 });
   const motionProject = database.create({ title: 'Local Motion Proof Fixture', category: 'AI', notes: '' });
   await window.loadFile(page);
+  const typographyHeadline = process.env.Y4_VERIFY_TYPOGRAPHY === '1'
+    ? 'Tiknoolajiyadda cusub iyo go’aamada amniga xogta' : '';
   const scriptText = 'Ma ogtahay Gemini?\r\n\r\nWaxaan eegaynaa  shaqada.\r\nLa wadaag asxaabta.\r\n';
   const approved: ScriptVersion = await window.webContents.executeJavaScript(`
     (async () => {
@@ -55,6 +58,9 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       file.files = data.files;
       file.dispatchEvent(new Event('change', { bubbles: true }));
       (await waitFor(() => button('Save original source')?.disabled === false && button('Save original source'), 'Original file save')).click();
+      if (${JSON.stringify(typographyHeadline)}) {
+        fill(await waitFor(() => field('Publication headline'), 'Publication headline'), ${JSON.stringify(typographyHeadline)});
+      }
       (await waitFor(() => button('Use Original Script')?.disabled === false && button('Use Original Script'), 'Original draft')).click();
       await waitFor(() => document.body.textContent.includes('Saved script draft 1.'), 'Local source draft');
       const draft = await window.studioContent.state(project);
@@ -340,6 +346,10 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     console.log(`Catalog gallery mounted at most 12 cards per page · ${sample.pages} pages · ${sample.cards} designs · ${sample.milliseconds} ms`);
   }
   console.log('Phase 7A verified Storyboard import, four timing tracks, proxy seeking, persistent edits, undo/redo and Design Studio reapproval');
+  if (process.env.Y4_VERIFY_TYPOGRAPHY === '1') {
+    await smokeTypography(window, page, directory, design, motionProject.id, Number(motionSmoke));
+    return;
+  }
   const batchDir = process.env.Y4_CATALOG_BATCH_DIR;
   if (batchDir) {
     await verifyCatalogBatch({ design, project: motionProject.id, revision: Number(motionSmoke),
@@ -497,6 +507,82 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       console.log(`Verified local ${entry.engine} opening proofs in both orientations for ${entry.id} · ${entry.category}`);
     }
   }
+}
+
+async function smokeTypography(window: BrowserWindow, page: string, directory: string, design: DesignService,
+  project: string, revision: number) {
+  let timeline = await window.webContents.executeJavaScript(`window.studioTimeline.state('${project}')`);
+  const edit = (operation: unknown) => window.webContents.executeJavaScript(
+    `window.studioTimeline.change(${JSON.stringify({ project, epoch: timeline.epoch, edit: operation })})`);
+  const custom = await window.webContents.executeJavaScript(`window.studioDesign.importFont({ authorized: true })`);
+  assert.match(custom.id, /^custom-[a-f0-9]{32}$/);
+  assert.equal(custom.extension, 'ttf');
+  assert.ok(design.typographyFonts?.get(custom.id));
+  const override = { design: 'journal-two-line-deck', font: 'poppins', pairing: custom.id,
+    animation: 'rise-brisk', effect: 'clean-underline' };
+  timeline = await edit({ kind: 'design', scene: 1, template: 'demo' });
+  timeline = await edit({ kind: 'typography', scene: 1, typography: override });
+  assert.deepEqual(timeline.previewScenes[1].typography, override);
+  assert.equal(design.state(project).approval, 'outdated');
+  timeline = await edit('undo');
+  assert.equal(timeline.previewScenes[1].typography, undefined);
+  timeline = await edit('redo');
+  assert.deepEqual(timeline.previewScenes[1].typography, override);
+  const current = design.state(project);
+  assert.equal(current.manifest.title, 'Tiknoolajiyadda cusub iyo go’aamada amniga xogta');
+  const typography = { design: 'signal-lead', font: custom.id, animation: 'slide-left-cascade', effect: 'glass-side-rule' };
+  const configured = await window.webContents.executeJavaScript(`window.studioDesign.save(${JSON.stringify({
+    project, revision, settings: { ...current.settings, template: hyperframesTemplate.id, typography },
+  })})`);
+  assert.deepEqual(design.state(project).settings.typography, typography);
+  assert.notEqual(design.state(project).approval, 'approved');
+  const galleryCards = await window.webContents.executeJavaScript(`
+    (async () => {
+      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Design Studio');
+      button.click();
+      const wait = async (condition) => {
+        for (let i = 0; i < 150; i++) {
+          const found = condition();
+          if (found) return found;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        throw new Error('Typography gallery or local font did not become ready.');
+      };
+      (await wait(() => [...document.querySelectorAll('summary')].find((node) => node.textContent === 'Typography Studio'))).click();
+      await wait(() => Array.from(document.fonts).some((face) => face.family === 'Y4-${custom.id}' && face.status === 'loaded'));
+      return document.querySelectorAll('.typography-gallery .design-choice').length;
+    })()
+  `);
+  assert.equal(galleryCards, 8);
+  const approved = design.approve(project, configured.revision);
+  const inputs = design.productionInputs(project, approved.revision);
+  const captures = process.env.Y4_TYPOGRAPHY_PREVIEWS_DIR;
+  if (captures) mkdirSync(resolve(captures), { recursive: true });
+  for (const format of ['landscape', 'portrait'] as const) {
+    const outputLocation = join(directory, `typography-${format}.mp4`);
+    const job = makeCancelSignal();
+    const timeout = setTimeout(job.cancel, 120_000);
+    try {
+      await renderMotion({ bundlePath: join(dirname(page), 'motion'), ...inputs, format, outputLocation,
+        cancelSignal: job.cancelSignal, profile: 'proof', proofStart: timeline.previewScenes[1].from - 30, proofFrames: 60 });
+      inputs.revalidate();
+      verifyMotion(outputLocation, format === 'landscape' ? 768 : 432, format === 'landscape' ? 432 : 768, 2);
+      if (captures) for (const [name, time] of [['HyperFrames', '0.65'], ['Remotion', '1.65']]) {
+        execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-ss', time, '-i', outputLocation, '-an',
+          '-frames:v', '1', '-threads', '1', resolve(captures, `${name}-${format}.png`)], { timeout: 9000 });
+      }
+    } finally { clearTimeout(timeout); }
+  }
+  const outro = join(directory, 'typography-outro.mp4');
+  const outroJob = makeCancelSignal();
+  const outroTimeout = setTimeout(outroJob.cancel, 120_000);
+  try {
+    await renderMotion({ bundlePath: join(dirname(page), 'motion'), ...inputs, format: 'portrait', outputLocation: outro,
+      cancelSignal: outroJob.cancelSignal, profile: 'outro-proof' });
+    verifyMotion(outro, 432, 768, 2);
+    verifyOutro(outro, 1.8);
+  } finally { clearTimeout(outroTimeout); }
+  console.log('Phase 7C verified project and scene typography, approval invalidation, Undo/Redo, mixed-engine proofs in both orientations, and the portrait outro.');
 }
 
 function captureThumbnail(path: string, id: string, format: 'landscape' | 'portrait') {

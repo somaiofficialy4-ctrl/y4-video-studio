@@ -1,7 +1,7 @@
 {
   "upstreamRevision": "6ebe737e44fd64ee736bbc6feed6136a6dbfd222",
-  "glyphs": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 !?,.:;-\"'\u2018\u2019\u201c\u201d\u2013\u2014",
-  "metricGlyphs": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u2018\u2019\u201c\u201d\u2013\u2014",
+  "glyphs": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 !?,.:;-\"'‘’“”–—",
+  "metricGlyphs": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‘’“”–—",
   "fonts": [
     {
       "id": "anton",
@@ -1203,5 +1203,100 @@
       "fontHash": "fae0180ef82a6169d169854595377e1dfa3ab657c96995be8cbf128ffaf07820",
       "licenseHash": "225fa26a24e27536ac01342419a0aa812469f5f2eaf0d79693a5f92904e86571"
     }
-  ]
+  ],
+  "verification": {
+    "catalog": {
+      "fontFamilies": 200,
+      "textDesigns": 300,
+      "textAnimations": 100,
+      "textEffects": 50,
+      "videoTemplates": {
+        "Remotion": 500,
+        "HyperFrames": 500
+      }
+    },
+    "regression": {
+      "passed": 114,
+      "skipped": 3,
+      "failed": 0,
+      "typecheck": "passed",
+      "lint": "passed",
+      "build": "passed"
+    },
+    "localFontImport": {
+      "service": [
+        "ttf",
+        "otf",
+        "woff",
+        "woff2"
+      ],
+      "desktopAndMixedRender": [
+        "ttf"
+      ],
+      "rejectedMalformedWoff2": true
+    },
+    "electron": {
+      "mixedProofFrames": 60,
+      "fps": 30,
+      "formats": [
+        "landscape",
+        "portrait"
+      ],
+      "brandOutroProof": "portrait",
+      "typographyGalleryPageSize": 8,
+      "selectedImportedFaceLoaded": true,
+      "sceneUndoRedo": true,
+      "approvalInvalidation": true
+    },
+    "previews": [
+      {
+        "path": "verification/typography/HyperFrames-landscape.png",
+        "engine": "HyperFrames",
+        "width": 768,
+        "height": 432,
+        "headline": "Tiknoolajiyadda cusub iyo go’aamada amniga xogta",
+        "sha256": "321d38e67d7876fd083da78d106facaf018d99e51b513aebb4f16465cd7bb081"
+      },
+      {
+        "path": "verification/typography/HyperFrames-portrait.png",
+        "engine": "HyperFrames",
+        "width": 432,
+        "height": 768,
+        "headline": "Tiknoolajiyadda cusub iyo go’aamada amniga xogta",
+        "sha256": "0bf199da6da5e3d3b6456370bcb19dea490a9197529eebcf673324b763362014"
+      },
+      {
+        "path": "verification/typography/HyperFrames-short-landscape.png",
+        "engine": "HyperFrames",
+        "width": 768,
+        "height": 432,
+        "headline": "Gemini?",
+        "sha256": "9a791ce469b9e2e42dddfca55690cd1c791fbb3d331e6e13567aa89d142b49bd"
+      },
+      {
+        "path": "verification/typography/Remotion-landscape.png",
+        "engine": "Remotion",
+        "width": 768,
+        "height": 432,
+        "headline": "Tiknoolajiyadda cusub iyo go’aamada amniga xogta",
+        "sha256": "e150674c5b8f8e4ba10b06b50946a16612c3aac1775bd695a57bb28e2c2b85b0"
+      },
+      {
+        "path": "verification/typography/Remotion-portrait.png",
+        "engine": "Remotion",
+        "width": 432,
+        "height": 768,
+        "headline": "Tiknoolajiyadda cusub iyo go’aamada amniga xogta",
+        "sha256": "6b6ffaf8d1c9b44b4c74a14dc25af3f0a246cbf04eceae3877da70d014eca94a"
+      },
+      {
+        "path": "verification/typography/Remotion-short-portrait.png",
+        "engine": "Remotion",
+        "width": 432,
+        "height": 768,
+        "headline": "Gemini?",
+        "sha256": "d3ddf67028a73f50ff1db3fe5240faf47eb57635d43b38b2fe288046eb71168d"
+      }
+    ]
+  }
 }
