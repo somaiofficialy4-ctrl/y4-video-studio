@@ -37,7 +37,7 @@ function providerSettings(raw: unknown): ProviderSettings {
 
 export function registerOperations(service: Operations, handle: (channel: string, action: (input: unknown) => unknown) => void,
   switchWorkspace: (path?: string) => void,
-  fixture?: { folder: () => string; archive: () => string | undefined }) {
+  fixture?: { folder: () => string | undefined; archive: () => string | undefined }) {
   let picking = false;
   const ask = (signal?: AbortSignal) => promptForKey('Backup archive', true, signal);
   async function pick<T>(action: () => Promise<T>) {
@@ -45,9 +45,9 @@ export function registerOperations(service: Operations, handle: (channel: string
     picking = true;
     try { return await action(); } finally { picking = false; }
   }
-  async function folder() {
+  async function folder(title = 'Choose a local destination') {
     if (fixture) return fixture.folder();
-    const selected = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title: 'Choose a local destination' });
+    const selected = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'], title });
     return selected.canceled ? undefined : selected.filePaths[0];
   }
   async function file(name: string, extension: string) {
@@ -88,8 +88,8 @@ export function registerOperations(service: Operations, handle: (channel: string
     confirm(input);
     return pick(async () => {
       const selected = await file('Y4 studio backup', 'y4archive');
-      const target = selected && await folder();
-      return target && selected ? service.restore(selected, target, ask) : service.state();
+      const target = selected && await folder('Choose a folder for the new restored workspace');
+      return target && selected ? service.restore(selected, target, ask) : { status: 'cancelled' as const, state: service.state() };
     });
   });
   handle(operationChannels.schedule, (input) => {
@@ -122,8 +122,8 @@ export function registerOperations(service: Operations, handle: (channel: string
     const { id } = record(input);
     if (!driveId(id)) throw new Error('Choose a Drive backup.');
     return pick(async () => {
-      const target = await folder();
-      return target ? service.download(id, target, ask) : service.state();
+      const target = await folder('Choose a folder for the new restored workspace');
+      return target ? service.download(id, target, ask) : { status: 'cancelled' as const, state: service.state() };
     });
   });
   handle(operationChannels.openRestore, (input) => {
@@ -132,7 +132,11 @@ export function registerOperations(service: Operations, handle: (channel: string
     if (!destination) throw new Error('Restore an archive to a new workspace first.');
     switchWorkspace(destination);
   });
-  handle(operationChannels.original, (input) => { confirm(input); switchWorkspace(); });
+  handle(operationChannels.original, (input) => {
+    confirm(input);
+    service.returnToOriginal();
+    switchWorkspace();
+  });
   handle(operationChannels.provider, (input) => {
     const { provider, settings } = record(input);
     if (!providers.includes(provider as Provider)) throw new Error('Choose a supported provider.');

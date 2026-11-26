@@ -1,3 +1,4 @@
+import { operationChannels } from '../operations-contracts.ts';
 import { CredentialStore } from './credentials.ts';
 import { validRestoredName } from './operations/archive.ts';
 import { authorizeDesktop, DriveAuth } from './operations/oauth.ts';
@@ -145,16 +146,39 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     canceled: false, filePaths: [join(__dirname, 'typography-fonts', 'orbitron.ttf')],
   }) : undefined);
   const flow = new FlowService(db, media);
-  operations = new Operations(db, dataPath, new DriveAuth(new CredentialStore(join(dataPath, 'drive.credential'),
-    safeStorage, 'Google Drive', (value) => value)), new DriveClient(),
-    new ProviderDashboard(db, ai, flow, providerKeys), { exports: exportsService, thumbnails, publishing }, secondary);
-  registerOperations(operations, handle, (path) => {
-    if (smoke) throw new Error('Workspace relaunch is disabled in smoke tests.');
-    const args = process.argv.slice(1).filter((part) => !part.startsWith(profileFlag));
+  const assets = { exports: exportsService, thumbnails, publishing };
+  const makeOperations = (studio: StudioDatabase, root: string, restored: boolean) =>
+    new Operations(studio, root, new DriveAuth(new CredentialStore(join(root, 'drive.credential'),
+      safeStorage, 'Google Drive', (value) => value)), new DriveClient(),
+      new ProviderDashboard(studio, ai!, flow, providerKeys), assets, restored);
+  const primaryOperations = makeOperations(db, dataPath, secondary);
+  operations = primaryOperations;
+  let archivePicks = 0;
+  let fixtureDb: StudioDatabase | undefined;
+  let workspaceArgs = process.argv.slice(1);
+  const fixture = operationsSmoke ? {
+    folder: () => archivePicks === 2 ? undefined : operationsSmoke,
+    archive: () => ++archivePicks === 1 ? undefined : primaryOperations.state().archive,
+  } : undefined;
+  const switchWorkspace = (path?: string) => {
+    const args = workspaceArgs.filter((part) => !part.startsWith(profileFlag));
     if (path) args.push(profileFlag + workspace(path));
+    if (operationsSmoke) {
+      // Verify the actual selected database and both IPC transitions while keeping the isolated smoke process alive.
+      workspaceArgs = args;
+      fixtureDb?.close();
+      fixtureDb = path ? new StudioDatabase(join(path, 'studio.sqlite')) : undefined;
+      const selected = workspaceArgs.find((part) => part.startsWith(profileFlag))?.slice(profileFlag.length);
+      operations = selected && fixtureDb ? makeOperations(fixtureDb, selected, true) : primaryOperations;
+      for (const channel of Object.values(operationChannels)) ipcMain.removeHandler(channel);
+      registerOperations(operations, handle, switchWorkspace, fixture);
+      return;
+    }
+    if (smoke) throw new Error('Workspace relaunch is disabled in smoke tests.');
     app.relaunch({ args });
     app.quit();
-  }, operationsSmoke ? { folder: () => operationsSmoke, archive: () => operations?.state().archive } : undefined);
+  };
+  registerOperations(operations, handle, switchWorkspace, fixture);
   operations.startScheduler();
   registerFlow(flow, handle, smokeDirectory ? {
     open: async (url) => { if (url !== flowUrl) throw new Error('Unexpected Flow URL.'); },
@@ -452,11 +476,48 @@ async function launch(): Promise<void> {
           await api.backup({ includeMedia: true });
           const rejected = await api.restore({ confirmed: false }).then(() => false, () => true);
           if (!rejected) throw new Error('Restore confirmation was bypassed.');
-          const restored = await api.restore({ confirmed: true });
+          const wait = async (read, label) => {
+            for (let attempts = 0; attempts < 200; attempts++) {
+              const value = read();
+              if (value) return value;
+              await new Promise((resolve) => setTimeout(resolve, 40));
+            }
+            throw new Error(label + ' did not become ready. ' + (document.querySelector('[role=alert]')?.textContent ?? ''));
+          };
+          const notice = (phrase) => [...document.querySelectorAll('[role=status]')].some((item) => item.textContent.includes(phrase));
+          const startRestore = async () => {
+            const consent = [...document.querySelectorAll('label')].find((row) => row.textContent.includes('I explicitly authorize'));
+            if (!consent.querySelector('input').checked) consent.querySelector('input').click();
+            (await wait(() => button('Restore local backup to new workspace')?.matches(':enabled') &&
+              button('Restore local backup to new workspace'), 'Restore action')).click();
+          };
+          for (const picker of ['archive', 'destination']) {
+            await startRestore();
+            await wait(() => notice('Restore cancelled'), picker + ' cancellation');
+            if (button('Open restored workspace')) throw new Error('A cancelled restore displayed a new workspace.');
+          }
+          await startRestore();
+          const open = await wait(() => button('Open restored workspace')?.matches(':enabled') && button('Open restored workspace'), 'Open restored workspace');
+          const path = (await api.state()).restored;
+          if (!path || !document.querySelector('[aria-label="Restored workspace ready"] code')?.textContent.includes(path)) {
+            throw new Error('The verified workspace path is missing from the restore result.');
+          }
+          if (await api.original({ confirmed: true }).then(() => true, () => false)) throw new Error('Return should be blocked in the original workspace.');
+          open.click();
+          const back = await wait(() => button('Return to original workspace')?.matches(':enabled') &&
+            button('Return to original workspace'), 'Return to original workspace');
+          const opened = await api.state();
+          if (!opened.secondary || opened.workspace !== path || !document.querySelector('[aria-label="Active restored workspace"] code')?.textContent.includes(path)) {
+            throw new Error('The selected restored workspace did not open.');
+          }
+          back.click();
+          await wait(() => !button('Return to original workspace') && button('Open restored workspace'), 'Original workspace');
+          const original = await api.state();
+          if (original.secondary || original.restored !== path || !original.archive) throw new Error('The original workspace was not preserved.');
           button('Subscriptions & APIs').click();
           for (let attempts = 0; attempts < 160 && !button('Google AI Plus'); attempts++) await new Promise((resolve) => setTimeout(resolve, 50));
           if (!button('Google AI Plus')) throw new Error('Subscriptions UI did not render.');
-          return restored.restored;
+          return path;
         })()
       `);
       const restored = new StudioDatabase(join(result, 'studio.sqlite'));
@@ -472,7 +533,7 @@ async function launch(): Promise<void> {
         if (query.get('code_challenge_method') !== 'S256' || (await fetch(callback)).status !== 200) throw new Error('Desktop OAuth callback failed.');
       }, AbortSignal.timeout(10_000));
       if (grant.code !== 'local-fixture-code') throw new Error('OAuth fixture grant failed.');
-      console.log('Phase 10 Electron smoke verified both dashboards, offline backup, explicit restore, project recovery and the loopback OAuth state check.');
+      console.log('Phase 10 Electron smoke verified both dashboards, offline backup, cancellation of both restore pickers, visible restore path, open and return controls, project recovery and the loopback OAuth state check.');
     }
 
     app.quit();

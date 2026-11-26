@@ -69,7 +69,7 @@ export class Operations {
     const transfers = this.studio.db.prepare('SELECT id,name,status,remote,bytes,detail FROM ops_transfers WHERE account=? ORDER BY rowid DESC LIMIT 60')
       .all(account.active ?? '') as unknown as OperationsState['transfers'];
     return { ...account, transfers, working: this.progress, archive: this.get<string>('archive'),
-      restored: this.get<string>('restored'), secondary: this.secondary, schedule: this.get<BackupSchedule>('schedule'),
+      restored: this.get<string>('restored'), secondary: this.secondary, workspace: this.secondary ? this.root : undefined, schedule: this.get<BackupSchedule>('schedule'),
       publications: this.publicationItems(), providers: this.providers.state(), limits: this.providers.limits(),
       cloudBackups: this.remote.map(({ id, name, size }) => ({ id, name: String(name).slice(0, 180), bytes: Number(size) })) };
   }
@@ -197,10 +197,15 @@ export class Operations {
     const output = await this.work('Validating local backup', async (signal) =>
       this.restoreLocal(file, await this.target(folder), signal, ask));
     this.set('restored', output);
-    return this.state();
+    return { status: 'restored' as const, workspace: output, state: this.state() };
   }
 
-  restored() { return this.get<string>('restored'); }
+  restored() { this.idle(); return this.get<string>('restored'); }
+
+  returnToOriginal() {
+    this.idle();
+    if (!this.secondary) throw new Error('The original workspace is already open.');
+  }
 
   async schedule(hours: number, folder: string | undefined, includeMedia: boolean, cloud: boolean, confirmedAccount?: string) {
     this.idle();
@@ -421,6 +426,6 @@ export class Operations {
       } finally { await rm(path, { force: true }); }
     });
     this.set('restored', output);
-    return this.state();
+    return { status: 'restored' as const, workspace: output, state: this.state() };
   }
 }

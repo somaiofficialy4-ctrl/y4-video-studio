@@ -17,11 +17,14 @@ export interface OperationsState {
   transfers: { id: string; name: string; status: string; remote?: string; bytes: number; detail: string }[];
   cloudBackups: { id: string; name: string; bytes: number }[];
   working?: { detail: string; completed?: number; total?: number };
-  archive?: string; restored?: string; secondary: boolean; schedule?: BackupSchedule;
+  archive?: string; restored?: string; secondary: boolean; workspace?: string; schedule?: BackupSchedule;
   publications: { id: string; project: string; label: string; kind: 'video' | 'thumbnail' | 'package' }[];
   providers: ProviderReport[];
   limits: { geminiDaily: number; geminiMinute: number; flowDaily: number; flowMonthly: number; flowBalance: number | null };
 }
+export type RestoreResult =
+  | { status: 'cancelled'; state: OperationsState }
+  | { status: 'restored'; workspace: string; state: OperationsState };
 export const operationChannels = {
   state: 'operations:state', setup: 'operations:setup', connect: 'operations:connect', disconnect: 'operations:disconnect',
   select: 'operations:select', quota: 'operations:quota', backup: 'operations:backup', restore: 'operations:restore',
@@ -37,11 +40,11 @@ export interface OperationsApi {
   select(id: string): Promise<OperationsState>;
   quota(): Promise<OperationsState>;
   backup(input: { includeMedia: boolean; encrypt?: boolean }): Promise<OperationsState>;
-  restore(input: { confirmed: boolean }): Promise<OperationsState>;
+  restore(input: { confirmed: boolean }): Promise<RestoreResult>;
   schedule(input: { hours: number; includeMedia: boolean; cloud: boolean; confirmed: boolean; account?: string }): Promise<OperationsState>;
   upload(input: { item: string; confirmed: boolean }): Promise<OperationsState>;
   retry(input: { id: string; confirmed: boolean; separate?: boolean }): Promise<OperationsState>;
-  download(input: { id: string; confirmed: boolean }): Promise<OperationsState>;
+  download(input: { id: string; confirmed: boolean }): Promise<RestoreResult>;
   cancel(): Promise<void>;
   openRestore(input: { confirmed: boolean }): Promise<void>;
   original(input: { confirmed: boolean }): Promise<void>;

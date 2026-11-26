@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import type { OperationsApi, OperationsState, ProviderReport, ProviderSettings } from '../operations-contracts.ts';
+import type { OperationsApi, OperationsState, ProviderReport, ProviderSettings, RestoreResult } from '../operations-contracts.ts';
 import { GeminiSettings } from './ai.tsx';
 import { MediaProvidersSettings } from './media-providers.tsx';
 
@@ -11,7 +11,7 @@ const errorText = (reason: unknown) => reason instanceof Error
 const bytes = (input?: number) => input === undefined ? 'Unknown' : input >= 1024 ** 3 ? `${(input / 1024 ** 3).toFixed(2)} GiB` :
   `${(input / 1024 ** 2).toFixed(2)} MiB`;
 const date = (at?: number) => at ? new Date(at).toLocaleString() : '—';
-type Run = (label: string, action: () => Promise<OperationsState | void>) => void;
+type Run = (label: string, action: () => Promise<OperationsState | RestoreResult | void>) => void;
 
 export default function OperationsPage({ view, projects }: { view: 'drive' | 'providers'; projects: Project[] }) {
   const api = window.studioOperations;
@@ -19,16 +19,18 @@ export default function OperationsPage({ view, projects }: { view: 'drive' | 'pr
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const generation = useRef(0);
 
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
+      const started = generation.current;
       try {
         const result = await api.state();
-        if (live) setState(result);
+        if (live && started === generation.current) setState(result);
       } catch (failure) {
-        if (live) setError(errorText(failure));
+        if (live && started === generation.current) setError(errorText(failure));
       }
       if (live) timer = setTimeout(() => void read(), 1700);
     }
@@ -40,10 +42,16 @@ export default function OperationsPage({ view, projects }: { view: 'drive' | 'pr
     setError('');
     setNotice('');
     setBusy(label);
+    generation.current++;
     void action().then((result) => {
-      if (result) setState(result);
-      setNotice(label + ' finished.');
-    }).catch((failure: unknown) => setError(errorText(failure))).finally(() => setBusy(''));
+      if (result && 'status' in result) {
+        setState(result.state);
+        setNotice(result.status === 'restored' ? 'Restore complete. The new workspace is ready to open.' : 'Restore cancelled. Existing files were preserved.');
+      } else {
+        if (result) setState(result);
+        setNotice(label + ' finished.');
+      }
+    }).catch((failure: unknown) => setError(errorText(failure))).finally(() => { generation.current++; setBusy(''); });
   };
 
   if (!state) return <section className="card panel"><p role={error ? 'alert' : 'status'}>{error || 'Loading studio operations…'}</p></section>;
@@ -121,13 +129,21 @@ function DrivePanels({ api, state, busy, run, projects }: { api: OperationsApi; 
         <button disabled={busy} onClick={() => run('Local backup', () => api.backup({ includeMedia: media, encrypt }))}>Create local backup</button>
         <button className="secondary" disabled={busy || !permission} onClick={() => approve(() =>
           run('Local restore', () => api.restore({ confirmed: true })))}>Restore local backup to new workspace</button>
-        {state.restored && <button disabled={busy || !permission} onClick={() => approve(() =>
-          run('Workspace restart', () => api.openRestore({ confirmed: true })))}>Open restored workspace</button>}
-        {state.secondary && <button className="secondary" disabled={busy || !permission} onClick={() => approve(() =>
-          run('Workspace restart', () => api.original({ confirmed: true })))}>Return to original workspace</button>}
       </div>
       {state.archive && <p>Latest local backup <code>{state.archive}</code></p>}
-      {state.restored && <p>Verified restored workspace <code>{state.restored}</code></p>}
+      {state.restored && <div className="form" aria-label="Restored workspace ready">
+        <p>Verified restored workspace <code>{state.restored}</code></p>
+        <button disabled={busy} onClick={() => run('Workspace restart', () => api.openRestore({ confirmed: true }))}>
+          Open restored workspace
+        </button>
+        <p>Opening this workspace restarts Y4. The original workspace remains available.</p>
+      </div>}
+      {state.secondary && <div className="form" aria-label="Active restored workspace">
+        <p>Active restored workspace <code>{state.workspace}</code></p>
+        <button className="secondary" disabled={busy} onClick={() => run('Workspace restart', () => api.original({ confirmed: true }))}>
+          Return to original workspace
+        </button>
+      </div>}
       <h3>Automatic backups</h3>
       <p>Schedules run while the app is open and use the standard archive format. Local backups run with or without a connected account.</p>
       <label>Interval <select value={hours} onChange={(event) => setHours(Number(event.target.value))}>

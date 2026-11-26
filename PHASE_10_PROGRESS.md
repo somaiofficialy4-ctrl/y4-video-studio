@@ -35,3 +35,11 @@ Local caps and enable switches gate new provider requests where applicable. Disa
 - Automated tests cover SQLite migration, media/hash integrity, unsafe paths, corruption, encryption and wrong-passphrase rejection, offline scheduling, account binding, locked keyring, revoked OAuth grant, resumable chunks, range download integrity, quota enforcement, deduplication, conflict preservation and local provider limits.
 - The live original workspace was inspected read-only and stayed at schema 18. Fixtures use a separate SQLite database and mock Google transport. No real Google OAuth login, Drive upload, download, revocation or paid provider request was performed.
 - Y4 does not mirror arbitrary Drive folders or merge edits bidirectionally. Use the same OAuth client configuration and account to discover its accessible backup files. Deferred work includes broader system cache cleanup and machine performance presets. Phase 11 has not started.
+
+## Restore workflow follow-up
+
+The original database had a saved backup path but no completed restore path. The backup was inspected read-only and all 103 SHA-256 entries matched. A restored directory was not found in the locations checked. The old restore handler returned a normal state response when either picker was dismissed. The UI unconditionally described that response as “Local restore finished.” The picker history was not recorded.
+
+Cancelling either picker now displays cancellation. A completed restore displays the verified folder and an enabled **Open restored workspace** action. The active restored workspace displays its path and **Return to original workspace**. Opening or returning is an explicit click. Switching is blocked during active operations, and the backend rejects returning when the original workspace is already active. Late status polls cannot replace the completed restore response.
+
+Typecheck, lint, build, and Electron smoke passed. The regression suite recorded 158 passes and 3 skips. The smoke clicked the visible restore controls, cancelled each picker, created a real isolated restore, and exercised open and return against the selected databases in the same process. It verified the profile argument and both paths. OS-level relaunch remains a manual check. No original workspace, archive, or restored user files were modified.
