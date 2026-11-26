@@ -131,6 +131,20 @@ export class DirectorService {
     return { plan, fingerprint, renderFingerprint, factKey, timeline };
   }
 
+  exportApproval(project: string) {
+    const row = this.row(project);
+    if (row) {
+      const { plan, fingerprint } = this.inspect(project, row.saved, row.revision);
+      if (fingerprint && plan.finalCurrent && plan.reviewed.length === 2) return fingerprint;
+      const blocker = plan.steps.find(({ stage, ready }) =>
+        !ready && (stage === 'script' || stage === 'narration' || stage === 'timeline'));
+      if (blocker) throw new Error(blocker.detail);
+      if (plan.issues.length) throw new Error(plan.issues[0]);
+      if (!fingerprint) throw new Error('Approve the current design in Design Studio.');
+    }
+    throw new Error('Complete both orientation reviews and approve production in Video Preview.');
+  }
+
   state(project: string) {
     const row = this.row(project);
     return row ? this.inspect(project, row.saved, row.revision).plan : null;

@@ -1,3 +1,4 @@
+import { exportChannels, type ExportApi } from './export-contracts.ts';
 import { directorChannels, type DirectorApi } from './director-contracts.ts';
 import { contentChannels, type ContentApi } from './content-contracts.ts';
 import { timelineChannels, type TimelineApi } from './timeline/contracts.ts';
@@ -165,3 +166,10 @@ const director: DirectorApi = {
   feedback: (input) => ipcRenderer.invoke(directorChannels.feedback, input),
 };
 contextBridge.exposeInMainWorld('studioDirector', director);
+
+const exportApi: ExportApi = {
+  state: (project) => ipcRenderer.invoke(exportChannels.state, project),
+  start: (project) => ipcRenderer.invoke(exportChannels.start, project),
+  cancel: (input) => ipcRenderer.invoke(exportChannels.cancel, input),
+};
+contextBridge.exposeInMainWorld('studioExport', exportApi);

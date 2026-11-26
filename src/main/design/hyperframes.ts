@@ -5,6 +5,7 @@ import { access, copyFile, mkdtemp, rm, stat, statfs, writeFile } from 'node:fs/
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { dimensions, fps, type DesignState, type Format } from '../../design/contracts.ts';
 import { walkthroughHtml } from '../../design/hyperframes.ts';
@@ -13,9 +14,9 @@ import type { LocalMedia } from './files.ts';
 const exec = promisify(execFile);
 const resolve = createRequire(__filename).resolve;
 
-export async function renderHyperFrames({ state, files, format, from, frames, outroFrom, scale, browser, output, signal, fontDir }: {
+export async function renderHyperFrames({ state, files, format, from, frames, outroFrom, scale, browser, output, signal, fontDir, onProgress }: {
   state: DesignState; files: ReadonlyMap<string, LocalMedia>; format: Format;
-  from: number; frames: number; outroFrom: number; scale: number; browser: string; fontDir: string; output: string; signal: AbortSignal;
+  from: number; frames: number; outroFrom: number; scale: number; browser: string; fontDir: string; output: string; signal: AbortSignal; onProgress?: (progress: number) => void;
 }) {
   let cli: string;
   try {
@@ -79,12 +80,18 @@ export async function renderHyperFrames({ state, files, format, from, frames, ou
       HYPERFRAMES_CONFIG_DIR: join(project, 'config'),
     };
     try {
-      await exec(process.execPath, [cli, 'render', project, '--output', output, '--fps', String(fps),
+      const render = exec(process.execPath, [cli, 'render', project, '--output', output, '--fps', String(fps),
         '--workers', '1', '--low-memory-mode', '--no-browser-gpu', '--no-best-effort', '--no-wait',
         '--refuse-outside-files', '--strict', '--sdr', '--frames-cache-dir', 'off',
-        '--quality', scale === 1 ? 'looks' : 'draft', '--quiet'], {
-        cwd: project, env, signal, maxBuffer: 1024 * 1024,
+        '--quality', scale === 1 ? 'looks' : 'draft', ...(onProgress ? [] : ['--quiet'])], {
+        cwd: project, env, signal, maxBuffer: 4 * 1024 * 1024,
       });
+      const lines = onProgress && render.child.stdout ? createInterface({ input: render.child.stdout }) : undefined;
+      lines?.on('line', (line) => {
+        const match = /^@hf-progress .*"pct":([0-9]{1,3})\}$/.exec(line);
+        if (match) onProgress?.(Math.min(100, Number(match[1])) / 100);
+      });
+      try { await render; } finally { lines?.close(); }
     } catch {
       if (signal.aborted) throw new Error('HyperFrames rendering was cancelled.');
       throw new Error('HyperFrames could not render with the local sandboxed Chrome and FFmpeg.');

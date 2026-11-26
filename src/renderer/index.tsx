@@ -1,6 +1,7 @@
 import { DirectorPage } from './director.tsx';
 import { ContentPage, type ContentResearch, type ContentStep } from './content.tsx';
-import { ExportReadiness, PreviewPage } from './preview.tsx';
+import { PreviewPage } from './preview.tsx';
+import { ExportCenter } from './export.tsx';
 import { TimelinePage } from './timeline.tsx';
 import { DesignPage } from './design.tsx';
 import { useEffect, useState } from 'react';
@@ -29,7 +30,7 @@ const navigation = {
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
 const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
-  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview']);
+  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Export Center']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -190,7 +191,7 @@ function App() {
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
       {page === 'System Health' && <SystemHealth />}
-      {page === 'Export Center' && <ExportReadiness projects={projects ?? []} initialProject={productionProject} />}
+      {page === 'Export Center' && <ExportCenter projects={projects ?? []} initialProject={productionProject} />}
       {!available.has(page) && <section className="card panel"><h2>Planned feature</h2>
         <p className="muted">{page} will become available in a later phase.</p></section>}
     </main>

@@ -88,14 +88,17 @@ test('final approval requires actual review evidence for both orientations and b
   f.renders.add('portrait');
   plan = director.change(f.project, plan.revision, 'review', plan.reviewToken, 'portrait');
   assert.throws(() => director.change(f.project, plan.revision, 'finalize', plan.reviewToken));
+  assert.throws(() => director.exportApproval(f.project), /both orientation reviews/);
   f.renders.add('landscape');
   plan = director.change(f.project, plan.revision, 'review', plan.reviewToken, 'landscape');
   plan = director.change(f.project, plan.revision, 'finalize', plan.reviewToken);
   assert.equal(plan.finalCurrent, true);
+  assert.equal(f.reopen().exportApproval(f.project), director.exportApproval(f.project));
   assert.deepEqual(plan.history?.map(({ kind }) => kind), ['portrait', 'landscape', 'final']);
   assert.equal(plan.history?.[0].findings?.[0].check, 'black');
   f.revise();
   assert.equal(director.state(f.project)?.finalCurrent, false);
+  assert.throws(() => director.exportApproval(f.project), /both orientation reviews/);
   assert.deepEqual(director.state(f.project)?.reviewed, []);
   assert.ok(f.reopen().state(f.project)?.history?.every(({ current }) => !current));
 });

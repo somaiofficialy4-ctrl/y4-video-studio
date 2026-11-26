@@ -90,12 +90,13 @@ function renderProps(state: DesignState, format: Format, url: (id: string) => st
 
 type RenderRequest = {
   bundlePath: string; state: DesignState; files: ReadonlyMap<string, LocalMedia>;
-  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview' | 'review'; proofStart?: number; proofFrames?: number;
+  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview' | 'review'; proofStart?: number; proofFrames?: number; onProgress?: (progress: number, detail: string) => void;
 };
 
 // Both engines share the render slot, approval gates and narration mux.
 let activeRender = false;
-export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0, proofFrames = 3 * fps }: RenderRequest) {
+export const motionRenderBusy = () => activeRender;
+export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0, proofFrames = 3 * fps, onProgress }: RenderRequest) {
   if (activeRender) throw new Error('Wait for the current local render to complete.');
   if (profile === 'preview' && !needsEncodedPreview(state)) throw new Error('The current design uses the live Remotion preview.');
   if (profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
@@ -138,6 +139,11 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
       const segmentState = { ...state, settings: { ...state.settings, template: run.template } };
       const output = join(staging, `visuals-${outputs.length}.mp4`);
       outputs.push(output);
+      const engine = isHyperFramesTemplate(run.template) ? 'HyperFrames' : 'Remotion';
+      const report = (fraction: number) => onProgress?.(
+        0.9 * (run.from - from + fraction * (run.end - run.from)) / frameCount,
+        `Rendering ${engine} segment ${outputs.length} of ${runs.length}`);
+      report(0);
       if (isHyperFramesTemplate(run.template)) {
         if (browser) {
           await browser.close({ silent: true });
@@ -145,7 +151,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
         }
         await renderHyperFrames({ state: segmentState, files, format, from: run.from, frames: run.end - run.from,
           outroFrom: profile === 'preview' ? state.preview.outroFrom : outroStart, scale: proof ? 0.4 : 1,
-          browser: browserExecutable, fontDir: join(bundlePath, 'public'), output, signal: controller.signal });
+          browser: browserExecutable, fontDir: join(bundlePath, 'public'), output, signal: controller.signal, onProgress: onProgress ? report : undefined });
       } else {
         if (!(await stat(bundlePath)).isDirectory()) throw new Error('Build the Remotion bundle before rendering.');
         if (!server) {
@@ -170,11 +176,13 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
           disallowParallelEncoding: true, disableSharedMemoryCapture: true, hardwareAcceleration: 'disable',
           ffmpegOverride: ({ type, args }) => type === 'stitcher' ?
             [...args.slice(0, -1), '-threads', '2', args.at(-1)!] : args,
-          cancelSignal, overwrite: false,
+          onProgress: ({ progress }) => report(progress), cancelSignal, overwrite: false,
         });
       }
+      report(1);
     }
 
+    onProgress?.(0.91, 'Joining visuals and muxing approved narration');
     let silentVideo = outputs[0];
     if (outputs.length > 1) {
       if (browser) {
@@ -188,7 +196,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
       await exec('ffmpeg', ['-nostdin', '-v', 'error', '-n', ...inputs, '-filter_complex_threads', '1',
         '-filter_complex', `${streams}concat=n=${outputs.length}:v=1:a=0,settb=1/${fps},setpts=N[out]`,
         '-map', '[out]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
-        '-threads', '2', '-r', String(fps), silentVideo], { signal: controller.signal, timeout: 240_000 });
+        '-threads', '2', '-r', String(fps), silentVideo], { signal: controller.signal, timeout: profile === 'production' ? 900_000 : 240_000 });
       const { stdout } = await exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
         '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', silentVideo], { signal: controller.signal, timeout: 10_000 });
       const [video] = JSON.parse(stdout).streams;

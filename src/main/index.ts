@@ -1,3 +1,5 @@
+import { ExportService } from './export/service.ts';
+import { registerExport } from './export/ipc.ts';
 import { productionContext } from './director/context.ts';
 import { DirectorService } from './director/service.ts';
 import { registerDirector } from './director/ipc.ts';
@@ -45,6 +47,7 @@ let ai: AiService | undefined;
 let voice: VoiceService | undefined;
 let media: MediaService | undefined;
 let design: DesignService | undefined;
+let exportsService: ExportService | undefined;
 let proofEngine: ProofEngine | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
@@ -99,6 +102,9 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine, timeline, typographyFonts);
   const director = new DirectorService(db, design, media, timeline, voice);
   registerDirector(director, handle);
+  exportsService = new ExportService(db, design, director, join(__dirname, 'motion'));
+  registerExport(exportsService, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
+  exportsService.resume();
   const services = { voice, media, timeline, design, director };
   ai.setProductionSnapshot((project) => productionContext(db, services, project));
   registerDesign(design, handle, smokeDirectory ? async () => ({
@@ -390,6 +396,17 @@ async function launch(): Promise<void> {
 }
 
 app.on('window-all-closed', () => app.quit());
+let exportShutdown = false;
+app.on('before-quit', (event) => {
+  if (!exportsService) return;
+  event.preventDefault();
+  if (exportShutdown) return;
+  exportShutdown = true;
+  void exportsService.close().finally(() => {
+    exportsService = undefined;
+    app.quit();
+  });
+});
 app.on('will-quit', () => { proofEngine?.close(); voice?.close(); ai?.close(); database?.close(); });
 process.once('exit', () => {
   if (smokeDirectory) rmSync(smokeDirectory, { recursive: true, force: true });

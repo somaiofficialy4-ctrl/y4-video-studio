@@ -97,7 +97,11 @@ export async function smokeDesign({ window, page, directory, database, media, vo
           await waitFor(() => button('Approve design')?.disabled && button('Render three-second proof')?.disabled, 'Draft render gate');
         }
         if (pageName === 'Video Preview') await waitFor(() => document.querySelector('.design-screen'), 'Draft local playback');
-        if (pageName === 'Export Center' && !document.body.innerText.includes('Planned feature')) throw new Error('Draft export should stay unavailable.');
+        if (pageName === 'Export Center') {
+          await waitFor(() => button('Choose folder and export')?.disabled, 'Draft export gate');
+          const blocked = await window.studioExport.start(project).then(() => false, () => true);
+          if (!blocked) throw new Error('Draft export should stay unavailable.');
+        }
       }
       button('Content Import').click();
       await waitFor(() => document.querySelector('h1')?.textContent === 'Content Import' &&
@@ -401,6 +405,45 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       `);
       assert.deepEqual(result, { approved: true, reviewed: ['landscape', 'portrait'], history: 3 });
       console.log('Phase 8 rendered, scanned and reviewed both 60-second mixed-engine proxies, then recorded final approval.');
+      if (process.env.Y4_VERIFY_EXPORT === '1') {
+        const output = await window.webContents.executeJavaScript(`
+          (async () => {
+            const project = '${project}';
+            const api = window.studioExport;
+            const start = () => api.start(project);
+            const wait = async () => {
+              for (;;) {
+                const { job } = await api.state(project);
+                if (job && !['queued', 'running'].includes(job.status)) return job;
+                await new Promise((resolve) => setTimeout(resolve, 500));
+              }
+            };
+            await start();
+            for (;;) {
+              const { job } = await api.state(project);
+              if (job.status === 'failed') throw new Error(job.detail);
+              if (job.progress > 0) {
+                await api.cancel({ project, id: job.id });
+                break;
+              }
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+            if ((await wait()).status !== 'cancelled') throw new Error('Export cancellation failed.');
+            await start();
+            const complete = await wait();
+            if (complete.status !== 'complete') throw new Error(complete.detail);
+            return complete.output;
+          })()
+        `);
+        for (const [format, width, height] of [['landscape', 1920, 1080], ['portrait', 1080, 1920]] as const) {
+          const master = join(output, `${format}.mp4`);
+          verifyMotion(master, width, height, 60);
+          verifyNarration(master, 59);
+          verifyOutro(master, 59.8);
+        }
+        console.log('Phase 9A cancelled and retried an export, verified both native mixed-engine masters and checked narration and outro.');
+      }
+
     }
     return;
   }
