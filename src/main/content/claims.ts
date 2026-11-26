@@ -10,10 +10,15 @@ const concepts: [RegExp, string][] = [
   [/\b(?:cilmi\S*\s+baar\w*|deep research|baaritaan\w*)\b/i, 'deep research'],
   [/\b(?:sawir\w*|image\w*|nano banana)\b/i, 'image generation'],
   [/\b(?:muuqaal\w*|fiidiyow\w*|video\w*|veo)\b/i, 'video generation'],
-  [/\b(?:cod\w*|voice|audio|tts|speech)\b/i, 'speech audio'],
+  [/\b(?:cod(?:ka|kaaga|adka|ad|kiisa)?|voice|audio|tts|speech)\b/i, 'speech audio'],
   [/\b(?:dal\w*|wadam\w*|soomaali\w*|regions?|countr\w+|languages?)\b/i, 'availability languages'],
   [/\b(?:dukument\w*|document\w*|fayl\w*|files?|upload\w*)\b/i, 'files upload'],
-  [/\b(?:qoraal\w*|write\w*|writing|text\w*|koobi\w*)\b/i, 'writing text'],
+  [/\b(?:turjum\w*|tarjum\w*|translat\w*)\b/i, 'translation'],
+  [/\b(?:barash\w*|arday\w*|cashar\w*|sharax\w*|learn\w*|explain\w*)\b/i, 'learning explanations'],
+  [/\b(?:fikrad\w*|qorshe\w*|qorshay\w*|hawl\w*|brainstorm\w*|planning)\b/i, 'brainstorm planning'],
+  [/\b(?:programming|coding|kood\w*)\b/i, 'coding'],
+  [/\b(?:qaldam\w*|saxnaan\w*|saxnim\w*|mistakes?|inaccura\w*|double.check)\b/i, 'mistakes double-check responses'],
+  [/\b(?:qoraal\w*|qori\w*|falanqayn\w*|write\w*|writing|text\w*|koobi\w*)\b/i, 'writing text'],
 ];
 const officialHosts = new Set(['support.google.com', 'blog.google', 'deepmind.google', 'ai.google.dev', 'aistudio.google.com']);
 const generic = new Set('google gemini chatgpt openai microsoft apple nvidia samsung maanta tusaale dadka waxaad waxaa waxay awood isticmaali karaa kartaa karnaa'.split(' '));
@@ -26,6 +31,14 @@ function wording(script: ScriptVersion) {
   return script.imported?.verbatim ?? sections.map((name) => script.narration[name]).join('\n');
 }
 
+export function claimSearchQuery(text: string, subject = '') {
+  const productName = text.match(product)?.[0] ?? subject;
+  const matched = concepts.filter(([pattern]) => pattern.test(text)).map(([, words]) => words);
+  const names = text.match(/\b(?:[A-Z]{2,}|[A-Z][a-z]+[A-Z][A-Za-z]*|\d+(?:\.\d+)?)\b/g) ?? [];
+  const details = topicTerms(text).filter((term) => !generic.has(term));
+  return [...new Set([productName, ...names, ...(matched.length ? matched : details.slice(0, 5))].filter(Boolean))].join(' ').slice(0, 120);
+}
+
 export function extractClaims(script: ScriptVersion): ScriptClaim[] {
   const full = wording(script);
   const topic = full.match(product)?.[0] ?? '';
@@ -36,11 +49,7 @@ export function extractClaims(script: ScriptVersion): ScriptClaim[] {
     if (!text || /^ma ogtahay\??[.!]?$/i.test(original) || (original.endsWith('?') && !/^ma ogtahay\s+in\b/i.test(original)) ||
       nonClaim.test(text.replace(/\s+/g, ' ')) || wordCount(text) < 3 || seen.has(text)) return [];
     seen.add(text);
-    const subject = text.match(product)?.[0] ?? topic;
-    const terms = concepts.filter(([pattern]) => pattern.test(text)).map(([, words]) => words);
-    const names = text.match(/\b(?:[A-Z]{2,}|[A-Z][a-z]+[A-Z][A-Za-z]*|\d+(?:\.\d+)?)\b/g) ?? [];
-    const details = topicTerms(text).filter((term) => !generic.has(term));
-    const query = [...new Set([subject, ...names, ...(terms.length ? terms : details.slice(0, 5))].filter(Boolean))].join(' ').slice(0, 120);
+    const query = claimSearchQuery(text, topic);
     return [{
       id: createHash('sha256').update(text).digest('hex').slice(0, 32), text, query,
       status: 'unverified' as const, excluded: false, note: '', sources: [], supporting: [], feedback: [],
@@ -66,9 +75,20 @@ const geminiHelp = 'https://support.google.com/gemini/';
 export function officialClaimLinks(query: string): string[] {
   if (!gemini.test(query)) return [];
   if (/\bapi\b/i.test(query)) return ['https://ai.google.dev/gemini-api/docs'];
-  if (/privacy|history|training|\bdata\b/i.test(query)) return [geminiHelp + 'answer/13594961?hl=en'];
-  if (/deep research/i.test(query)) return [geminiHelp + 'answer/15719111?hl=en'];
+  if (/privacy|history|training|\bdata\b/i.test(query)) return [geminiHelp + 'answer/13594961?hl=en',
+    'https://blog.google/products-and-platforms/products/gemini/temporary-chats-privacy-controls/'];
+  if (/deep research/i.test(query)) return [geminiHelp + 'answer/15719111?hl=en',
+    'https://blog.google/products-and-platforms/products/gemini/tips-how-to-use-deep-research/'];
   if (/pricing|limits|availability|languages|free|paid|subscription|credits/i.test(query)) return [geminiHelp + 'answer/16275805?hl=en'];
+  if (/learning|coding|explanations/i.test(query)) return [
+    geminiHelp + 'answer/16448384?hl=en',
+    'https://blog.google/products-and-platforms/products/gemini/guided-learning-google-gemini/',
+    geminiHelp + 'answer/13275745?hl=en',
+  ];
+  if (/translation|writing|brainstorm|planning|mistakes|responses/i.test(query)) return [
+    geminiHelp + 'answer/13275745?hl=en',
+    'https://blog.google/products-and-platforms/products/gemini/new-gemini-app-features-march-2025/',
+  ];
   return [geminiHelp];
 }
 
@@ -80,7 +100,12 @@ export function rankClaimSources(query: string, sources: Source[]): ClaimSource[
     const evidence = evidenceText(source.excerpt);
     const body = source.title + ' ' + evidence;
     const words = new Set(topicTerms(body));
-    const overlap = details.filter((word) => words.has(word)).length;
+    const excerptWords = new Set(topicTerms(evidence));
+    const normalize = (word: string) => ({ writing: 'write', translation: 'translate', learning: 'learn',
+      explanations: 'explain', planning: 'plan', coding: 'code', mistakes: 'mistake', responses: 'response' } as Record<string, string>)[word] ??
+      word.replace(/s$/, '');
+    const excerptTerms = new Set([...excerptWords].map(normalize));
+    const overlap = details.filter((word) => excerptTerms.has(normalize(word))).length;
     const host = new URL(source.url).hostname;
     const official = source.kind === 'official' || (gemini.test(query) && officialHosts.has(host));
     if (!evidence || source.kind === 'community' || distractor.test(body) ||

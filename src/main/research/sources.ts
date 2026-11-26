@@ -2,7 +2,7 @@ import { load } from 'cheerio';
 import type { Source, Topic } from '../../research-contracts.ts';
 import type { Brief } from '../../contracts.ts';
 import { publicUrl } from './public-web.ts';
-import { officialSubject } from '../../research-relevance.ts';
+import { evidenceText, officialSubject, topicTerms } from '../../research-relevance.ts';
 
 export interface Feed {
   url: string;
@@ -123,7 +123,7 @@ function structuredArticles($: ReturnType<typeof load>): Record<string, unknown>
   });
 }
 
-export function readDocument(document: { url: string; type: string; body: string }): ParsedDocument {
+export function readDocument(document: { url: string; type: string; body: string }, claimQuery?: string): ParsedDocument {
   const url = new URL(document.url);
   const host = url.hostname;
   const publisher = feeds.find(({ url, kind }) => kind !== 'community' &&
@@ -161,7 +161,7 @@ export function readDocument(document: { url: string; type: string; body: string
       return target && target !== url.href && new URL(target).origin === url.origin ? [{ url: target, title, index: true }] : [];
     });
   removeNonContent($);
-  const main = $('main, [role="main"]').first();
+  const main = $('.devsite-article-body, .article-container, [itemprop="mainEntity"], main, [role="main"]').first();
   const scope = main.length ? main : $('body');
   const candidates = new Map<string, PageLink>();
   if (isListing && host === 'blog.google') {
@@ -199,16 +199,28 @@ export function readDocument(document: { url: string; type: string; body: string
   }
   const article = scope.find('[itemprop="articleBody"], .article-body, .article-content, .post-content, .markdown-body, article').first();
   const container = article.length ? article : scope;
-  const paragraphs = container.find(help ? 'p, li, tr' : 'p, li').toArray().map((node) => {
+  const paragraphs = container.find(help || claimQuery ? 'p, li, tr, dd, h2, h3' : 'p, li').toArray().slice(0, 1800).map((node) => {
     const item = $(node);
     if (item.find('p, li').length) return '';
     const text = clean(node.tagName === 'tr'
       ? item.find('th, td').toArray().map((cell) => $(cell).text()).join(' · ') : item.text(), 650);
     const linked = clean(item.find('a').text(), 650);
-    return text.length >= 42 && linked.length < text.length * 0.75 ? text : '';
+    return text.length >= (claimQuery ? 24 : 42) && linked.length < text.length * 0.75 ? text : '';
   }).filter(Boolean);
   const structuredBody = typeof articleData?.articleBody === 'string' ? plain(articleData.articleBody, 1600) : '';
-  const excerpt = clean(structuredBody || [...new Set(paragraphs)].slice(0, 12).join(' '), 1600);
+  const blocks = [...new Set(paragraphs)];
+  if (claimQuery) {
+    const target = new Set(topicTerms(claimQuery));
+    const stem = (word: string) => word.replace(/(?:s|ing|ion)$/, '');
+    const roots = new Set([...target].map(stem));
+    const candidates = [...new Set([...structuredBody.split(/(?<=[.!?])\s+/), ...blocks])].flatMap((block) => {
+      const cleanText = evidenceText(block);
+      const score = topicTerms(cleanText).filter((term) => roots.has(stem(term))).length;
+      return cleanText && score ? [{ cleanText, score }] : [];
+    }).sort((a, b) => b.score - a.score);
+    blocks.splice(0, blocks.length, ...candidates.slice(0, 8).map(({ cleanText }) => cleanText));
+  }
+  const excerpt = clean((!claimQuery && structuredBody) || blocks.slice(0, 12).join(' '), 1600);
   if (excerpt.length < 65) return { links, reason: links.length
     ? 'The page yielded links but no substantive article text. It may be an index or require JavaScript.'
     : 'No substantive article text was available. The page may require JavaScript or sign-in.' };

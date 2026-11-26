@@ -207,6 +207,15 @@ test('Claim research targets imported Somali wording, filters irrelevant coverag
   content.addClaimSource(project, draft.revision, privacy.id, evidence, 'Official privacy page', 'Materially changed passage.');
   assert.equal(content.state(project).review, null);
   assert.throws(() => scripts.review(project, draft.revision, 'approved'), /review/);
+  content.markClaim(project, draft.revision, privacy.id, 'verified', false, 'Reviewed replacement.', [evidence]);
+  content.review(project, draft.revision, review, true);
+  const approved = scripts.review(project, draft.revision, 'approved');
+  const before = content.state(project);
+  await content.searchClaim(project, approved.revision, pricing.id, pricing.query);
+  const after = content.state(project);
+  assert.deepEqual(after.script, before.script);
+  assert.deepEqual(after.review, before.review);
+  assert.deepEqual(after.claims, before.claims);
   assert.equal(calls.length, 0);
 });
 

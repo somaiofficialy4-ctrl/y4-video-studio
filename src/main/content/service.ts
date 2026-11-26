@@ -1,5 +1,5 @@
 import { validatePublicationHeadline } from '../research/headline.ts';
-import { officialClaimLinks, rankClaimSources, readClaims, writeClaim } from './claims.ts';
+import { claimSearchQuery, officialClaimLinks, rankClaimSources, readClaims, writeClaim } from './claims.ts';
 import { draftPreviewVersion, enableDraftPreview } from './preview.ts';
 import { ResearchEngine } from '../research/engine.ts';
 import { randomUUID } from 'node:crypto';
@@ -107,27 +107,33 @@ export class ContentService {
 
   enablePreview(project: string, revision: number) { enableDraftPreview(this.studio, project, revision); }
 
-  private claim(project: string, revision: number, id: string) {
+  private claim(project: string, revision: number, id: string, allowApproved = false) {
     const script = this.data.latest(project);
-    if (!script?.imported || script.state !== 'draft' || script.revision !== revision) {
+    if (!script?.imported || (script.state !== 'draft' && (!allowApproved || script.state !== 'approved')) || script.revision !== revision) {
       throw new Error('Open the current saved imported draft to review its claims.');
     }
     const claim = readClaims(this.studio, project, script).find((item) => item.id === id);
     if (!claim) throw new Error('That claim is unavailable in this script revision.');
-    return { claim, source: this.source(project, script.imported.id) };
+    return { claim, source: this.source(project, script.imported.id), approved: script.state === 'approved' };
   }
 
   async searchClaim(project: string, revision: number, id: string, query: string) {
-    const initial = this.claim(project, revision, id);
-    const urls = [...new Set([...officialClaimLinks(query), ...initial.source.links])].slice(0, 4);
-    const report = await this.research.research({ projectId: project, query, category: null, urls });
-    const suggested = rankClaimSources(query, report.sources);
-    const { claim } = this.claim(project, revision, id);
+    const initial = this.claim(project, revision, id, true);
+    const subject = /\bgemini\b/i.test(initial.claim.query) ? 'Gemini' : '';
+    const target = query === initial.claim.query
+      ? claimSearchQuery(initial.claim.text, subject)
+      : query.trim();
+    if (!target) throw new Error('Enter claim-specific search keywords.');
+    const urls = [...new Set([...officialClaimLinks(target), ...initial.source.links])].slice(0, 4);
+    const report = await this.research.research({ projectId: project, query: target, category: null, urls }, null, false, true);
+    const suggested = rankClaimSources(target, report.sources);
+    const { claim, approved } = this.claim(project, revision, id, true);
     const known = new Set(claim.sources.map(({ url }) => url));
     const sources = [...claim.sources, ...suggested.filter(({ url }) => !known.has(url))].slice(0, 18);
     const feedback = report.notes.filter((note) => !note.startsWith('Claims are'));
     if (!suggested.length) feedback.push('No claim-specific matches found. Try narrower keywords or add a source you checked manually.');
-    return writeClaim(this.studio, project, revision, { ...claim, query, sources, feedback });
+    const result = { ...claim, query: target, sources, feedback };
+    return approved ? result : writeClaim(this.studio, project, revision, result);
   }
 
   addClaimSource(project: string, revision: number, id: string, url: string, title: string, excerpt: string) {

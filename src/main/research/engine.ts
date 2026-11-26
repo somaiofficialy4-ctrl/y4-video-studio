@@ -1,3 +1,4 @@
+import { rankClaimSources } from '../content/claims.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ResearchReport, ResearchRequest, Source, SourceDiagnostic, Topic, Topics } from '../../research-contracts.ts';
 import type { StudioDatabase } from '../database.ts';
@@ -95,26 +96,26 @@ export class ResearchEngine {
     return this.research(researchRequest({ projectId: project, query, urls, category: category || null }), conversation, true);
   }
 
-  async research(input: ResearchRequest, conversation: string | null = null, refresh = false): Promise<ResearchReport> {
+  async research(input: ResearchRequest, conversation: string | null = null, refresh = false, claimSearch = false): Promise<ResearchReport> {
     if (input.projectId) this.db.open(input.projectId);
     const urls = [...new Set(input.urls.map((url) => publicUrl(url).href))];
     const canonical = input.query.trim();
     const previous = this.data.reports(input.projectId, conversation).find((report) =>
-      this.now() - report.created < day && report.pipeline === 2 && report.query === (canonical || 'Public links') &&
+      this.now() - report.created < day && report.pipeline === (claimSearch ? 3 : 2) && report.query === (canonical || 'Public links') &&
       this.data.cached<string[]>('report-input:' + report.id)?.value.join('\n') === [input.category ?? '', ...urls].join('\n'));
     if (previous && !refresh) return previous;
 
-    const key = JSON.stringify([input.projectId, conversation, canonical, input.category, urls]);
+    const key = JSON.stringify([input.projectId, conversation, canonical, input.category, urls, claimSearch]);
     const pending = this.pendingReports.get(key);
     if (pending) return pending;
     if (this.pendingReports.size >= 2) throw new Error('Wait for an ongoing research request to finish.');
-    const work = this.collect({ ...input, query: canonical, urls }, conversation)
+    const work = this.collect({ ...input, query: canonical, urls }, conversation, claimSearch)
       .finally(() => this.pendingReports.delete(key));
     this.pendingReports.set(key, work);
     return work;
   }
 
-  private async collect(input: ResearchRequest, conversation: string | null): Promise<ResearchReport> {
+  private async collect(input: ResearchRequest, conversation: string | null, claimSearch: boolean): Promise<ResearchReport> {
     const notes: string[] = [];
     const sources: Source[] = [];
     const diagnostics: SourceDiagnostic[] = [];
@@ -132,8 +133,8 @@ export class ResearchEngine {
       }
       visited.add(url);
       try {
-        const page = await this.page(url);
-        if (page.source && (!hasTopic || sourceRelevance(input.query, page.source) !== null)) {
+        const page = await this.page(url, claimSearch ? input.query : undefined);
+        if (page.source && (claimSearch ? rankClaimSources(input.query, [page.source]).length > 0 : !hasTopic || sourceRelevance(input.query, page.source) !== null)) {
           if (!sources.some((source) => source.url === page.source?.url)) sources.push(page.source);
           diagnostics.push({ url, finalUrl: page.finalUrl, outcome: 'used', detail: 'Retrieved article or product-page text matched the topic.' });
           return;
@@ -153,12 +154,12 @@ export class ResearchEngine {
     };
 
     for (const url of input.urls) await visit(url, 0);
-    if (hasTopic && sources.length < 4) {
-      const seeds = publisherSeeds(input.query);
+    if (hasTopic && sources.length < 4 && (!claimSearch || sources.length === 0)) {
+      const seeds = claimSearch ? [] : publisherSeeds(input.query);
       const cached = this.data.cached<Topic[]>('corpus')?.value ?? [];
-      const feedLinks = cached.flatMap(({ sources }) => sources).filter(({ kind }) => kind !== 'community');
+      const feedLinks = (claimSearch ? [] : cached).flatMap(({ sources }) => sources).filter(({ kind }) => kind !== 'community');
       // Start independent index searches while visiting publisher pages.
-      const search = discover(input.query, this.web);
+      const search = discover(input.query, this.web, claimSearch);
       for (const seed of seeds.slice(0, 4)) await visit(seed.url, 0);
       const results = await search;
       diagnostics.push(...results.diagnostics);
@@ -180,7 +181,7 @@ export class ResearchEngine {
       return text ? [{ text: text.slice(0, 400), sourceUrl: source.url, status: claimStatus(text, source.kind) }] : [];
     });
     notes.push('Claims are publisher excerpts and may need corroboration. Only claims you explicitly check are labeled user-verified.');
-    const report: ResearchReport = { id: randomUUID(), query: input.query || 'Public links', created: this.now(), notes, sources: unique, claims, pipeline: 2, diagnostics };
+    const report: ResearchReport = { id: randomUUID(), query: input.query || 'Public links', created: this.now(), notes, sources: unique, claims, pipeline: claimSearch ? 3 : 2, diagnostics };
     this.data.addReport(input.projectId, conversation, report);
     this.data.cache('report-input:' + report.id, [input.category ?? '', ...input.urls], report.created);
     return report;
@@ -196,16 +197,16 @@ export class ResearchEngine {
     return project;
   }
 
-  private async page(url: string): Promise<ParsedDocument & { finalUrl: string }> {
+  private async page(url: string, claimQuery?: string): Promise<ParsedDocument & { finalUrl: string }> {
     const requested = new URL(url);
     const target = requested.hostname === 'gemini.google.com' && /^\/faq\/?$/i.test(requested.pathname)
       ? 'https://support.google.com/gemini/' : url;
-    const key = 'parsed-page-v3:' + target;
+    const key = JSON.stringify(['parsed-page-v4', target, claimQuery ?? '']);
     const cached = this.data.cached<ParsedDocument & { finalUrl: string }>(key);
     if (cached && this.now() - cached.created < day) return cached.value;
     const pending = this.pageRequests.get(key);
     if (pending) return pending;
-    const request = this.web.get(target).then((document) => ({ ...readDocument(document), finalUrl: document.url })).then((source) => {
+    const request = this.web.get(target).then((document) => ({ ...readDocument(document, claimQuery), finalUrl: document.url })).then((source) => {
       this.data.cache(key, source, this.now());
       return source;
     }).finally(() => this.pageRequests.delete(key));

@@ -50,7 +50,7 @@ function linksFrom(body: string, key: string, urlKey: string, titleKey: string):
   });
 }
 
-export async function discover(query: string, web: Pick<PublicWeb, 'get'>): Promise<{ links: PageLink[]; diagnostics: SourceDiagnostic[] }> {
+export async function discover(query: string, web: Pick<PublicWeb, 'get'>, claimSearch = false): Promise<{ links: PageLink[]; diagnostics: SourceDiagnostic[] }> {
   const terms = topicTerms(query);
   if (!terms.length) return { links: [], diagnostics: [] };
   const normalized = terms.slice(0, 6).join(' ');
@@ -60,11 +60,11 @@ export async function discover(query: string, web: Pick<PublicWeb, 'get'>): Prom
       query: normalized, mode: 'ArtList', format: 'json', maxrecords: '8',
     }), parse: (body: string) => linksFrom(body, 'articles', 'url', 'title') },
     { name: 'Hacker News search', url: api('https://hn.algolia.com/api/v1/search', {
-      query: niche ?? normalized, tags: 'story', hitsPerPage: '4',
+      query: claimSearch ? normalized : niche ?? normalized, tags: 'story', hitsPerPage: '4',
     }), parse: (body: string) => readSearch(body)
       .filter(({ url }) => new URL(url).hostname !== 'news.ycombinator.com')
       .map(({ url, title }) => ({ url, title })) },
-    ...(niche && niche.length > 2 ? [{ name: 'GitHub public repository search', url: api('https://api.github.com/search/repositories', {
+    ...(!claimSearch && niche && niche.length > 2 ? [{ name: 'GitHub public repository search', url: api('https://api.github.com/search/repositories', {
       q: niche + ' in:name', per_page: '4',
     }), parse: (body: string) => linksFrom(body, 'items', 'html_url', 'full_name')
       .filter(({ url }) => new URL(url).hostname === 'github.com') }] : []),

@@ -53,8 +53,8 @@ function Evidence({ project, topic, category }: { project: string; topic: string
       {claim.feedback.length > 0 && <ul>{claim.feedback.map((note) => <li key={note}>{note}</li>)}</ul>}
       {claim.sources.length > 0 && <ul>{claim.sources.slice(0, 4).map((source) => <li key={source.url}>{source.title} · {source.url}</li>)}</ul>}
       <button className="secondary" disabled={busy || !claim.query} onClick={() => void run(async () => {
-        await window.studioContent.searchClaim({ project, revision: content.script!.revision, claim: claim.id, query: claim.query });
-        setContent(await window.studioContent.state(project));
+        const updated = await window.studioContent.searchClaim({ project, revision: content.script!.revision, claim: claim.id, query: claim.query });
+        setContent((current) => current && { ...current, claims: current.claims.map((item) => item.id === updated.id ? updated : item) });
       })}>Approve evidence search</button>
     </li>)}</ul>}
     <label>Footage scene <select value={scene} onChange={(event) => { setScene(event.target.value); setFootage(undefined); }}>

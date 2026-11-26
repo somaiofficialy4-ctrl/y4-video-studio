@@ -1,7 +1,8 @@
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
-import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
+import { brotliDecompress, gunzip, inflate, inflateRaw } from 'node:zlib';
+import { promisify } from 'node:util';
 import { HttpRateLimit } from '../http-rate-limit.ts';
 import robotsParser from 'robots-parser';
 
@@ -51,14 +52,42 @@ export type RequestPublic = (url: URL, address: string, signal: AbortSignal) => 
 type Document = { url: string; type: string; body: string };
 
 const supported = /^(?:text\/(?:html|plain|xml)|application\/(?:rss\+xml|atom\+xml|xml|xhtml\+xml|json))$/i;
-const downloadLimit = 1_500_000;
-const decoders = new Map([['br', brotliDecompressSync], ['gzip', gunzipSync], ['deflate', inflateSync]]);
+const downloadLimit = 2_000_000;
+const decodedLimit = 8_000_000;
+const decoders = new Map([['br', promisify(brotliDecompress)], ['gzip', promisify(gunzip)], ['deflate', promisify(inflate)]]);
+const rawDeflate = promisify(inflateRaw);
+
+export async function decodePublicBody(input: Buffer, encoding: string, maxOutputLength = decodedLimit) {
+  const codings = encoding.toLowerCase().split(',').map((item) => item.trim()).filter((item) => item !== 'identity');
+  if (codings.length > 2 || codings.some((item) => !decoders.has(item))) {
+    throw new Error('The website returned an unsupported content encoding.');
+  }
+  let bytes = input;
+  for (const coding of codings.reverse()) {
+    const zlibHeader = bytes.length > 1 && (bytes[0] & 15) === 8 && (bytes[0] >>> 4) <= 7 &&
+      ((bytes[0] << 8) + bytes[1]) % 31 === 0;
+    try {
+      bytes = await (coding === 'deflate' && !zlibHeader ? rawDeflate : decoders.get(coding)!)
+        (bytes, { maxOutputLength });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
+        throw new Error('This source exceeds the research decompression limit.');
+      }
+      throw new Error('The website returned malformed compressed content.');
+    }
+  }
+  if (bytes.length > maxOutputLength) throw new Error('This source exceeds the research decompression limit.');
+  return bytes.toString('utf8');
+}
 const defaultResolve: ResolvePublic = async (host) => (await lookup(host, { all: true, family: 4 }))
   .map(({ address }) => address);
 const requestWithAgent = (userAgent: string, maxHeaderSize?: number): RequestPublic => (url, address, signal) => new Promise((resolve, reject) => {
   const req = request(url, {
     agent: false, family: 4, signal, maxHeaderSize,
-    lookup: (_host, _options, callback) => callback(null, address, 4),
+    lookup: (_host, options, callback) => {
+      if (options.all) callback(null, [{ address, family: 4 }]);
+      else callback(null, address, 4);
+    },
     headers: { 'User-Agent': userAgent, Accept: 'text/html, application/rss+xml, application/atom+xml, text/plain, application/json, application/xml', 'Accept-Encoding': 'gzip, br, deflate' },
   }, (response) => {
     const status = response.statusCode ?? 0;
@@ -75,10 +104,9 @@ const requestWithAgent = (userAgent: string, maxHeaderSize?: number): RequestPub
       return;
     }
     const encoding = (response.headers['content-encoding'] ?? 'identity').toLowerCase().trim();
-    const decode = decoders.get(encoding);
-    if (!decode && encoding !== 'identity') {
+    if (Number(response.headers['content-length']) > downloadLimit) {
       response.destroy();
-      reject(new Error('The website returned an unsupported content encoding.'));
+      reject(new Error('This source exceeds the research download limit.'));
       return;
     }
     const chunks: Buffer[] = [];
@@ -92,13 +120,10 @@ const requestWithAgent = (userAgent: string, maxHeaderSize?: number): RequestPub
     });
     response.on('error', reject);
     response.on('end', () => {
-      try {
-        const bytes = Buffer.concat(chunks);
-        const body = (decode ? decode(bytes, { maxOutputLength: downloadLimit }) : bytes).toString('utf8');
+      void decodePublicBody(Buffer.concat(chunks), encoding).then((body) => {
+        signal.throwIfAborted();
         resolve({ status, type, body });
-      } catch {
-        reject(new Error('The compressed response could not be decoded within the research download limit.'));
-      }
+      }).catch(reject);
     });
   });
   req.on('error', reject);
@@ -116,7 +141,15 @@ export class PublicWeb {
     if (!addresses.length || addresses.some((address) => !publicAddress(address))) {
       throw new Error('This website resolves to a private, reserved, or unsupported network address.');
     }
-    return this.request(url, addresses[0], signal);
+    const candidates = [...new Set(addresses)].slice(0, 2);
+    for (const [index, address] of candidates.entries()) {
+      try { return await this.request(url, address, signal); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (signal.aborted || index === candidates.length - 1 || !['ECONNRESET', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT'].includes(code ?? '')) throw error;
+      }
+    }
+    throw new Error('No public address was available.');
   }
 
   private async fetch(value: string, signal: AbortSignal, obeyRobots: boolean): Promise<Document & { status: number; retryAfter?: string }> {

@@ -32,6 +32,15 @@ Manual testing at `111b1bd` confirmed plan creation, approval, pause and resume,
 - `Y4_VERIFY_DIRECTOR=1 Y4_VERIFY_DIRECTOR_REVIEWS=1 npm run smoke` rendered and scanned two 60-second mixed Remotion/HyperFrames proxies at 30 FPS. The smoke recorded both orientation reviews and final approval. Quality history, evidence triage and editorial text estimates also have regression coverage.
 - Tests used mocked providers with zero real Gemini API requests and zero Flow credits.
 
+## Checkpoint · Project context and claim retrieval fixes
+
+- The earlier Gemini prompt carried basic script, plan and timeline metadata. It omitted live voice, Storyboard, approved assets, design and blockers. Chat now obtains a bounded current snapshot from the existing project services using the conversation’s stored project ID. It distinguishes saved material, accepted takes and production readiness. Project-scoped prompts exclude unrelated projects and implicit general research. Credentials and local media paths are absent from the snapshot.
+- The research client now separates the 2 MB wire cap from the 8 MB decoded cap and decodes gzip, Brotli, wrapped and raw deflate, and up to two stacked encodings asynchronously. It reports malformed content separately from limit failures, tries a second validated IPv4 address for transient connection failures, and keeps public HTTPS, redirect validation, address pinning and robots rules.
+- Imported Somali claim searches translate recognized concepts into targeted English queries. Claim research ranks passages and official feature documentation, tries bounded public fallbacks, and skips cached trending feeds. Candidate excerpts still require manual verification. Searches on an approved import can display new leads without editing its saved claim review or approvals.
+- A consistent read-only SQLite backup of **Content Import Test** confirmed imported Somali script revision 2, an accepted 38.60-second take, four Storyboard scenes, two approved footage assets, timeline revision 8 and one scene typography override. A mocked Gemini call received these facts and the duration blocker. The original project was left untouched.
+- The live client retrieved Gemini Apps Help and a publisher fallback. The Help page decoded to 1,653,111 characters, beyond the earlier 1.5 MB decoded limit. The isolated claim run returned candidates for all seven queries from the copied script and left all seven verdicts unverified. [Gemini Apps Help](https://support.google.com/gemini/answer/13275745)
+- Typecheck, lint, build, focused Electron smoke and strict regressions passed. The suite recorded 126 passed and three skipped tests. Verification used zero real Gemini API requests and zero Flow credits.
+
 ## Review boundaries
 
 - Human review covers actual speech-to-shot meaning, visual relevance, glyph rendering and overlays, branding and outro wording, and factual disputes. Metadata overlap and related numeric differences are signals. Legacy title layouts still require visual inspection. Deep Research ingestion and complete revision-bound claim mapping for non-imported scripts remain open in the original Phase 8 roadmap.
