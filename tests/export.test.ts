@@ -19,9 +19,12 @@ test('master verification enforces orientation, exact runtime, decoded frames, H
   for (const orientation of ['landscape', 'portrait'] as const) {
     assert.doesNotThrow(() => checkMaster(master(orientation), orientation, 59));
   }
+  const fullRange = master('landscape');
+  Object.assign(fullRange.streams[0], { pix_fmt: 'yuvj420p' });
+  assert.doesNotThrow(() => checkMaster(fullRange, 'landscape', 59));
   assert.throws(() => checkMaster(master('landscape'), 'portrait', 59), /video size/);
   for (const [key, value] of Object.entries({ r_frame_rate: '60/1', avg_frame_rate: '30000/1001', nb_read_frames: '1799',
-    codec_name: 'hevc', duration: '59.999000', start_time: '0.023000' })) {
+    codec_name: 'hevc', pix_fmt: 'yuv422p', duration: '59.999000', start_time: '0.023000' })) {
     const metadata = master('landscape');
     Object.assign(metadata.streams[0], { [key]: value });
     assert.throws(() => checkMaster(metadata, 'landscape', 59), /video size/);

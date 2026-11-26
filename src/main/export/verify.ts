@@ -23,8 +23,10 @@ export function checkMaster(metadata: { streams: Stream[]; format: { format_name
   const audio = streams.find((stream) => stream.codec_type === 'audio');
   const size = dimensions[orientation];
   const duration = totalFrames / fps;
+  // FFprobe labels full-range H.264 4:2:0 as yuvj420p. Keep the encoder's color range.
+  const compatiblePixels = video?.pix_fmt === 'yuv420p' || video?.pix_fmt === 'yuvj420p';
   if (!format.format_name.split(',').includes('mp4') || streams.length !== 2 || video?.codec_name !== 'h264' ||
-      video.pix_fmt !== 'yuv420p' || video.width !== size.width || video.height !== size.height ||
+      !compatiblePixels || video.width !== size.width || video.height !== size.height ||
       video.avg_frame_rate !== `${fps}/1` || video.r_frame_rate !== `${fps}/1` || Number(video.nb_read_frames) !== totalFrames ||
       Number(video.start_time) !== 0 || Number(video.duration) !== duration || Number(format.duration) !== duration) {
     throw new Error(`The ${orientation} master failed the MP4 video size, codec, frame-count or duration check.`);

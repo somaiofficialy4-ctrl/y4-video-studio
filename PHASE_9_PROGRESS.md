@@ -15,4 +15,7 @@ SQLite schema 16 adds a single outstanding export job across projects. The queue
 
 ## Verification
 
-Verification is in progress. The Electron path uses an isolated project and mock provider responses. The optional end-to-end fixture is invoked with `Y4_VERIFY_DIRECTOR=1 Y4_VERIFY_DIRECTOR_REVIEWS=1 Y4_VERIFY_EXPORT=1 npm run smoke`.
+- Typecheck, lint and build passed. The test suite reported 130 passes and 3 skips, including export queue exclusivity, production approval invalidation, and strict FFprobe metadata validation.
+- The first native run exposed FFprobe's `yuvj420p` label for full-range H.264 4:2:0. The validator now accepts both full-range and limited-range 4:2:0 and preserves the encoder's color range. The regression test still rejects 4:2:2 output.
+- `Y4_VERIFY_DIRECTOR=1 Y4_VERIFY_DIRECTOR_REVIEWS=1 Y4_VERIFY_EXPORT=1 npm run smoke` passed in Electron with Chromium sandboxing enabled. The isolated fixture rejected draft export, reviewed both mixed-engine production previews, cancelled an active export, retried, and verified both native masters. The fixture checked resolution, 1,800 frames at 30 FPS, 60.000-second runtime, continuous approved narration and logo/lettering in the outro. It used mock provider responses, zero Gemini API requests and zero Flow credits.
+- Full target-device CPU, memory and storage profiling remains a Phase 12 check.
