@@ -97,7 +97,7 @@ export function titleLayout({ settings, title, label, category, box, width, heig
   const pairing = pair ? `"${familyName(pair.id)}", sans-serif` : 'system-ui, sans-serif';
   const units = (line: string) => Array.from(line).reduce((sum, letter) => {
     const advance = selected?.widths[glyphs.indexOf(letter)] ?? (/[MW]/.test(letter) ? 900 : /[il!' ]/.test(letter) ? 355 : 650);
-    return sum + Math.max(.14, advance / 1000 + tracking);
+    return sum + Math.max(.14, advance / 1000 + tracking + (letter === ' ' ? .075 : 0));
   }, 0) * 1.1;
   const pad = settings.panel || (effect?.mode ?? 0) >= 6 || ['frame', 'panel'].includes(design.form) ? 15 : 5;
   const usableWidth = width * safe.w / 100 - 2 * pad;
@@ -139,7 +139,7 @@ export function titleLayout({ settings, title, label, category, box, width, heig
   };
   const typography: CSSProperties = {
     margin: 0, fontFamily: font, fontSize: Math.max(8, textSize) * scale, fontWeight: weight,
-    lineHeight: leading, letterSpacing: `${tracking}em`, fontKerning: 'none', whiteSpace: 'nowrap',
+    lineHeight: leading, letterSpacing: `${tracking}em`, wordSpacing: '.075em', fontKerning: 'none', whiteSpace: 'nowrap',
     textShadow: effect?.mode === 1 || settings.shadow ? `${3 * scale}px ${3 * scale}px #9cc8de` :
       effect?.mode === 3 ? `1px 1px #79b3cb, 2px 2px #79b3cb, 3px 3px #96bbcc` :
         effect?.mode === 5 ? `0 0 ${9 * scale}px #7dd3fc` : undefined,

@@ -31,3 +31,14 @@ export function inspectQualityLog(log: string, narrationSeconds: number): Qualit
   if (silent !== undefined) add('silent', silent, narrationSeconds, 'Listen for a missing narration segment or an intentional pause.');
   return findings.sort((a, b) => a.from - b.from);
 }
+
+export function contextualQuality(findings: QualityFinding[], sourceIntervals: QualityFinding[]) {
+  return findings.map((finding) => {
+    const matched = sourceIntervals.some((source) => source.check === finding.check &&
+      Math.min(finding.to, source.to) - Math.max(finding.from, source.from) >= (finding.to - finding.from) * .8);
+    if (!matched) return finding;
+    return { ...finding, detail: finding.check === 'silent'
+      ? 'A pause is also present in the approved narration. Listen to confirm its context.'
+      : 'The approved footage is also nearly stationary here. Inspect the shot to confirm the rendered match.' };
+  });
+}

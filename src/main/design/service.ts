@@ -220,7 +220,19 @@ export class DesignService {
     const issue = narrationTimingIssue(inputs.state.narrationSeconds) ??
       productionCoverageIssue(inputs.state.narrationSeconds!, inputs.state.manifest.scenes);
     if (issue) throw new Error(issue);
-    return inputs;
+    const currentFingerprint = () => hash(['native-review-v1', inputs.fingerprint, [...inputs.files].map(([id, file]) => {
+      const stat = lstatSync(file.path, { bigint: true });
+      return [id, stat.ino, stat.dev, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+    })]);
+    const fingerprint = currentFingerprint();
+    return { ...inputs, fingerprint, revalidate: () => {
+      inputs.revalidate();
+      if (currentFingerprint() !== fingerprint) throw new Error('Approved local media changed during rendering.');
+    } };
+  }
+
+  reviewedMaster(project: string, format: Format, fingerprint: string) {
+    return this.engine?.reviewFile(hash(['review', project, format, fingerprint]));
   }
 
   hasReviewRender(project: string, format: Format, fingerprint: string) {

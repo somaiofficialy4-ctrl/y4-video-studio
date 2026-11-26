@@ -1,4 +1,4 @@
-import { inspectQualityLog } from './quality.ts';
+import { contextualQuality, inspectQualityLog } from './quality.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -17,11 +17,12 @@ import { narrationTimingIssue, productionCoverageIssue } from '../../design/timi
 import { needsEncodedPreview, visualSegments } from '../../design/segments.ts';
 import { isHyperFramesTemplate } from '../../design/hyperframes.ts';
 import { renderHyperFrames } from './hyperframes.ts';
+import { verifyMaster } from '../export/verify.ts';
 import { mediaResponse, type LocalMedia } from './files.ts';
 
 const exec = promisify(execFile);
 const browserCandidates = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
-const chromiumOptions: ChromiumOptions = {
+export const chromiumOptions: ChromiumOptions = {
   enableMultiProcessOnLinux: true,
   flags: {
     'no-sandbox': false, 'disable-setuid-sandbox': false, 'no-zygote': false,
@@ -33,14 +34,14 @@ const chromiumOptions: ChromiumOptions = {
   features: { IsolateOrigins: true, 'site-per-process': true },
 };
 
-async function browserPath() {
+export async function browserPath() {
   for (const browser of browserCandidates) {
     try { await access(browser, constants.X_OK); return browser; } catch { /* Try the next installed browser. */ }
   }
   throw new Error('A locally installed, sandbox-capable Chrome or Chromium is required for motion proof rendering.');
 }
 
-async function serveAssets(files: ReadonlyMap<string, LocalMedia>) {
+export async function serveAssets(files: ReadonlyMap<string, LocalMedia>) {
   const key = randomUUID();
   const server = createServer(async (request, response) => {
     try {
@@ -88,6 +89,26 @@ function renderProps(state: DesignState, format: Format, url: (id: string) => st
   };
 }
 
+async function productionSources(files: ReadonlyMap<string, LocalMedia>, staging: string, signal: AbortSignal) {
+  const result = new Map(files);
+  for (const [id, file] of files) {
+    if (file.contentType !== 'application/octet-stream') continue;
+    const { stdout } = await exec('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe',
+      '-select_streams', 'v:0', '-show_entries', 'stream=avg_frame_rate,r_frame_rate,start_time', '-of', 'json', file.path],
+    { signal, timeout: 15_000 });
+    const [video] = JSON.parse(stdout).streams;
+    if (video?.avg_frame_rate === '30/1' && video.r_frame_rate === '30/1' && Number(video.start_time) === 0) continue;
+    const output = join(staging, `source-${id}.mp4`);
+    // Resample by presentation time, keeping source speed and the original file.
+    await exec('ffmpeg', ['-nostdin', '-v', 'error', '-n', '-threads', '1', '-protocol_whitelist', 'file,pipe',
+      '-i', file.path, '-map', '0:v:0', '-an', '-filter_threads', '1', '-vf', 'fps=30:start_time=0',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-threads', '2', output],
+    { signal, timeout: 300_000 });
+    result.set(id, { path: output, contentType: 'video/mp4' });
+  }
+  return result;
+}
+
 type RenderRequest = {
   bundlePath: string; state: DesignState; files: ReadonlyMap<string, LocalMedia>;
   format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview' | 'review'; proofStart?: number; proofFrames?: number; onProgress?: (progress: number, detail: string) => void;
@@ -96,6 +117,11 @@ type RenderRequest = {
 // Both engines share the render slot, approval gates and narration mux.
 let activeRender = false;
 export const motionRenderBusy = () => activeRender;
+export function reserveMotionRender() {
+  if (activeRender) throw new Error('Wait for the current local render to complete.');
+  activeRender = true;
+  return () => { activeRender = false; };
+}
 export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0, proofFrames = 3 * fps, onProgress }: RenderRequest) {
   if (activeRender) throw new Error('Wait for the current local render to complete.');
   if (profile === 'preview' && !needsEncodedPreview(state)) throw new Error('The current design uses the live Remotion preview.');
@@ -109,7 +135,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
       throw new Error('Restore the missing approved footage before exporting.');
     }
   }
-  const proof = profile !== 'production';
+  const proof = profile !== 'production' && profile !== 'review';
   const from = profile === 'outro-proof' ? outroStart : profile === 'proof' ? proofStart : 0;
   if (!Number.isInteger(from) || from < 0 || (profile === 'proof' && (!Number.isInteger(proofFrames) || proofFrames < 1 ||
       proofFrames > 3 * fps || from + proofFrames > totalFrames))) {
@@ -133,6 +159,10 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
     const narration = files.get('narration');
     if (!narration || !files.has('logo')) throw new Error('The approved narration or logo is unavailable.');
     staging = await mkdtemp(join(tmpdir(), 'y4-motion-encode-'));
+    if (!proof) {
+      onProgress?.(0, 'Checking source footage frame rates');
+      files = await productionSources(files, staging, controller.signal);
+    }
     const outputs: string[] = [];
     for (const run of runs) {
       controller.signal.throwIfAborted();
@@ -184,7 +214,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
 
     onProgress?.(0.91, 'Joining visuals and muxing approved narration');
     let silentVideo = outputs[0];
-    if (outputs.length > 1) {
+    if (outputs.length > 1 || !proof) {
       if (browser) {
         await browser.close({ silent: true });
         browser = undefined;
@@ -193,10 +223,13 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
       // Rebase visual timestamps on the exact frame grid after concatenation. Audio is muxed once below.
       const inputs = outputs.flatMap((path) => ['-threads', '1', '-protocol_whitelist', 'file,pipe', '-i', path]);
       const streams = outputs.map((_, index) => `[${index}:v]`).join('');
+      const joinRuns = outputs.length > 1 ? `${streams}concat=n=${outputs.length}:v=1:a=0,` : '[0:v]';
+      const compatible = proof ? '' : ',scale=in_range=auto:out_range=tv,format=yuv420p';
       await exec('ffmpeg', ['-nostdin', '-v', 'error', '-n', ...inputs, '-filter_complex_threads', '1',
-        '-filter_complex', `${streams}concat=n=${outputs.length}:v=1:a=0,settb=1/${fps},setpts=N[out]`,
+        '-filter_complex', `${joinRuns}settb=1/${fps},setpts=N${compatible}[out]`,
         '-map', '[out]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
-        '-threads', '2', '-r', String(fps), silentVideo], { signal: controller.signal, timeout: profile === 'production' ? 900_000 : 240_000 });
+        ...(!proof ? ['-profile:v', 'high', '-level:v', '4.0', '-color_range', 'tv', '-g', '60', '-keyint_min', '30'] : []),
+        '-threads', '2', '-fps_mode', 'cfr', '-r', String(fps), silentVideo], { signal: controller.signal, timeout: !proof ? 900_000 : 240_000 });
       const { stdout } = await exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
         '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', silentVideo], { signal: controller.signal, timeout: 10_000 });
       const [video] = JSON.parse(stdout).streams;
@@ -230,33 +263,40 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
 export class ProofEngine {
   private running?: ReturnType<typeof makeCancelSignal>;
   private current?: { id: string; folder: string; path: string; cacheKey?: string; findings?: QualityFinding[] };
+  private reviews = new Map<string, NonNullable<ProofEngine['current']>>();
   private closed = false;
 
   constructor(private readonly bundlePath: string) {}
 
   file(id: string): LocalMedia {
-    if (!this.current || this.current.id !== id) throw new Error('This motion proof has expired.');
-    return { path: this.current.path, contentType: 'video/mp4' };
+    const entry = this.current?.id === id ? this.current : [...this.reviews.values()].find((item) => item.id === id);
+    if (!entry) throw new Error('This motion proof has expired.');
+    return { path: entry.path, contentType: 'video/mp4' };
   }
+
+  reviewFile(cacheKey: string) { return this.reviews.get(cacheKey)?.path; }
 
   close() {
     this.closed = true;
     this.running?.cancel();
     if (this.current) void rm(this.current.folder, { recursive: true, force: true }).catch(() => {});
     this.current = undefined;
+    for (const review of this.reviews.values()) void rm(review.folder, { recursive: true, force: true }).catch(() => {});
+    this.reviews.clear();
   }
 
   cancel() { this.running?.cancel(); }
 
   async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void, profile: 'proof' | 'preview' | 'review' = 'proof', cacheKey?: string) {
     if (this.running || this.closed) throw new Error('A motion proof is already running or the application is closing.');
-    if (cacheKey && this.current?.cacheKey === cacheKey) {
+    const cached = cacheKey && (profile === 'review' ? this.reviews.get(cacheKey) : this.current?.cacheKey === cacheKey ? this.current : undefined);
+    if (cached) {
       revalidate();
-      return { url: `y4-media://design/proof/${this.current.id}`, findings: this.current.findings };
+      return { url: `y4-media://design/proof/${cached.id}`, findings: cached.findings };
     }
     const job = makeCancelSignal();
     this.running = job;
-    const timeout = setTimeout(job.cancel, profile === 'proof' ? 120_000 : 600_000);
+    const timeout = setTimeout(job.cancel, profile === 'review' ? 45 * 60_000 : profile === 'proof' ? 120_000 : 600_000);
     let folder: string | undefined;
     try {
       folder = await mkdtemp(join(tmpdir(), 'y4-motion-'));
@@ -265,29 +305,66 @@ export class ProofEngine {
         cancelSignal: job.cancelSignal, profile });
       let findings: QualityFinding[] | undefined;
       if (profile === 'review') {
-        const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries',
-          'stream=codec_name,width,height,avg_frame_rate,nb_frames:format=duration', '-of', 'json', path], { timeout: 10_000 });
-        const { streams, format: meta } = JSON.parse(stdout);
-        const video = streams.find((stream: { codec_name: string }) => stream.codec_name === 'h264');
-        const size = dimensions[format];
-        if (video?.width !== size.width * .4 || video.height !== size.height * .4 || video.avg_frame_rate !== '30/1' ||
-          Number(video.nb_frames) !== totalFrames || Number(meta.duration) !== totalFrames / fps ||
-          streams.filter((stream: { codec_name: string }) => stream.codec_name === 'aac').length !== 1) {
-          throw new Error('Production review video failed its frame, size or audio checks.');
-        }
         const analysis = new AbortController();
         job.cancelSignal(() => analysis.abort());
+        await verifyMaster(path, format, analysis.signal, state.narrationSeconds ?? undefined);
         const { stderr } = await exec('ffmpeg', ['-nostdin', '-hide_banner', '-nostats', '-threads', '1', '-i', path,
-          '-filter_threads', '1', '-vf', 'blackdetect=d=0.15:pix_th=0.10,freezedetect=n=-55dB:d=1',
+          '-filter_threads', '1', '-vf', 'scale=480:-2,blackdetect=d=0.15:pix_th=0.10,freezedetect=n=-55dB:d=1',
           '-af', 'silencedetect=n=-48dB:d=0.75', '-f', 'null', '-'],
         { signal: analysis.signal, timeout: 60_000, maxBuffer: 512 * 1024 });
         findings = inspectQualityLog(stderr, state.narrationSeconds ?? 0);
+        const evidence: QualityFinding[] = [];
+        const clips = state.manifest.scenes.flatMap(({ clips }) => clips);
+        const sources = new Map<string, QualityFinding[]>();
+        for (const finding of findings) {
+          analysis.signal.throwIfAborted();
+          if (finding.check === 'silent' && !sources.has('narration')) {
+            const narration = files.get('narration');
+            if (!narration) continue;
+            const source = await exec('ffmpeg', ['-nostdin', '-hide_banner', '-nostats', '-threads', '1', '-i', narration.path,
+              '-af', 'silencedetect=n=-48dB:d=0.75', '-f', 'null', '-'],
+            { signal: analysis.signal, timeout: 20_000 }).catch(() => null);
+            const intervals = source ? inspectQualityLog(source.stderr, state.narrationSeconds ?? 0) : [];
+            sources.set('narration', intervals);
+            evidence.push(...intervals);
+          }
+          if (finding.check !== 'frozen') continue;
+          const clip = clips.find(({ from, frames }) => from / fps <= finding.from && (from + frames) / fps >= finding.to);
+          if (!clip || sources.has(clip.id) || sources.size >= 7) continue;
+          const file = files.get(clip.id);
+          if (!file) continue;
+          const source = await exec('ffmpeg', ['-nostdin', '-hide_banner', '-nostats', '-threads', '1', '-i', file.path,
+            '-an', '-filter_threads', '1', '-vf', 'scale=480:-2,freezedetect=n=-55dB:d=1', '-f', 'null', '-'],
+          { signal: analysis.signal, timeout: 20_000 }).catch(() => null);
+          const intervals = source ? inspectQualityLog(source.stderr, 0) : [];
+          sources.set(clip.id, intervals);
+          for (const item of clips.filter(({ id }) => id === clip.id)) {
+            const shift = (item.from - item.trim) / fps;
+            for (const interval of intervals) {
+              const from = Math.max(item.from / fps, interval.from + shift);
+              const to = Math.min((item.from + item.frames) / fps, interval.to + shift);
+              if (from < to) evidence.push({ ...interval, from, to });
+            }
+          }
+        }
+        analysis.signal.throwIfAborted();
+        findings = contextualQuality(findings, evidence);
       }
       if (this.closed) throw new Error('The application is closing.');
       revalidate();
-      if (this.current) await rm(this.current.folder, { recursive: true, force: true });
       const id = randomUUID();
-      this.current = { id, folder, path, cacheKey, findings };
+      const entry = { id, folder, path, cacheKey, findings };
+      if (profile === 'review' && cacheKey) {
+        this.reviews.set(cacheKey, entry);
+        if (this.reviews.size > 2) {
+          const [key, old] = this.reviews.entries().next().value!;
+          this.reviews.delete(key);
+          await rm(old.folder, { recursive: true, force: true }).catch(() => {});
+        }
+      } else {
+        if (this.current) await rm(this.current.folder, { recursive: true, force: true });
+        this.current = entry;
+      }
       folder = undefined;
       return { url: `y4-media://design/proof/${id}`, findings };
     } finally {

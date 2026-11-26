@@ -221,7 +221,7 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
       <div style={{ fontSize: portrait ? 30 : 26, letterSpacing: '0.06em', fontWeight: 780, color: template === 'alert' ? warning : '#164963' }}>
         {labels[legacy]}
       </div>
-      <div style={{ fontSize: size * customization.textSize / 100, fontFamily: fonts[settings.style?.font ?? (template === 'documentary' ? 'editorial' : template === 'terminal' ? 'mono' : 'system')], lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
+      <div style={{ fontSize: size * customization.textSize / 100, fontFamily: fonts[settings.style?.font ?? (template === 'documentary' ? 'editorial' : template === 'terminal' ? 'mono' : 'system')], lineHeight: 0.99, wordSpacing: '.075em', fontWeight: 850, letterSpacing: '-0.05em',
         marginTop: 12, overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical',
         WebkitLineClamp: headline.h >= 29 ? 4 : 2, overflow: 'hidden' }}>{manifest.title}</div>
     </div>}

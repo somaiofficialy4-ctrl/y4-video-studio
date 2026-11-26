@@ -49,7 +49,7 @@ export function editorialLayout(recipe: EditorialRecipe, format: Format, setting
     label: { fontSize: (footerTitle ? 19 : 24) * scale, color: '#16573f', fontWeight: 750, letterSpacing: '.07em' } satisfies CSSProperties,
     title: { margin: `${5 * scale}px 0 0`, fontFamily: fonts[font],
       fontSize: Math.min(headlineSize, footerTitle ? 58 : headlineSize) * custom.textSize * scale / 100,
-      fontWeight: treatment?.weight ?? 850, letterSpacing: treatment?.spacing ?? '-.038em',
+      wordSpacing: '.075em', fontWeight: treatment?.weight ?? 850, letterSpacing: treatment?.spacing ?? '-.038em',
       lineHeight: treatment?.lineHeight ?? 1.03, overflowWrap: 'anywhere' } satisfies CSSProperties,
     graphic: { ...place(graphic), overflow: 'hidden' } satisfies CSSProperties,
   };
