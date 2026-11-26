@@ -55,6 +55,8 @@ The expansion uses category briefs, 20 editorial directions, 14 independently ar
 
 ## Verification ledger
 
+- Both native portrait fixture masters passed at 1080×1920, H.264, 30 FPS, 1,800 frames and 60.000 seconds. The mixed-engine and HyperFrames-only profiles each passed the branded ending check and preserved the 59-second narration track with no detected silence of 40 ms or longer at −45 dB. Reproduce both with `Y4_VERIFY_PORTRAIT_MASTERS=1 npm run smoke`.
+
 - The representative edition run rendered 24 eight-frame proofs across 12 new designs. It covered all six entrances in both engines and both orientations. The 24 new WebP posters passed the size, uniqueness and receipt checksum checks. The catalog now ships 166 posters.
 - The consolidated release registration suite passed with 109 tests passing and 3 skipped. Type checking, lint, and the Electron build passed. Electron visited all 1,000 designs across 84 pages in 3,054 ms. Each page mounted at most 12 cards and every mounted poster used lazy loading.
 
@@ -64,7 +66,7 @@ The expansion uses category briefs, 20 editorial directions, 14 independently ar
 - The Electron fixture rendered a three-second mixed-engine proof crossing an actual HyperFrames-to-Remotion cut in both orientations at 30 FPS. Frame checks found footage on both sides of the cut. Undo, Redo, and project timing held across two Electron launches on an isolated copy of Content Import Test.
 - FFprobe measured the mixed landscape master at 1920×1080, H.264, 30 FPS, 1,800 frames and 60.000 seconds. Its single AAC track retained the 59.000-second fixture narration. Sampled frames on both sides of both engine cuts contained moving-footage colors, and audio analysis detected no silent interval of 40 ms or longer at −45 dB in the tone fixture.
 - The HyperFrames-only landscape master also passed at 1920×1080, 30 FPS, 1,800 frames and 60.000 seconds with the branded ending. Reproduce both native landscape masters with `Y4_VERIFY_DUAL_MASTERS=1 npm run smoke`.
-- The active catalog matrix rendered all 11 IDs in the table in both orientations. Each opening proof was 90 frames at 30 FPS, 768×432 or 432×768. The smoke suite also checked the original HyperFrames design’s outro in both orientations.
+- The active catalog matrix rendered all 11 baseline IDs in both orientations. Each opening proof was 90 frames at 30 FPS, 768×432 or 432×768. The smoke suite also checked the original HyperFrames design’s outro in both orientations.
 - The 22 gallery posters are WebP frames extracted from those approved fixture renders. Together they occupy 69,070 bytes. Electron loaded all 11 lazy posters in each orientation and the HyperFrames filter returned exactly three designs. Reproduce them with `Y4_TEMPLATE_THUMBNAILS_DIR` set to an existing empty directory when running `npm run smoke`. Each registered ID needs a distinct landscape and portrait poster.
 
 ## Remaining work and continuation
@@ -72,9 +74,9 @@ The expansion uses category briefs, 20 editorial directions, 14 independently ar
 Render outstanding editions through the registered engines. This local batch command resumes from matching recipe and rendering fingerprints and installs successful posters and receipts.
 
 ```sh
-Y4_CATALOG_EDITIONS_ONLY=1 Y4_CATALOG_BATCH_DIR=/tmp/y4-edition-verification Y4_CATALOG_INSTALL=1 npm run catalog:batch
+Y4_CATALOG_CONTINUE=1 Y4_CATALOG_EDITIONS_ONLY=1 Y4_CATALOG_BATCH_DIR=/tmp/y4-edition-verification Y4_CATALOG_INSTALL=1 npm run catalog:batch
 ```
 
-Use `Y4_CATALOG_LIMIT` to bound new orientation jobs per invocation, `Y4_CATALOG_ENGINE` to select an engine and `Y4_CATALOG_SAMPLE=1` to select one edition per entrance per engine. The baseline evidence remains in the committed ledger and in the smoke records above. Use `Y4_REQUIRE_COMPLETE_CATALOG=1 npm test` for the registration gate and `Y4_REQUIRE_VERIFIED_CATALOG=1 npm test` to require every opening poster.
+Continuous mode uses one build and installs results every 100 orientation jobs by default. Set `Y4_CATALOG_LIMIT` to change the chunk size, omit `Y4_CATALOG_CONTINUE` for one chunk, use `Y4_CATALOG_ENGINE` to select an engine, or use `Y4_CATALOG_SAMPLE=1` to select one edition per entrance per engine. The baseline evidence remains in the committed ledger and in the smoke records above. Use `Y4_REQUIRE_COMPLETE_CATALOG=1 npm test` for the registration gate and `Y4_REQUIRE_VERIFIED_CATALOG=1 npm test` to require every opening poster.
 
-Complete representative native portrait mixed-engine and HyperFrames-only masters at 1080×1920 and 1,800 frames, and cross-engine transitions during the active outro. Prior full-size landscape results remain the evidence for the landscape profiles.
+An engine switch during the active outro remains outside the verified scene-assignment workflow. The prior landscape masters and the new portrait masters cover the mixed-engine and HyperFrames-only fixture profiles.

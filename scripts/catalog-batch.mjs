@@ -45,22 +45,37 @@ function run(command, args, env = process.env) {
 const buildStatus = run(process.execPath, ['scripts/build.mjs']);
 if (buildStatus) process.exit(buildStatus);
 const reportPath = join(destination, 'report.json');
-rmSync(reportPath, { force: true });
-const renderStatus = run('node_modules/.bin/electron', ['.', '--y4-smoke'], {
-  ...process.env, Y4_CATALOG_BATCH_DIR: destination, Y4_CATALOG_CODE_HASH: codeHash.digest('hex'),
-});
+const keepGoing = process.env.Y4_CATALOG_CONTINUE === '1';
+const env = {
+  ...process.env,
+  Y4_CATALOG_BATCH_DIR: destination,
+  Y4_CATALOG_CODE_HASH: codeHash.digest('hex'),
+  ...(keepGoing ? { Y4_CATALOG_LIMIT: process.env.Y4_CATALOG_LIMIT ?? '100' } : {}),
+};
+const merged = new Map(stored.map((sample) => [keyOf(sample), sample]));
 
-if (process.env.Y4_CATALOG_INSTALL === '1' && existsSync(reportPath)) {
-  const merged = new Map(stored.map((sample) => [keyOf(sample), sample]));
-  const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+function installReport(report) {
   for (const job of report.results) {
     if (job.status !== 'rendered' && job.status !== 'reused') continue;
     const key = keyOf(job);
-    merged.set(key, JSON.parse(readFileSync(join(receipts, key + '.json'), 'utf8')));
+    const sample = JSON.parse(readFileSync(join(receipts, key + '.json'), 'utf8'));
+    const installed = join(sourcePosters, key + '.webp');
+    if (!existsSync(installed) || createHash('sha256').update(readFileSync(installed)).digest('hex') !== sample.posterHash) continue;
+    merged.set(key, sample);
   }
   const content = [...merged.values()].sort((left, right) => keyOf(left).localeCompare(keyOf(right)));
   writeFileSync(savedFile + '.part', JSON.stringify(content, null, 2) + '\n');
   renameSync(savedFile + '.part', savedFile);
 }
 
-if (renderStatus) process.exitCode = renderStatus;
+while (true) {
+  rmSync(reportPath, { force: true });
+  const status = run('node_modules/.bin/electron', ['.', '--y4-smoke'], env);
+  const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, 'utf8')) : undefined;
+  if (report && process.env.Y4_CATALOG_INSTALL === '1') installReport(report);
+  if (status || !report) {
+    process.exitCode = status || 1;
+    break;
+  }
+  if (!keepGoing || !report.results.some(({ status }) => status === 'pending')) break;
+}
