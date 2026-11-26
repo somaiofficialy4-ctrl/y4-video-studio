@@ -48,7 +48,7 @@ function Playback({ project }: { project: string }) {
       </select></label>
       {issues.length > 0 && <ul>{issues.map((item, index) =>
         <li key={index}>{item}</li>)}</ul>}
-      <DesignPlayer state={state} settings={state.settings} format={format} />
+      <DesignPlayer project={project} state={state} settings={state.settings} format={format} />
     </> : <>
       <p>Approve the current composition in Design Studio to play it here.</p>
       {!!state.issues.length && <ul>{state.issues.map((item) => <li key={item}>{item}</li>)}</ul>}

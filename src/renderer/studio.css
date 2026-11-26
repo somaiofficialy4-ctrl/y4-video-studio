@@ -167,6 +167,10 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .design-tile-arrow { position: absolute; bottom: 8%; right: 8%; font-size: 1.25rem; font-weight: 800; color: #0278af; }
 .design-tile-demo .design-tile-frame { border-top: 8px solid #78abc4; border-radius: 4px; }
 .design-tile-demo .design-tile-frame i { transform: none; border-radius: 1px; }
+.design-tile-walkthrough .design-tile-heading { left: 7%; top: 32%; width: 22%; }
+.design-tile-walkthrough .design-tile-frame { left: 36%; top: 19%; width: 58%; height: 68%;
+  border-top: 9px solid #78abc4; background: #10283e; }
+.design-tile-walkthrough .design-tile-frame i { height: 16%; transform: none; background: #38bdf8; }
 .design-tile-showcase .design-tile-frame { border-radius: 24px; box-shadow: 0 4px 10px #13699455; }
 .design-tile-comparison .design-tile-frame { box-shadow: 28px 0 0 -8px #91cdea; }
 .design-tile-alert .design-tile-frame { border-color: #b91c1c; background: #f9e8e8; }

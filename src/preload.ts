@@ -123,6 +123,8 @@ const design: DesignApi = {
   save: (input) => ipcRenderer.invoke(designChannels.save, input),
   approve: (input) => ipcRenderer.invoke(designChannels.approve, input),
   importLogo: (input) => ipcRenderer.invoke(designChannels.importLogo, input),
+  renderHyperFramesPreview: (input) => ipcRenderer.invoke(designChannels.renderHyperFramesPreview, input),
+  cancelRender: () => ipcRenderer.invoke(designChannels.cancelRender),
   renderProof: (input) => ipcRenderer.invoke(designChannels.renderProof, input),
 };
 contextBridge.exposeInMainWorld('studioDesign', design);

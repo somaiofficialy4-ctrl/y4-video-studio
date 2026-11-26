@@ -68,8 +68,10 @@ Flow and the Developer API describe Google’s position on generated-output owne
 
 **Dependencies** · Phase 7B.2 verification and user approval.
 
-- Preserve the six existing templates and expand the library to 300 actual templates with exactly 20 in each of the 15 requested categories. Use modular, genuinely distinct layouts and animation structures. Build a paginated gallery with thumbnails from actual layouts, lazy animated previews, category/search filters, favorites, recent and recommended designs, and persisted customization and usage history.
+- Preserve the six existing templates and expand the studio to 1,000 templates across 25 categories, with 20 Remotion and 20 HyperFrames designs per category. Use modular, genuinely distinct layouts and animation structures. Build a paginated gallery with thumbnails from actual layouts, lazy animated previews, category/search filters, favorites, recent and recommended designs, and persisted customization and usage history.
 - **Acceptance.** Validate IDs, counts, selectability, both orientations, render compatibility, safe areas, Y4 branding, meaningful visual diversity and bounded CPU/memory usage. Local automatic, random and scene-specific selection avoids repetition, preserves branding, and makes no provider requests. Approve each batch with its actual validated count.
+
+- **7B.3A in progress.** Pinned the local HyperFrames CLI and added the Interface Walkthrough integration alongside the six existing Remotion designs. The completion criteria include both engines, both catalogs, the advanced gallery and mixed-engine scene editing. This phase stays open until those criteria are met.
 
 ## Phase 8 — AI Director, Advanced Research, Video Analyzer, Quality Control, and Preview
 

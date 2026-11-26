@@ -13,6 +13,8 @@ import type { CancelSignal, ChromiumOptions } from '@remotion/renderer';
 import type { DesignCompositionProps } from '../../design/composition.tsx';
 import { dimensions, fps, outroStart, totalFrames, type DesignState, type Format } from '../../design/contracts.ts';
 import { narrationTimingIssue, productionCoverageIssue } from '../../design/timing.ts';
+import { hyperframesTemplate } from '../../design/hyperframes.ts';
+import { renderHyperFrames } from './hyperframes.ts';
 import { mediaResponse, type LocalMedia } from './files.ts';
 
 const exec = promisify(execFile);
@@ -73,25 +75,29 @@ async function serveAssets(files: ReadonlyMap<string, LocalMedia>) {
 }
 
 function renderProps(state: DesignState, format: Format, url: (id: string) => string): DesignCompositionProps {
+  const selected = state.settings.template;
+  if (selected === hyperframesTemplate.id) throw new Error('HyperFrames templates require the HyperFrames renderer.');
   return {
     manifest: { ...state.manifest, logo: url('logo'), narration: undefined,
       scenes: state.manifest.scenes.map((scene) => ({ ...scene, clips: scene.clips.map((clip) => ({ ...clip, url: url(clip.id) })) })) },
     settings: state.settings, format,
-    template: state.settings.template === 'automatic' ? state.recommendation : state.settings.template, renderSources: true,
+    template: selected === 'automatic' ? state.recommendation : selected, renderSources: true,
   };
 }
 
 type RenderRequest = {
   bundlePath: string; state: DesignState; files: ReadonlyMap<string, LocalMedia>;
-  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production';
+  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview';
 };
 
-// The desktop exposes only proof rendering in Phase 6. The same engine accepts full-size production requests from main.
+// Both engines share the render slot, approval gates and narration mux.
 let activeRender = false;
 export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile }: RenderRequest) {
   if (activeRender) throw new Error('Wait for the current local render to complete.');
-  if (state.issues.length) throw new Error(state.issues[0]);
-  if (state.approval !== 'approved' || state.draftPreview) throw new Error('Approve the current, complete design before rendering.');
+  const hyperframes = state.settings.template === hyperframesTemplate.id;
+  if (profile === 'preview' && !hyperframes) throw new Error('Choose the HyperFrames template before rendering its preview.');
+  if (profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
+  if (profile !== 'preview' && (state.approval !== 'approved' || state.draftPreview)) throw new Error('Approve the current, complete design before rendering.');
   if (profile === 'production') {
     const issue = narrationTimingIssue(state.narrationSeconds) ??
       productionCoverageIssue(state.narrationSeconds!, state.manifest.scenes);
@@ -103,14 +109,15 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
   activeRender = true;
   const proof = profile !== 'production';
   const from = profile === 'outro-proof' ? outroStart : 0;
-  const to = profile === 'proof' ? 3 * fps - 1 : totalFrames - 1;
+  const to = profile === 'preview' ? state.preview.frames - 1 : profile === 'proof' ? 3 * fps - 1 : totalFrames - 1;
+  const controller = new AbortController();
+  cancelSignal(() => controller.abort());
   const frameCount = to - from + 1;
   let staging: string | undefined;
   let server: Awaited<ReturnType<typeof serveAssets>> | undefined;
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
   try {
     const browserExecutable = await browserPath();
-    if (!(await stat(bundlePath)).isDirectory()) throw new Error('Build the Remotion bundle before rendering.');
     const disk = await statfs(tmpdir());
     if (disk.bavail * disk.bsize < (proof ? 512 : 4096) * 1024 * 1024) {
       throw new Error('Insufficient temporary disk space for the selected render.');
@@ -119,31 +126,36 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
     if (!narration || !files.has('logo')) throw new Error('The approved narration or logo is unavailable.');
     staging = await mkdtemp(join(tmpdir(), 'y4-motion-encode-'));
     const silentVideo = join(staging, 'visuals.mp4');
-    const visuals = new Map(files);
-    visuals.delete('narration');
-    server = await serveAssets(visuals);
-    const inputProps = renderProps(state, format, server.url);
-    browser = await openBrowser('chrome', { chromeMode: 'chrome-for-testing', browserExecutable, chromiumOptions, logLevel: 'warn' });
-    const composition = await selectComposition({ id: format === 'landscape' ? 'Y4-Landscape' : 'Y4-Portrait',
-      serveUrl: bundlePath, inputProps, puppeteerInstance: browser, timeoutInMilliseconds: 20_000, logLevel: 'warn' });
-    if (composition.durationInFrames !== totalFrames || composition.fps !== fps ||
-        composition.width !== dimensions[format].width || composition.height !== dimensions[format].height) {
-      throw new Error('The registered production composition has invalid dimensions or timing.');
+    if (hyperframes) {
+      await renderHyperFrames({ state, files, format, from, frames: frameCount,
+        outroFrom: profile === 'preview' ? state.preview.outroFrom : outroStart, scale: proof ? 0.4 : 1,
+        browser: browserExecutable, output: silentVideo, signal: controller.signal });
+    } else {
+      if (!(await stat(bundlePath)).isDirectory()) throw new Error('Build the Remotion bundle before rendering.');
+      const visuals = new Map(files);
+      visuals.delete('narration');
+      server = await serveAssets(visuals);
+      const inputProps = renderProps(state, format, server.url);
+      browser = await openBrowser('chrome', { chromeMode: 'chrome-for-testing', browserExecutable, chromiumOptions, logLevel: 'warn' });
+      const composition = await selectComposition({ id: format === 'landscape' ? 'Y4-Landscape' : 'Y4-Portrait',
+        serveUrl: bundlePath, inputProps, puppeteerInstance: browser, timeoutInMilliseconds: 20_000, logLevel: 'warn' });
+      if (composition.durationInFrames !== totalFrames || composition.fps !== fps ||
+          composition.width !== dimensions[format].width || composition.height !== dimensions[format].height) {
+        throw new Error('The registered production composition has invalid dimensions or timing.');
+      }
+      await renderMedia({ composition, serveUrl: bundlePath, inputProps, outputLocation: silentVideo,
+        puppeteerInstance: browser, logLevel: 'warn', timeoutInMilliseconds: 20_000,
+        frameRange: [from, to], scale: proof ? 0.4 : 1,
+        codec: 'h264', muted: true, pixelFormat: 'yuv420p', x264Preset: proof ? 'ultrafast' : 'veryfast',
+        concurrency: 1, offthreadVideoThreads: 1, offthreadVideoCacheSizeInBytes: 80 * 1024 * 1024,
+        disallowParallelEncoding: true, disableSharedMemoryCapture: true, hardwareAcceleration: 'disable',
+        ffmpegOverride: ({ type, args }) => type === 'stitcher' ?
+          [...args.slice(0, -1), '-threads', '2', args.at(-1)!] : args,
+        cancelSignal, overwrite: false,
+      });
     }
-    await renderMedia({ composition, serveUrl: bundlePath, inputProps, outputLocation: silentVideo,
-      puppeteerInstance: browser, logLevel: 'warn', timeoutInMilliseconds: 20_000,
-      frameRange: [from, to], scale: proof ? 0.4 : 1,
-      codec: 'h264', muted: true, pixelFormat: 'yuv420p', x264Preset: proof ? 'ultrafast' : 'veryfast',
-      concurrency: 1, offthreadVideoThreads: 1, offthreadVideoCacheSizeInBytes: 80 * 1024 * 1024,
-      disallowParallelEncoding: true, disableSharedMemoryCapture: true, hardwareAcceleration: 'disable',
-      ffmpegOverride: ({ type, args }) => type === 'stitcher' ?
-        [...args.slice(0, -1), '-threads', '2', args.at(-1)!] : args,
-      cancelSignal, overwrite: false,
-    });
     // Mux the approved narration WAV directly. This avoids AAC padding from Remotion's internal mix
     // extending the container beyond the frame-exact duration.
-    const controller = new AbortController();
-    cancelSignal(() => controller.abort());
     await exec('ffmpeg', ['-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe',
       '-i', silentVideo, '-protocol_whitelist', 'file,pipe',
       '-ss', String(from / fps), '-i', narration.path,
@@ -167,7 +179,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
 
 export class ProofEngine {
   private running?: ReturnType<typeof makeCancelSignal>;
-  private current?: { id: string; folder: string; path: string };
+  private current?: { id: string; folder: string; path: string; cacheKey?: string };
   private closed = false;
 
   constructor(private readonly bundlePath: string) {}
@@ -184,22 +196,28 @@ export class ProofEngine {
     this.current = undefined;
   }
 
-  async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void) {
+  cancel() { this.running?.cancel(); }
+
+  async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void, profile: 'proof' | 'preview' = 'proof', cacheKey?: string) {
     if (this.running || this.closed) throw new Error('A motion proof is already running or the application is closing.');
+    if (cacheKey && this.current?.cacheKey === cacheKey) {
+      revalidate();
+      return { url: `y4-media://design/proof/${this.current.id}` };
+    }
     const job = makeCancelSignal();
     this.running = job;
-    const timeout = setTimeout(job.cancel, 120_000);
+    const timeout = setTimeout(job.cancel, profile === 'preview' ? 600_000 : 120_000);
     let folder: string | undefined;
     try {
       folder = await mkdtemp(join(tmpdir(), 'y4-motion-'));
       const path = join(folder, 'proof.mp4');
       await renderMotion({ bundlePath: this.bundlePath, state, files, format, outputLocation: path,
-        cancelSignal: job.cancelSignal, profile: 'proof' });
+        cancelSignal: job.cancelSignal, profile });
       if (this.closed) throw new Error('The application is closing.');
       revalidate();
       if (this.current) await rm(this.current.folder, { recursive: true, force: true });
       const id = randomUUID();
-      this.current = { id, folder, path };
+      this.current = { id, folder, path, cacheKey };
       folder = undefined;
       return { url: `y4-media://design/proof/${id}` };
     } finally {

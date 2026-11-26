@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { dimensions, defaultDesign, fps, outroStart, templates, totalFrames } from '../src/design/contracts.ts';
 import { recommend, sequenceStoryboard } from '../src/design/planning.ts';
+import { walkthroughHtml } from '../src/design/hyperframes.ts';
 import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../src/design/timing.ts';
 import { layouts, transitionAt } from '../src/design/visuals.ts';
 import { DesignService } from '../src/main/design/service.ts';
@@ -238,4 +239,21 @@ test('production coverage rejects missing or discontinuous scenes and footage', 
   assert.match(productionCoverageIssue(58, [{ ...scene, from: 1 }])!, /consecutive/);
   assert.match(productionCoverageIssue(58, [{ ...scene, clips: [] }])!, /continuous approved moving footage/);
   assert.match(productionCoverageIssue(58, [{ ...scene, clips: [{ ...clip, from: 1 }] }])!, /continuous approved moving footage/);
+});
+
+test('HyperFrames walkthrough uses local timed footage, escaped headlines and an explicit branded outro in both formats', () => {
+  for (const format of ['landscape', 'portrait'] as const) {
+    const manifest = { title: '<script>alert(1)</script>', narrationFrames: 60, scenes: [
+      { index: 0, from: 0, frames: 60, clips: [{ id: 'clip', from: 0, frames: 60, trim: 30, width: 640, height: 360,
+        framing: { landscape: 'cover' as const, portrait: 'contain' as const }, provenance: 'Product footage' as const }] },
+    ] };
+    const html = walkthroughHtml({ manifest, format, settings: defaultDesign, from: 15, frames: 105, outroFrom: 60,
+      scale: 1, asset: (id) => id === 'clip' ? 'asset-0.mp4' : 'asset-1.png' });
+    assert.match(html, new RegExp(`data-width="${dimensions[format].width}" data-height="${dimensions[format].height}"`));
+    assert.match(html, /data-media-start="1\.5"/);
+    assert.match(html, /id="follow-me" data-start="1\.5" data-duration="2"/);
+    assert.match(html, /<strong>Follow Me<\/strong>/);
+    assert.match(html, /&lt;script&gt;alert/);
+    assert.doesNotMatch(html, /<script>/);
+  }
 });

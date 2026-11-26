@@ -1,3 +1,4 @@
+import { hyperframesTemplate } from '../../design/hyperframes.ts';
 import { dialog } from 'electron';
 import { designChannels, templates, type DesignSettings } from '../../design/contracts.ts';
 import { projectId, record } from '../validation.ts';
@@ -15,7 +16,7 @@ function color(value: unknown) {
 
 function settings(input: unknown): DesignSettings {
   const { template, transition, motion, logoPosition, accent, gradient } = record(input);
-  if (typeof template !== 'string' || (template !== 'automatic' && !Object.hasOwn(templates, template)) ||
+  if (typeof template !== 'string' || (template !== 'automatic' && template !== hyperframesTemplate.id && !Object.hasOwn(templates, template)) ||
     (transition !== 'slide' && transition !== 'wipe' && transition !== 'fade') ||
     (typeof motion !== 'number' || !Number.isInteger(motion) || motion < 0 || motion > 100) ||
     (logoPosition !== 'left' && logoPosition !== 'right')) throw new Error('Choose valid design settings.');
@@ -45,6 +46,12 @@ export function registerDesign(design: DesignService, handle: (channel: string, 
       const file = await pickLogo();
       return file.canceled || !file.filePaths[0] ? null : await design.importLogo(project, revision, file.filePaths[0]);
     } finally { picking = false; }
+  });
+  handle(designChannels.cancelRender, () => design.cancelRender());
+  handle(designChannels.renderHyperFramesPreview, (input) => {
+    const { project, revision, format } = record(input);
+    if (format !== 'landscape' && format !== 'portrait') throw new Error('Choose a supported video orientation.');
+    return design.renderHyperFramesPreview(projectId(project), revisionNumber(revision), format);
   });
   handle(designChannels.renderProof, (input) => {
     const { project, revision, format } = record(input);

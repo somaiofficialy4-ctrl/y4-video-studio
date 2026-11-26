@@ -6,6 +6,7 @@ import type { Project } from '../contracts.ts';
 import { DesignComposition, type DesignCompositionProps } from '../design/composition.tsx';
 import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignSettings,
   type DesignState, type Format, type Template } from '../design/contracts.ts';
+import { hyperframesTemplate } from '../design/hyperframes.ts';
 import { layouts } from '../design/visuals.ts';
 
 declare global { interface Window { studioDesign: DesignApi } }
@@ -26,12 +27,55 @@ function GalleryTile({ template }: { template: Template }) {
   </div>;
 }
 
-export function DesignPlayer({ state, settings, format }: { state: DesignState; settings: DesignSettings; format: Format }) {
+export function DesignPlayer({ project, state, settings, format }: {
+  project: string; state: DesignState; settings: DesignSettings; format: Format;
+}) {
+  if (settings.template === hyperframesTemplate.id) {
+    return <HyperFramesPlayer key={`${project}/${state.revision}/${format}`} project={project} state={state} format={format}
+      saved={JSON.stringify(state.settings) === JSON.stringify(settings)} />;
+  }
+  const template = settings.template === 'automatic' ? state.recommendation : settings.template;
+  return <RemotionPlayer state={state} settings={settings} format={format} template={template} />;
+}
+
+function HyperFramesPlayer({ project, state, format, saved }: {
+  project: string; state: DesignState; format: Format; saved: boolean;
+}) {
+  const [video, setVideo] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const reason = !saved ? 'Save the design before rendering its HyperFrames preview.' :
+    !state.manifest.narration || !state.manifest.logo ? 'Add the current narration and original Y4 logo to render a preview.' : '';
+  async function render() {
+    setBusy(true);
+    setError('');
+    setVideo('');
+    try {
+      const result = await api.renderHyperFramesPreview({ project, revision: state.revision, format });
+      setVideo(result.url);
+    } catch (problem) { setError(describe(problem)); }
+    finally { setBusy(false); }
+  }
+  return <>
+    {video && saved && <video className="media-preview" controls preload="metadata" src={video} />}
+    <p className="muted">HyperFrames · {(state.preview.frames / fps).toFixed(2)} s preview · Outro at {(state.preview.outroFrom / fps).toFixed(2)} s</p>
+    {reason && <p className="muted">{reason}</p>}
+    {error && <p role="alert">{error}</p>}
+    <div className="actions">
+      <button disabled={busy || !!reason} onClick={() => void render()}>Render HyperFrames preview</button>
+      {busy && <button className="secondary" onClick={() => void api.cancelRender().catch((problem) => setError(describe(problem)))}>Cancel render</button>}
+    </div>
+  </>;
+}
+
+function RemotionPlayer({ state, settings, format, template }: {
+  state: DesignState; settings: DesignSettings; format: Format; template: Template;
+}) {
   const player = useRef<PlayerRef>(null);
   const inputProps: DesignCompositionProps = useMemo(() => ({
     manifest: state.manifest, preview: state.preview, settings, format,
-    template: settings.template === 'automatic' ? state.recommendation : settings.template,
-  }), [state, settings, format]);
+    template,
+  }), [state, settings, format, template]);
   const size = dimensions[format];
   return <>
     <div className={`design-screen ${format}`}>
@@ -111,8 +155,16 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
           className="design-choice" aria-pressed={template === selected} onClick={() => set('template', template)}>
           <GalleryTile template={template} />
           <strong>{templates[template].name}</strong>
-          <small>{templates[template].description}</small>
+          <small>Remotion · {templates[template].description}</small>
         </button>)}
+        <button type="button" disabled={busy} className="design-choice"
+          aria-pressed={selected === hyperframesTemplate.id} onClick={() => set('template', hyperframesTemplate.id)}>
+          <div className="design-tile design-tile-walkthrough" aria-hidden="true">
+            <span className="design-tile-heading" /><span className="design-tile-frame"><i /><i /><i /></span>
+          </div>
+          <strong>{hyperframesTemplate.name}</strong>
+          <small>HyperFrames · {hyperframesTemplate.description}</small>
+        </button>
       </div>
     </section>
     <div className="design-workbench">
@@ -122,7 +174,7 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
             <option value="landscape">Landscape · 16:9</option><option value="portrait">Portrait · 9:16</option>
           </select></label>
         </div>
-        <DesignPlayer key={format} state={state} settings={settings} format={format} />
+        <DesignPlayer key={format} project={project} state={state} settings={settings} format={format} />
         <div className="actions"><button className="secondary" disabled={busy || dirty || state.approval !== 'approved'}
           onClick={() => void run(async () => {
             const result = await api.renderProof({ ...revision, format });

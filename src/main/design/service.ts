@@ -184,6 +184,18 @@ export class DesignService {
     return this.engine.proof(state, files, format, revalidate);
   }
 
+  async renderHyperFramesPreview(project: string, revision: number, format: Format) {
+    if (!this.engine) throw new Error('The HyperFrames preview encoder is unavailable.');
+    this.checkedRow(project, revision);
+    const { state, files, fingerprint } = this.inspect(project);
+    return this.engine.proof(state, files, format, () => {
+      this.checkedRow(project, revision);
+      if (this.inspect(project).fingerprint !== fingerprint) throw new Error('The preview inputs changed during rendering.');
+    }, 'preview', hash([project, revision, format, fingerprint, state.preview]));
+  }
+
+  cancelRender() { this.engine?.cancel(); }
+
   file(parts: string[]): LocalMedia {
     const [kind, project, id] = parts;
     if (kind === 'proof' && parts.length === 2 && this.engine) return this.engine.file(project);

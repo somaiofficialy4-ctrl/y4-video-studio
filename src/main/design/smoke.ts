@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
+import { hyperframesTemplate } from '../../design/hyperframes.ts';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { renderMotion, type ProofEngine } from './render.ts';
@@ -198,7 +199,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         throw new Error('Unexpected design fixture inputs ' + JSON.stringify(state.issues));
       }
       const frame = await waitFor(() => document.querySelector('[data-template=showcase] [data-stage]'), 'Landscape stage');
-      if (!frame.style.width || document.querySelectorAll('.design-choice').length !== 6) throw new Error('Design gallery missing.');
+      if (!frame.style.width || document.querySelectorAll('.design-choice').length !== 7) throw new Error('Design gallery missing.');
       (await waitFor(() => button('Import original Y4 logo'), 'Logo picker')).click();
       await waitFor(() => document.querySelector('[data-y4-logo]')?.naturalWidth > 0, 'Imported logo');
       const template = [...document.querySelectorAll('.design-choice')].find(node => node.textContent.includes('Website and App Demonstration'));
@@ -328,6 +329,32 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       console.log('Phase 6 verified full local landscape composition at 1920 × 1080, exactly 1,800 frames at 30 FPS and 60 seconds');
     } finally { clearTimeout(timeout); }
   }
+
+  const savedHyperFrames = design.save(motionProject.id, state.revision, { ...state.settings, template: hyperframesTemplate.id });
+  const hyperframes = design.approve(motionProject.id, savedHyperFrames.revision);
+  const hfInputs = design.productionInputs(motionProject.id, hyperframes.revision);
+  for (const format of ['landscape', 'portrait'] as const) {
+    const width = format === 'landscape' ? 768 : 432;
+    const height = format === 'landscape' ? 432 : 768;
+    const result = await design.renderProof(motionProject.id, hyperframes.revision, format);
+    const { path } = proofEngine.file(result.url.split('/').at(-1)!);
+    verifyMotion(path, width, height, 3);
+    const stageHash = (at: string) => execFileSync('ffmpeg', ['-v', 'error', '-ss', at, '-i', path,
+      '-vf', `crop=96:96:${Math.floor(width * 0.55)}:${Math.floor(height * 0.55)}`, '-an', '-frames:v', '1',
+      '-threads', '1', '-f', 'md5', 'pipe:1'], { encoding: 'utf8', timeout: 9000 });
+    assert.notEqual(stageHash('0.45'), stageHash('0.95'), 'HyperFrames rendered stationary footage');
+    const hfOutro = join(directory, `hyperframes-outro-${format}.mp4`);
+    const hfJob = makeCancelSignal();
+    const hfTimeout = setTimeout(hfJob.cancel, 120_000);
+    try {
+      await renderMotion({ bundlePath: join(dirname(page), 'motion'), state: hfInputs.state, files: hfInputs.files,
+        format, outputLocation: hfOutro, cancelSignal: hfJob.cancelSignal, profile: 'outro-proof' });
+      hfInputs.revalidate();
+      verifyMotion(hfOutro, width, height, 2);
+      verifyOutro(hfOutro, 1.8);
+    } finally { clearTimeout(hfTimeout); }
+  }
+  console.log('HyperFrames Interface Walkthrough rendered moving footage and the branded outro locally in both orientations at 30 FPS.');
 }
 
 function verifyMotion(path: string, width: number, height: number, seconds: number) {
