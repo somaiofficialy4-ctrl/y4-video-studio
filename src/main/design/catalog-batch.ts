@@ -42,15 +42,27 @@ export async function verifyCatalogBatch({ design, project, revision, bundlePath
   const engine = process.env.Y4_CATALOG_ENGINE;
   if (engine && engine !== 'Remotion' && engine !== 'HyperFrames') throw new Error('Choose Remotion or HyperFrames.');
   const editionsOnly = process.env.Y4_CATALOG_EDITIONS_ONLY === '1';
-  const entries = catalog.filter(({ id, engine: actual }) => (!engine || engine === actual) &&
+  let entries = catalog.filter(({ id, engine: actual }) => (!engine || engine === actual) &&
     (!editionsOnly || /^(rm|hf)-edition-/.test(id)) &&
     (!!remotionRecipe(id) || !!hyperframesRecipe(id) || process.env.Y4_CATALOG_INCLUDE_LEGACY === '1'));
+  if (process.env.Y4_CATALOG_SAMPLE === '1') {
+    const covered = new Set<string>();
+    entries = entries.filter(({ id, engine }) => {
+      const edition = remotionRecipe(id) ?? hyperframesRecipe(id);
+      if (!edition?.treatment) return false;
+      const key = `${engine}/${edition.reveal}`;
+      if (covered.has(key)) return false;
+      covered.add(key);
+      return true;
+    });
+  }
   const posters = join(batchDir, 'posters');
   const receipts = join(batchDir, 'receipts');
   await Promise.all([mkdir(posters, { recursive: true }), mkdir(receipts, { recursive: true })]);
   const results: { id: string; engine: string; format: Format; status: 'rendered' | 'reused' | 'pending' | 'failed'; error?: string }[] = [];
   let attempted = 0;
   let current = revision;
+  const started = performance.now();
   for (const entry of entries) for (const format of ['landscape', 'portrait'] as const) {
     const { id } = entry;
     const basename = `${id}-${format}`;
@@ -73,6 +85,9 @@ export async function verifyCatalogBatch({ design, project, revision, bundlePath
       continue;
     }
     attempted++;
+    if (attempted % 50 === 0) {
+      console.log(`Catalog batch · starting orientation job ${attempted} · ${Math.round((performance.now() - started) / 1000)} seconds elapsed`);
+    }
     const task = makeCancelSignal();
     const timeout = setTimeout(task.cancel, 75_000);
     try {

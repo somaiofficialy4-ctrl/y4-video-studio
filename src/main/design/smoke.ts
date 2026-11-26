@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { BrowserWindow } from 'electron';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { makeCancelSignal } from '@remotion/renderer';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -219,6 +219,27 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       document.querySelector('[aria-label="Template engine"] button:first-child').click();
       searchFor('');
       await waitFor(() => document.querySelectorAll('.design-choice').length === ${Math.min(12, catalog.length)}, 'Full gallery');
+      if (${process.env.Y4_VERIFY_CATALOG_SCALE === '1'}) {
+        const start = performance.now();
+        const pages = Math.ceil(${catalog.length} / 12);
+        const ids = new Set();
+        for (let page = 1; page <= pages; page++) {
+          if (page > 1) {
+            button('Next templates').click();
+            await waitFor(() => document.body.textContent.includes('Page ' + page + ' of ' + pages), 'Catalog page ' + page);
+          }
+          const cards = [...document.querySelectorAll('.design-choice')];
+          if (cards.length > 12 || [...document.querySelectorAll('.design-gallery img')].some(img => img.loading !== 'lazy')) {
+            throw new Error('Catalog page exceeded its card or poster budget.');
+          }
+          cards.forEach(card => ids.add(card.textContent));
+        }
+        if (ids.size !== ${catalog.length} || !button('Next templates').disabled) throw new Error('Catalog pagination skipped designs.');
+        document.querySelector('[aria-label="Template engine"] button:last-child').click();
+        document.querySelector('[aria-label="Template engine"] button:first-child').click();
+        await waitFor(() => button('Previous templates')?.disabled === true, 'Catalog reset');
+        window.y4GallerySmoke = { pages, cards: ids.size, milliseconds: Math.round(performance.now() - start) };
+      }
       (await waitFor(() => button('Import original Y4 logo'), 'Logo picker')).click();
       await waitFor(() => document.querySelector('[data-y4-logo]')?.naturalWidth > 0, 'Imported logo');
       const template = [...document.querySelectorAll('.design-choice')].find(node => node.textContent.includes('Website and App Demonstration'));
@@ -313,6 +334,11 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       return updated.revision;
     })()
   `);
+  if (process.env.Y4_VERIFY_CATALOG_SCALE === '1') {
+    const sample = await window.webContents.executeJavaScript('window.y4GallerySmoke');
+    assert.equal(sample?.cards, catalog.length);
+    console.log(`Catalog gallery mounted at most 12 cards per page · ${sample.pages} pages · ${sample.cards} designs · ${sample.milliseconds} ms`);
+  }
   console.log('Phase 7A verified Storyboard import, four timing tracks, proxy seeking, persistent edits, undo/redo and Design Studio reapproval');
   const batchDir = process.env.Y4_CATALOG_BATCH_DIR;
   if (batchDir) {
@@ -430,7 +456,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   }
   console.log('Mixed HyperFrames and Remotion proofs crossed an actual scene boundary in both orientations, with exactly 90 frames and one AAC track.');
 
-  if (process.env.Y4_VERIFY_DUAL_MASTERS === '1') {
+  const nativeFormat = process.env.Y4_VERIFY_PORTRAIT_MASTERS === '1' ? 'portrait' : 'landscape';
+  if (process.env.Y4_VERIFY_DUAL_MASTERS === '1' || nativeFormat === 'portrait') {
     for (const [name, inputs] of [['mixed', mixedInputs], ['hyperframes', hfInputs]] as const) {
       const current = design.state(motionProject.id);
       const approved = name === 'mixed' ? current : design.approve(motionProject.id, current.revision);
@@ -439,12 +466,13 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       const job = makeCancelSignal();
       const timeout = setTimeout(job.cancel, 15 * 60_000);
       try {
-        await renderMotion({ bundlePath: join(dirname(page), 'motion'), ...checked, format: 'landscape',
+        await renderMotion({ bundlePath: join(dirname(page), 'motion'), ...checked, format: nativeFormat,
           outputLocation, cancelSignal: job.cancelSignal, profile: 'production' });
         checked.revalidate();
-        verifyMotion(outputLocation, 1920, 1080, 60);
+        verifyMotion(outputLocation, nativeFormat === 'portrait' ? 1080 : 1920, nativeFormat === 'portrait' ? 1920 : 1080, 60);
+        verifyNarration(outputLocation, checked.state.narrationSeconds!);
         verifyOutro(outputLocation, 59.8);
-        console.log(`Verified full-resolution ${name} landscape master at 60 seconds with 1,800 frames and a branded ending.`);
+        console.log(`Verified full-resolution ${name} ${nativeFormat} master at 60 seconds with 1,800 frames and a branded ending.`);
       } finally { clearTimeout(timeout); }
       if (name === 'mixed') {
         await assign(redone.epoch, null);
@@ -489,6 +517,16 @@ function verifyMotion(path: string, width: number, height: number, seconds: numb
       streams.filter((stream: { codec_name: string }) => stream.codec_name === 'aac').length !== 1) {
     throw new Error('Unexpected rendered motion metadata: ' + JSON.stringify({ streams, metadata }));
   }
+}
+
+function verifyNarration(path: string, expectedSeconds: number) {
+  const duration = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0',
+    '-show_entries', 'stream=duration', '-of', 'csv=p=0', path], { encoding: 'utf8', timeout: 9000 });
+  assert.ok(Math.abs(Number(duration) - expectedSeconds) < .05, 'The native master narration duration changed.');
+  const audio = spawnSync('ffmpeg', ['-nostdin', '-hide_banner', '-i', path, '-vn',
+    '-af', 'silencedetect=noise=-45dB:d=0.04', '-f', 'null', '-'], { timeout: 20_000, encoding: 'utf8' });
+  assert.equal(audio.status, 0, 'Could not analyze native master narration.');
+  assert.doesNotMatch(audio.stderr, /silence_start:/, 'The continuous-tone narration fixture has a gap.');
 }
 
 function verifyOutro(path: string, time: number) {
