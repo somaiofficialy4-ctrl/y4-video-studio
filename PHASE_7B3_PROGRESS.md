@@ -4,11 +4,11 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 
 ## Catalog checkpoint
 
-- **Implemented** · 1000/1,000 (500/500 Remotion and 500/500 HyperFrames).
-- **Frame-verified in both orientations** · 71 from the baseline.
+- **Implemented** · 1,000/1,000 (500/500 Remotion and 500/500 HyperFrames).
+- **Frame-verified in both orientations** · 83 total (44 Remotion and 39 HyperFrames).
 - **Fully verified per template** · No catalog-wide count established. Opening frame evidence and full-master fixture coverage are recorded below.
 - **Remaining to implement** · 0 (0 Remotion, 0 HyperFrames).
-- **Remaining opening proof pairs** · 929 registered designs.
+- **Remaining opening proof pairs** · 917 registered designs (454 Remotion and 463 HyperFrames).
 
 | Category | Remotion | HyperFrames |
 | --- | ---: | ---: |
@@ -55,7 +55,10 @@ The expansion uses category briefs, 20 editorial directions, 14 independently ar
 
 ## Verification ledger
 
-- The authored expansion passed 120 eight-frame orientation checks at 30 FPS through the registered engines. The resumed pass reused 80 receipts, rendered the remaining 40 checks and reported zero failures. The [committed verification ledger](CATALOG_VERIFICATION.json) records the ID, engine, format, frame count, recipe fingerprint and actual poster checksum for each new check. The gallery now ships 142 locally rendered posters across 71 templates. Type checking, lint, build, the Electron catalog smoke flow and regression tests passed with 109 tests passing and 3 skipped.
+- The representative edition run rendered 24 eight-frame proofs across 12 new designs. It covered all six entrances in both engines and both orientations. The 24 new WebP posters passed the size, uniqueness and receipt checksum checks. The catalog now ships 166 posters.
+- The consolidated release registration suite passed with 109 tests passing and 3 skipped. Type checking, lint, and the Electron build passed. Electron visited all 1,000 designs across 84 pages in 3,054 ms. Each page mounted at most 12 cards and every mounted poster used lazy loading.
+
+- The authored expansion passed 120 eight-frame orientation checks at 30 FPS through the registered engines. The resumed pass reused 80 receipts, rendered the remaining 40 checks and reported zero failures. The [committed verification ledger](CATALOG_VERIFICATION.json) records the ID, engine, format, frame count, recipe fingerprint and actual poster checksum for each new check. The baseline shipped 142 locally rendered posters across 71 templates. Type checking, lint, build, the Electron catalog smoke flow and regression tests passed with 109 tests passing and 3 skipped.
 
 - Baseline at `4a6665b` rendered an opening proof for each of the seven registered templates in both orientations. HyperFrames also rendered both outro proofs and full Draft Previews of an isolated Content Import Test copy.
 - The Electron fixture rendered a three-second mixed-engine proof crossing an actual HyperFrames-to-Remotion cut in both orientations at 30 FPS. Frame checks found footage on both sides of the cut. Undo, Redo, and project timing held across two Electron launches on an isolated copy of Content Import Test.
@@ -72,6 +75,6 @@ Render outstanding editions through the registered engines. This local batch com
 Y4_CATALOG_EDITIONS_ONLY=1 Y4_CATALOG_BATCH_DIR=/tmp/y4-edition-verification Y4_CATALOG_INSTALL=1 npm run catalog:batch
 ```
 
-Use `Y4_CATALOG_LIMIT` to bound new orientation jobs per invocation and `Y4_CATALOG_ENGINE` to select an engine. The baseline evidence remains in the committed ledger and in the smoke records above. Use `Y4_REQUIRE_COMPLETE_CATALOG=1 npm test` for the registration gate and `Y4_REQUIRE_VERIFIED_CATALOG=1 npm test` to require every opening poster.
+Use `Y4_CATALOG_LIMIT` to bound new orientation jobs per invocation, `Y4_CATALOG_ENGINE` to select an engine and `Y4_CATALOG_SAMPLE=1` to select one edition per entrance per engine. The baseline evidence remains in the committed ledger and in the smoke records above. Use `Y4_REQUIRE_COMPLETE_CATALOG=1 npm test` for the registration gate and `Y4_REQUIRE_VERIFIED_CATALOG=1 npm test` to require every opening poster.
 
-Complete catalog-scale device benchmarking, representative native portrait mixed-engine and HyperFrames-only masters at 1080×1920 and 1,800 frames, and cross-engine transitions during the active outro. Prior full-size landscape results remain the evidence for the landscape profiles.
+Complete representative native portrait mixed-engine and HyperFrames-only masters at 1080×1920 and 1,800 frames, and cross-engine transitions during the active outro. Prior full-size landscape results remain the evidence for the landscape profiles.
