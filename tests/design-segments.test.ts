@@ -37,3 +37,12 @@ test('Local ranked recommendations explain preferences and penalize recently use
   assert.equal(ranked[1].id, 'hf-interface-walkthrough');
   assert.match(ranked[1].reason, /favorites/);
 });
+
+
+test('Phone framing can outrank a recently used whole-video recommendation for vertical source footage', () => {
+  const [{ id, reason }] = rankTemplates({ primary: 'demo', reason: 'A product demonstration.',
+    topic: 'Android mobile app', format: 'portrait', recent: ['demo'], favorites: [],
+    clips: [{ width: 1080, height: 1920, provenance: 'Product footage' }] });
+  assert.equal(id, 'hf-phone-review');
+  assert.match(reason, /mobile app.*Tall moving footage/);
+});

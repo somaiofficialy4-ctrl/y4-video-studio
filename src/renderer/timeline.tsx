@@ -177,6 +177,13 @@ function Editor({ project }: { project: string }) {
         </section>
         <section className="card panel">
           <h2>Timing controls</h2>
+          <div className="actions">
+            <button className="secondary" disabled={busy} onClick={() => void change({ kind: 'design-all', mode: 'automatic', format })}>
+              Recommend designs for all scenes
+            </button>
+            <button className="secondary" disabled={busy || !content.scenes.some(({ template }) => template)}
+              onClick={() => void change({ kind: 'design-all', mode: 'reset', format })}>Use project design for all scenes</button>
+          </div>
           <label>Scene <select value={scene.index} onChange={(event) => {
             const index = Number(event.target.value);
             setSceneIndex(index); setClipId(''); seek(content.scenes.find((item) => item.index === index)?.from ?? 0);

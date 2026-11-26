@@ -1,7 +1,7 @@
 import { bundle } from '@remotion/bundler';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, cp, mkdir } from 'node:fs/promises';
 
 await mkdir('dist', { recursive: true });
 await Promise.all([
@@ -17,6 +17,7 @@ await Promise.all([
     define: { 'process.env.NODE_ENV': '"production"' },
   }),
   copyFile('src/renderer/index.html', 'dist/index.html'),
+  cp('src/renderer/template-thumbnails', 'dist/template-thumbnails', { recursive: true }),
 ]);
 
 // Bundle sequentially to cap peak memory on the target dual-core machine.

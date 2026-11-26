@@ -4,6 +4,8 @@ export const templates = {
   demo: { name: 'Website and App Demonstration', description: 'A readable browser frame with guided visual cues.' },
   comparison: { name: 'Software Comparison', description: 'Two facing panels with alternating footage and a shared axis.' },
   alert: { name: 'Cybersecurity Alert', description: 'A warning rail, restrained red accents and a scan sweep.' },
+  documentary: { name: 'Documentary Chapter', description: 'Wide film panel, serif chapter headline, and synchronized scene progress.' },
+  terminal: { name: 'Terminal Walkthrough', description: 'A tall console frame with a sequenced caret and a side-by-side code review layout.' },
   explainer: { name: 'Technology Explainer', description: 'Chapter markers and a progressive visual path.' },
 } as const;
 export type Template = keyof typeof templates;
@@ -17,7 +19,7 @@ export const dimensions = {
 } satisfies Record<Format, { width: number; height: number }>;
 
 export interface DesignSettings {
-  template: Template | typeof import('./hyperframes.ts').hyperframesTemplate.id | 'automatic';
+  template: Template | import('./hyperframes.ts').HyperFramesTemplateId | 'automatic';
   motion: number;
   transition: 'slide' | 'wipe' | 'fade';
   accent: string;

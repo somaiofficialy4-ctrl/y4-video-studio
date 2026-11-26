@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
+import { defaultDesign } from '../../design/contracts.ts';
 import { catalog } from '../../design/catalog.ts';
 import { hyperframesTemplate } from '../../design/hyperframes.ts';
 import type { ScriptVersion } from '../../research-contracts.ts';
@@ -200,10 +201,10 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         throw new Error('Unexpected design fixture inputs ' + JSON.stringify(state.issues));
       }
       const frame = await waitFor(() => document.querySelector('[data-template=showcase] [data-stage]'), 'Landscape stage');
-      if (!frame.style.width || document.querySelectorAll('.design-choice').length !== 7) throw new Error('Design gallery missing.');
+      if (!frame.style.width || document.querySelectorAll('.design-choice').length !== ${catalog.length}) throw new Error('Design gallery missing.');
       document.querySelector('[aria-label="Template engine"] button:last-child').click();
-      await waitFor(() => document.querySelectorAll('.design-choice').length === 1 &&
-        document.querySelector('.design-choice').textContent.includes('Interface Walkthrough'), 'HyperFrames filter');
+      await waitFor(() => document.querySelectorAll('.design-choice').length === ${catalog.filter(({ engine }) => engine === 'HyperFrames').length} &&
+        [...document.querySelectorAll('.design-choice')].some(node => node.textContent.includes('Interface Walkthrough')), 'HyperFrames filter');
       document.querySelector('[aria-label="Add Interface Walkthrough to favorites"]').click();
       await waitFor(() => document.querySelector('[aria-label="Remove Interface Walkthrough from favorites"]')?.getAttribute('aria-pressed') === 'true',
         'Saved gallery favorite');
@@ -211,7 +212,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       await waitFor(() => document.querySelectorAll('.design-choice').length === 1, 'Favorites collection');
       button('Browse').click();
       document.querySelector('[aria-label="Template engine"] button:first-child').click();
-      await waitFor(() => document.querySelectorAll('.design-choice').length === 7, 'Full gallery');
+      await waitFor(() => document.querySelectorAll('.design-choice').length === ${catalog.length}, 'Full gallery');
       (await waitFor(() => button('Import original Y4 logo'), 'Logo picker')).click();
       await waitFor(() => document.querySelector('[data-y4-logo]')?.naturalWidth > 0, 'Imported logo');
       const template = [...document.querySelectorAll('.design-choice')].find(node => node.textContent.includes('Website and App Demonstration'));
@@ -401,7 +402,17 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     try {
       await renderMotion({ bundlePath: join(dirname(page), 'motion'), state: mixedInputs.state, files: mixedInputs.files,
         format, outputLocation, cancelSignal: job.cancelSignal, profile: 'proof', proofStart: redone.content.scenes[1].from - 45 });
-      verifyMotion(outputLocation, format === 'landscape' ? 768 : 432, format === 'landscape' ? 432 : 768, 3);
+      const width = format === 'landscape' ? 768 : 432;
+      const height = format === 'landscape' ? 432 : 768;
+      verifyMotion(outputLocation, width, height, 3);
+      for (const at of ['1.433333', '1.533333']) {
+        const pixels = execFileSync('ffmpeg', ['-v', 'error', '-ss', at, '-i', outputLocation,
+          '-vf', `crop=96:96:${Math.floor(width * 0.52)}:${Math.floor(height * 0.52)},format=rgb24`,
+          '-an', '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', 'pipe:1'], { timeout: 9000 });
+        const distinct = new Set<number>();
+        for (let i = 0; i < pixels.length; i += 3) distinct.add((pixels[i] << 16) + (pixels[i + 1] << 8) + pixels[i + 2]);
+        assert.ok(distinct.size > 5, `Footage was missing near the engine cut at ${at}s in ${format}.`);
+      }
     } finally { clearTimeout(timeout); }
   }
   console.log('Mixed HyperFrames and Remotion proofs crossed an actual scene boundary in both orientations, with exactly 90 frames and one AAC track.');
@@ -430,19 +441,29 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     await assign(redone.epoch, null);
   }
 
-  if (process.env.Y4_VERIFY_ACTIVE_CATALOG === '1') {
+  const capturePosters = !!process.env.Y4_TEMPLATE_THUMBNAILS_DIR;
+  if (process.env.Y4_VERIFY_ACTIVE_CATALOG === '1' || capturePosters) {
     let revision = design.state(motionProject.id).revision;
-    for (const entry of catalog.filter(({ engine, id }) => engine === 'Remotion' && id !== 'demo')) {
-      const configured = design.save(motionProject.id, revision, { ...state.settings, template: entry.id });
+    for (const entry of catalog.filter(({ id }) => capturePosters || (id !== 'demo' && id !== hyperframesTemplate.id))) {
+      const configured = design.save(motionProject.id, revision, { ...(capturePosters ? defaultDesign : state.settings), template: entry.id });
       revision = design.approve(motionProject.id, configured.revision).revision;
       for (const format of ['landscape', 'portrait'] as const) {
         const result = await design.renderProof(motionProject.id, revision, format);
         const { path } = proofEngine.file(result.url.split('/').at(-1)!);
         verifyMotion(path, format === 'landscape' ? 768 : 432, format === 'landscape' ? 432 : 768, 3);
+        captureThumbnail(path, entry.id, format);
       }
       console.log(`Verified local ${entry.engine} opening proofs in both orientations for ${entry.id} · ${entry.category}`);
     }
   }
+}
+
+function captureThumbnail(path: string, id: string, format: 'landscape' | 'portrait') {
+  const destination = process.env.Y4_TEMPLATE_THUMBNAILS_DIR;
+  if (!destination) return;
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-ss', '1', '-i', path, '-an', '-frames:v', '1',
+    '-vf', 'scale=256:256:force_original_aspect_ratio=decrease:force_divisible_by=2', '-threads', '1',
+    '-c:v', 'libwebp', '-quality', '76', join(destination, `${id}-${format}.webp`)], { timeout: 9000 });
 }
 
 function verifyMotion(path: string, width: number, height: number, seconds: number) {

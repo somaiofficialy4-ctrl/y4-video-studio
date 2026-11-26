@@ -14,8 +14,15 @@ function integer(value: unknown, name: string, min: number, max: number) {
 function operation(value: unknown): TimelineEdit | 'import' | 'undo' | 'redo' {
   if (value === 'import' || value === 'undo' || value === 'redo') return value;
   const input = record(value);
-  const scene = integer(input.scene, 'scene', 0, 99);
   const kind = input.kind;
+  if (kind === 'design-all') {
+    const { mode, format } = input;
+    if ((mode !== 'automatic' && mode !== 'reset') || (format !== 'landscape' && format !== 'portrait')) {
+      throw new Error('Choose a supported timeline design action and orientation.');
+    }
+    return { kind, mode, format };
+  }
+  const scene = integer(input.scene, 'scene', 0, 99);
   if (kind === 'design') {
     const template = input.template;
     const format = input.format;

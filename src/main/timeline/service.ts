@@ -1,7 +1,7 @@
 import { rankTemplates } from '../../design/recommendations.ts';
 import { galleryPreferences } from '../design/gallery.ts';
 import { availableParallelism } from 'node:os';
-import { catalog } from '../../design/catalog.ts';
+import { catalog, type TemplateId } from '../../design/catalog.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
@@ -13,9 +13,9 @@ import { canPreviewScript, workingVersion } from '../content/preview.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { provenance, recommend, sequenceStoryboard } from '../../design/planning.ts';
 import { previewTiming } from '../../design/timing.ts';
-import { totalFrames } from '../../design/contracts.ts';
+import { outroStart, totalFrames, type Format } from '../../design/contracts.ts';
 import { isBrandingScene, projectTimeline, reviewTimeline, sourceFrames, toFrame } from '../../timeline/planning.ts';
-import type { TimelineContent, TimelineEdit, TimelineState } from '../../timeline/contracts.ts';
+import type { TimelineContent, TimelineEdit, TimelineScene, TimelineState } from '../../timeline/contracts.ts';
 
 type Head = { version: number; epoch: number; redo: string };
 type Snapshot = { payload: string; parent: number | null };
@@ -176,11 +176,39 @@ export class TimelineService {
     };
   }
 
+  private applySceneRecommendations(project: string, content: TimelineContent, media: MediaState,
+    scenes: TimelineScene[], format: Format) {
+    const brief = this.studio.open(project);
+    const preferences = galleryPreferences(this.studio.db);
+    const sceneClips = new Map(projectTimeline(content, this.assets(media)).map(({ index, clips }) => [index, clips]));
+    const usage: TemplateId[] = [];
+    for (const scene of scenes) {
+      const ids = new Set(scene.clips.map(({ asset }) => asset));
+      const suggestion = recommend(brief, scene.narration, media.assets.filter(({ id }) => ids.has(id)));
+      const current = rankTemplates({
+        ...preferences, recent: [...new Set([...usage, ...preferences.recent])], primary: suggestion.template,
+        reason: suggestion.reason, topic: scene.narration, clips: sceneClips.get(scene.index) ?? [],
+        format, compact: availableParallelism() <= 4,
+      })[0].id;
+      scene.template = scene.from > outroStart && usage.length ? usage[0] : current;
+      usage.unshift(scene.template);
+    }
+  }
+
   private edit(project: string, content: TimelineContent | undefined, edit: TimelineEdit): TimelineContent {
     if (!content) throw new Error('Import a Storyboard first.');
     const media = this.media.state(project);
     if (content.source.voice !== media.voice || content.source.script !== workingVersion(this.studio, project)?.revision) {
       throw new Error('The approved script or narration changed. Reimport the current Storyboard.');
+    }
+    if (edit.kind === 'design-all') {
+      if (edit.mode === 'reset') {
+        for (const scene of content.scenes) delete scene.template;
+      } else {
+        this.applySceneRecommendations(project, content, media,
+          content.scenes.filter(({ index }) => !isBrandingScene(content, index)), edit.format);
+      }
+      return content;
     }
     const scene = content.scenes.find(({ index }) => index === edit.scene);
     if (!scene) throw new Error('Choose a saved timeline scene.');
@@ -188,11 +216,7 @@ export class TimelineService {
       if (isBrandingScene(content, scene.index)) throw new Error('The branded outro follows the preceding scene design.');
       if (edit.template === null) delete scene.template;
       else if (edit.template === 'automatic') {
-        const ids = new Set(scene.clips.map(({ asset }) => asset));
-        const suggestion = recommend(this.studio.open(project), scene.narration, media.assets.filter(({ id }) => ids.has(id)));
-        const clips = projectTimeline(content, this.assets(media)).find(({ index }) => index === scene.index)?.clips ?? [];
-        scene.template = rankTemplates({ ...galleryPreferences(this.studio.db), primary: suggestion.template,
-          reason: suggestion.reason, clips, format: edit.format ?? 'landscape', compact: availableParallelism() <= 4 })[0].id;
+        this.applySceneRecommendations(project, content, media, [scene], edit.format ?? 'landscape');
       } else {
         if (!catalog.some(({ id }) => id === edit.template)) throw new Error('Choose a known template.');
         scene.template = edit.template;

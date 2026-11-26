@@ -36,6 +36,7 @@ export interface TimelineState {
   assets: { id: string; title: string; frames: number; generated: boolean; scenes: number[] | null }[];
 }
 export type TimelineEdit =
+  | { kind: 'design-all'; mode: 'automatic' | 'reset'; format: import('../design/contracts.ts').Format }
   | { kind: 'design'; scene: number; template: TemplateId | 'automatic' | null; format?: import('../design/contracts.ts').Format }
   | { kind: 'scene'; scene: number; frames: number; motion: boolean }
   | { kind: 'clip'; scene: number; clip: string; from: number; frames: number; trim: number }

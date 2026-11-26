@@ -1,13 +1,13 @@
 import type { TemplateId } from './catalog.ts';
 import type { DesignState } from './contracts.ts';
-import { hyperframesTemplate } from './hyperframes.ts';
+import { isHyperFramesTemplate } from './hyperframes.ts';
 
 export function projectTemplate(state: Pick<DesignState, 'settings' | 'recommendation'>): TemplateId {
   return state.settings.template === 'automatic' ? state.recommendation : state.settings.template;
 }
 
 export function needsEncodedPreview(state: Pick<DesignState, 'settings' | 'recommendation' | 'manifest'>) {
-  return projectTemplate(state) === hyperframesTemplate.id || state.manifest.scenes.some(({ template }) => template !== undefined);
+  return isHyperFramesTemplate(projectTemplate(state)) || state.manifest.scenes.some(({ template }) => template !== undefined);
 }
 
 export function closingTemplateIssue(state: Pick<DesignState, 'settings' | 'recommendation' | 'manifest'>, outroFrom: number) {

@@ -8,28 +8,16 @@ import { DesignComposition, type DesignCompositionProps } from '../design/compos
 import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignSettings,
   type DesignState, type Format, type Template } from '../design/contracts.ts';
 import { needsEncodedPreview } from '../design/segments.ts';
-import { hyperframesTemplate } from '../design/hyperframes.ts';
+import { isHyperFramesTemplate } from '../design/hyperframes.ts';
 import type { GalleryPreferences } from '../design/catalog.ts';
 import { defaultStyle, styleRanges, type DesignStyle } from '../design/style.ts';
 import { TemplateGallery } from './template-gallery.tsx';
-import { layouts } from '../design/visuals.ts';
 
 declare global { interface Window { studioDesign: DesignApi } }
 
 const api = window.studioDesign;
 const describe = (problem: unknown) => problem instanceof Error ?
   problem.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'The design operation failed.';
-
-function GalleryTile({ template }: { template: Template }) {
-  const { stage, headline } = layouts[template].landscape;
-  return <div className={`design-tile design-tile-${template}`} aria-hidden="true">
-    <span className="design-tile-heading" style={{ left: `${headline.x}%`, top: `${headline.y}%`, width: `${headline.w}%` }} />
-    <span className="design-tile-frame" style={{ left: `${stage.x}%`, top: `${stage.y}%`, width: `${stage.w}%`, height: `${stage.h}%` }}>
-      <i /><i /><i />
-    </span>
-    <span className="design-tile-arrow">↗</span>
-  </div>;
-}
 
 export function DesignPlayer({ project, state, settings, format }: {
   project: string; state: DesignState; settings: DesignSettings; format: Format;
@@ -39,7 +27,7 @@ export function DesignPlayer({ project, state, settings, format }: {
       saved={JSON.stringify(state.settings) === JSON.stringify(settings)} />;
   }
   const template = settings.template === 'automatic' ? state.recommendation : settings.template;
-  if (template === hyperframesTemplate.id) return null;
+  if (isHyperFramesTemplate(template)) return null;
   return <RemotionPlayer state={state} settings={settings} format={format} template={template} />;
 }
 
@@ -163,12 +151,12 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
       </div>
       <p><strong>{templates[state.recommendation].name}</strong> · {state.reason}</p>
       <TemplateGallery selected={selected} favorite={preferences.favorites} recent={preferences.recent}
-        recommended={rankTemplates({ ...preferences, primary: state.recommendation, reason: state.reason,
+        recommended={rankTemplates({ ...preferences, primary: state.recommendation, reason: state.reason, topic: state.manifest.title,
           format, clips: state.manifest.scenes.flatMap(({ clips }) => clips) })} disabled={busy} choose={(id) => set('template', id)}
         toggleFavorite={(id, favorite) => void run(async () => setPreferences(await api.setFavorite({ id, favorite })))}
-        thumbnail={(id) => id === hyperframesTemplate.id ? <div className="design-tile design-tile-walkthrough" aria-hidden="true">
-          <span className="design-tile-heading" /><span className="design-tile-frame"><i /><i /><i /></span>
-        </div> : <GalleryTile template={id} />} />
+        thumbnail={(id) => <img className="design-poster" alt="" loading="lazy"
+          width={format === 'landscape' ? 256 : 144} height={format === 'landscape' ? 144 : 256}
+          src={`./template-thumbnails/${id}-${format}.webp`} />} />
     </section>
     <div className="design-workbench">
       <section className="card panel">

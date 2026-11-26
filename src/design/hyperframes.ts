@@ -8,6 +8,26 @@ export const hyperframesTemplate = {
   description: 'Browser chrome, a responsive headline, and a numbered demonstration sequence.',
 } as const;
 
+export const hyperframesTemplates = [
+  hyperframesTemplate,
+  { id: 'hf-phone-review', name: 'Pocket App Review', category: 'Mobile App Showcase',
+    description: 'Tall device bezel with a status header and editorial space for the app headline.' },
+  { id: 'hf-history-rail', name: 'Technology History Rail', category: 'Technology History',
+    description: 'Archival-style video panel and a scene-by-scene chronology with an active chapter marker.' },
+] as const;
+
+export type HyperFramesTemplateId = typeof hyperframesTemplates[number]['id'];
+
+export function isHyperFramesTemplate(template: unknown): template is HyperFramesTemplateId {
+  return hyperframesTemplates.some(({ id }) => id === template);
+}
+
+export function hyperframesArea(id: HyperFramesTemplateId, format: Format) {
+  if (id === 'hf-phone-review') return format === 'portrait' ? { x: 24, y: 34, w: 52, h: 56 } : { x: 58, y: 9, w: 27, h: 82 };
+  if (id === 'hf-history-rail') return format === 'portrait' ? { x: 8, y: 34, w: 84, h: 37 } : { x: 7, y: 27, w: 66, h: 59 };
+  return format === 'portrait' ? { x: 7, y: 37, w: 86, h: 49 } : { x: 36, y: 19, w: 58, h: 68 };
+}
+
 const escape = (value: string) => value.replace(/[&<>"']/g, (character) =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
 const color = (value: string, fallback: string) => /^#[\da-f]{6}$/i.test(value) ? value : fallback;
@@ -19,7 +39,15 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
   const { width, height } = dimensions[format];
   const portrait = format === 'portrait';
   const customization = settings.style ?? defaultStyle;
-  const area = sizedArea(portrait ? { x: 7, y: 37, w: 86, h: 49 } : { x: 36, y: 19, w: 58, h: 68 }, customization.frameSize);
+  const template = isHyperFramesTemplate(settings.template) ? settings.template : hyperframesTemplate.id;
+  const phone = template === 'hf-phone-review';
+  const history = template === 'hf-history-rail';
+  const area = sizedArea(hyperframesArea(template, format), customization.frameSize);
+  const phoneToolbar = 37;
+  const phoneRatio = (width * area.w / 100) / Math.max(1, height * area.h / 100 - phoneToolbar);
+  const headerArea = phone ? (portrait ? [11, 12, 78, 20] : [8, 26, 41, 49])
+    : history ? (portrait ? [8, 12, 84, 19] : [7, 10, 86, 15])
+      : (portrait ? [7, 13, 86, 23] : [7, 29, 24, 52]);
   const end = from + frames;
   const logo = asset('logo');
   const accent = color(settings.accent, '#38BDF8');
@@ -30,15 +58,18 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
     `id="${id}" data-start="${(start - from) / fps}" data-duration="${(stop - start) / fps}" data-track-index="${track}"`;
   const sections: string[] = [];
   let serial = 0;
-  function shot(start: number, stop: number, label: string, video?: string, trim = 0, contain = false, animate = true) {
+  function shot(start: number, stop: number, label: string, video?: string, trim = 0, contain = false, animate = true, chapter = 0) {
     start = Math.max(start, from);
     stop = Math.min(end, stop);
     if (stop <= start) return;
     const id = ++serial;
     sections.push(`<section class="clip shot${animate && motion ? ' animated' : ''}" ${timing(`shot-${id}`, start, stop, 0)}>
       <header><p>${escape(label)}</p><h1>${escape(manifest.title)}</h1></header>
-      <div class="browser"><div class="toolbar"><i></i><i></i><i></i><span></span></div>
+      <div class="browser"><div class="toolbar">${phone ? '<span class="speaker"></span>' :
+        history ? '<span class="archive-mark"></span>' : '<i></i><i></i><i></i><span></span>'}</div>
       ${video ? '' : '<div class="missing">Missing approved footage</div>'}</div>
+      ${history ? `<ol class="chapters">${manifest.scenes.filter(({ branding }) => !branding)
+        .map(({ index }) => `<li${index === chapter ? ' class="active"' : ''}>Cutubka ${index + 1}</li>`).join('')}</ol>` : ''}
     </section>`);
     if (video) {
       const zoom = contain ? 1 : 1 + customization.cameraZoom / 100;
@@ -65,11 +96,13 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
         const start = Math.max(sceneStart, clip.from);
         const stop = Math.min(sceneEnd, clip.from + clip.frames);
         if (stop <= start) continue;
-        const name = `Step ${scene.index + 1}`;
+        const name = phone ? 'Barnaamijka mobilka' : history ? 'Taariikhda teknolojiyadda' : `Step ${scene.index + 1}`;
         if (cursor < start) shot(cursor, start, name);
         const source = asset(clip.id);
         shot(start, stop, source ? `${name} · ${clip.provenance}` : name,
-          source, clip.trim + start - clip.from, clip.framing[format] === 'contain', scene.motion !== false);
+          source, clip.trim + start - clip.from,
+          clip.framing[format] === 'contain' || (phone && Math.min(clip.width / clip.height / phoneRatio, phoneRatio / (clip.width / clip.height)) < .75),
+          scene.motion !== false, scene.index);
         cursor = stop;
       }
       if (cursor < sceneEnd) shot(cursor, sceneEnd, `Step ${scene.index + 1}`);
@@ -96,12 +129,12 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       *{box-sizing:border-box}body{margin:0;color:#10283e;font-family:system-ui,sans-serif}
       #y4{position:relative;overflow:hidden;width:${width * scale}px;height:${height * scale}px;background:white;
         --left:${area.x}%;--top:${area.y}%;--width:${area.w}%;--height:${area.h}%;
-        --border:${4 * scale}px;--bar:${54 * scale}px;--radius:${(customization.radius ?? 24) * scale}px}
+        --border:${4 * scale}px;--bar:${(phone ? phoneToolbar : history ? 14 : 54) * scale}px;--radius:${(customization.radius ?? (phone ? 60 : history ? 6 : 24)) * scale}px}
       .shot,.closing{position:absolute;inset:0;background:linear-gradient(150deg,white 45%,${gradient})}
       .shot{background:${customization.background === 'white' ? 'white' : `linear-gradient(150deg,white 45%,${gradient})`}}
-      header{position:absolute;left:7%;top:${portrait ? 13 : 29}%;width:${portrait ? 86 : 24}%;height:${portrait ? 23 : 52}%;overflow:hidden}
+      header{position:absolute;left:${headerArea[0]}%;top:${headerArea[1]}%;width:${headerArea[2]}%;height:${headerArea[3]}%;overflow:hidden}
       header p{font-weight:800;text-transform:uppercase;letter-spacing:.08em;font-size:${23 * scale}px;color:#17533d;margin:0}
-      h1{margin:.24em 0;font-family:${fonts[customization.font]};font-size:${(portrait ? 69 : 72) * customization.textSize / 100 * scale}px;line-height:1.02;letter-spacing:-.055em;overflow-wrap:anywhere}
+      h1{margin:.24em 0;font-family:${fonts[settings.style?.font ?? (history ? 'editorial' : 'system')]};font-size:${(portrait ? 69 : 72) * customization.textSize / 100 * scale}px;line-height:1.02;letter-spacing:-.055em;overflow-wrap:anywhere}
       ${customization.graphics ? `header::after{content:'';display:block;width:28%;height:${5 * scale}px;background:${accent}}` : ''}
       .browser,.footage{position:absolute;left:var(--left);top:var(--top);width:var(--width);height:var(--height)}
       .browser{overflow:hidden;background:#f4faff;border:var(--border) solid ${accent};border-radius:var(--radius);
@@ -110,6 +143,12 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       .toolbar i{width:${13 * scale}px;aspect-ratio:1;background:#177557;border-radius:50%}
       .toolbar i:nth-child(2){background:${accent}}.toolbar i:nth-child(3){background:#10283e}
       .toolbar span{width:62%;height:42%;background:white;border-radius:1rem;margin-left:4%}
+      .phone .browser{border-color:#10283e;background:#10283e}.phone .toolbar{background:#10283e;justify-content:center}
+      .phone .speaker{width:27%;height:48%;margin:0;background:#637b8e}
+      .history .toolbar{background:#10283e}.history .archive-mark{background:${accent};width:16%}
+      .chapters{position:absolute;left:${portrait ? 9 : 77}%;top:${portrait ? 74 : 31}%;width:${portrait ? 82 : 19}%;margin:0;
+        list-style:none;padding:0 0 0 ${12 * scale}px;border-left:2px solid ${accent};color:#526679;font-size:${29 * scale}px}
+      .chapters li{margin:${12 * scale}px 0;padding:${8 * scale}px}.chapters .active{background:${gradient};color:#10283e;font-weight:800}
       .footage{left:calc(var(--left) + var(--border));top:calc(var(--top) + var(--bar) + var(--border));
         width:calc(var(--width) - 2 * var(--border));height:calc(var(--height) - var(--bar) - 2 * var(--border));
         border-radius:0 0 var(--radius) var(--radius);background:#101c2b;clip-path:inset(var(--zoom-inset))}
@@ -128,6 +167,6 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       @keyframes wipe{from{clip-path:inset(var(--zoom-inset) calc(var(--zoom-inset) + ${40 * motion}%) var(--zoom-inset) var(--zoom-inset))}
         to{clip-path:inset(var(--zoom-inset))}}
       @keyframes reveal{from{transform:translateY(${32 * scale * motion}px);opacity:${1 - .45 * motion}}to{transform:none;opacity:1}}
-    </style></head><body><main id="y4" data-composition-id="y4" data-no-timeline data-start="0"
+    </style></head><body><main id="y4" class="${phone ? 'phone' : history ? 'history' : 'walkthrough'}" data-composition-id="y4" data-no-timeline data-start="0"
       data-duration="${frames / fps}" data-width="${width * scale}" data-height="${height * scale}">${sections.join('\n')}</main></body></html>`;
 }

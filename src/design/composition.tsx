@@ -22,7 +22,7 @@ const location = ({ x, y, w, h }: { x: number; y: number; w: number; h: number }
 });
 const labels: Record<Template, string> = {
   news: 'Wararka Teknolojiyadda', showcase: 'Indhaha Ku Hay', demo: 'Sida Loo Adeegsado',
-  comparison: 'Isbarbardhig', alert: 'Digniin Amni', explainer: 'Sidee Ayay U Shaqaysaa?',
+  documentary: 'Cutubka', terminal: 'Barnaamij-samaynta', comparison: 'Isbarbardhig', alert: 'Digniin Amni', explainer: 'Sidee Ayay U Shaqaysaa?',
 };
 
 function Logo({ src, right }: { src?: string; right: boolean }) {
@@ -69,8 +69,8 @@ function Gesture({ x, y, angle, strength, color, progress }: {
   </div>;
 }
 
-function Motif({ template, format, color, gradient, progress, alternate, index }: {
-  template: Template; format: Format; color: string; gradient: string; progress: number; alternate: boolean; index: number;
+function Motif({ template, format, color, gradient, progress, alternate, index, playback }: {
+  template: Template; format: Format; color: string; gradient: string; progress: number; alternate: boolean; index: number; playback: number;
 }) {
   const portrait = format === 'portrait';
   const rule = { position: 'absolute', background: color, width: `${12 + 52 * progress}%`, height: 5, borderRadius: 18 } as const;
@@ -92,6 +92,18 @@ function Motif({ template, format, color, gradient, progress, alternate, index }
     case 'alert':
       return <><div style={{ ...location({ x: 5.5, y: 10, w: 0.7, h: 77 }), background: color, borderRadius: 5 }} />
         <div style={{ ...rule, bottom: '9.2%', left: '10%' }} /></>;
+    case 'documentary':
+      return <div style={{ ...location({ x: 5, y: portrait ? 78 : 88, w: 90, h: 7 }),
+        display: 'grid', alignContent: 'center', gap: 8, borderTop: '1px solid #10283e35' }}>
+        <span style={{ fontFamily: 'Georgia, serif', fontSize: 27, color: ink }}>Cutubka {index + 1}</span>
+        <span style={{ height: 4, background: gradient }}><span style={{ display: 'block', width: `${100 * playback}%`,
+          height: '100%', background: color }} /></span>
+      </div>;
+    case 'terminal':
+      return <div aria-hidden="true" style={{ position: 'absolute', left: portrait ? '13%' : '73%',
+        top: portrait ? '67%' : '24%', font: '700 33px monospace', color: '#177557', opacity: .55 + playback * .45 }}>
+        &gt;_
+      </div>;
     case 'explainer':
       return <div style={{ position: 'absolute', left: portrait ? '12%' : '7%', bottom: portrait ? '13%' : '23%',
         display: 'flex', gap: 13, alignItems: 'center' }}>
@@ -120,8 +132,8 @@ function ClipImage({ clip, format, frameAspect, strength, renderSources, zoom, c
     <Html5Video src={clip.url} trimBefore={clip.trim} muted pauseWhenBuffering style={style} data-clip-ratio={aspect.toFixed(2)} />;
 }
 
-function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, format, renderSources }: DesignCompositionProps & {
-  clip?: DesignClip; scene: number; slot: number; elapsed?: number;
+function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings, template, format, renderSources }: DesignCompositionProps & {
+  clip?: DesignClip; scene: number; slot: number; elapsed?: number; sceneFrames?: number;
 }) {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
@@ -134,6 +146,7 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
   const cut = transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
   const accent = template === 'alert' ? warning : settings.accent;
   const portrait = format === 'portrait';
+  const chrome = template === 'demo' || template === 'terminal';
   const alternate = template === 'comparison' && (scene + slot) % 2 === 1;
   const verticalDemo = template === 'demo' && !portrait && clip && clip.width / clip.height < 0.9;
   const wideInPortrait = portrait && clip && clip.width / clip.height > 1.45 && template !== 'comparison';
@@ -143,7 +156,7 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
   const stage = sizedArea(baseStage, customization.frameSize);
   const radius = customization.radius ?? layout.radius;
   const headline = verticalDemo ? { x: 8, y: 30, w: 44, h: 37 } : layout.headline;
-  const frameAspect = width * stage.w / (height * stage.h * (template === 'demo' ? 0.92 : 1));
+  const frameAspect = width * stage.w / (height * stage.h * (chrome ? 0.92 : 1));
   const frameColor = template === 'demo' ? '#CDE5F3' : accent;
   const headerSize = template === 'news' && !portrait ? 64 : portrait ? 76 : 80;
   const size = Math.min(headerSize, Math.max(44, width * headline.w / 100 / Math.min(18, Math.max(9, manifest.title.length)) * 1.8));
@@ -153,13 +166,13 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
 
   return <AbsoluteFill data-template={template} style={{ background: 'white', color: ink,
     backgroundImage: customization.background === 'white' ? undefined : `radial-gradient(ellipse at ${portrait ? '50% 65%' : '78% 55%'}, ${settings.gradient}, white 66%)` }}>
-    {customization.graphics && <Motif template={template} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} />}
+    {customization.graphics && <Motif template={template} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} playback={sceneFrames ? Math.min(1, (frame + elapsed + 1) / sceneFrames) : zoom} />}
     <div style={{ ...location(headline), overflow: 'hidden', translate: `0 ${(1 - emphasis) * 32 * strength}px`,
       opacity: 0.55 + emphasis * 0.45 }}>
       <div style={{ fontSize: portrait ? 30 : 26, letterSpacing: '0.06em', fontWeight: 780, color: template === 'alert' ? warning : '#164963' }}>
         {labels[template]}
       </div>
-      <div style={{ fontSize: size * customization.textSize / 100, fontFamily: fonts[customization.font], lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
+      <div style={{ fontSize: size * customization.textSize / 100, fontFamily: fonts[settings.style?.font ?? (template === 'documentary' ? 'editorial' : template === 'terminal' ? 'mono' : 'system')], lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
         marginTop: 12, overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical',
         WebkitLineClamp: headline.h >= 29 ? 4 : 2, overflow: 'hidden' }}>{manifest.title}</div>
     </div>
@@ -168,12 +181,12 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
       boxShadow: template === 'showcase' ? '0 27px 65px #0c426b38' : '0 14px 35px #15395026',
       border: `3px solid ${frameColor}`, opacity: cut.opacity, clipPath: `inset(0 ${cut.inset}% 0 0 round ${radius}px)`,
       translate: `${cut.shift * direction}px ${float}px` }}>
-      {template === 'demo' && <div aria-hidden="true" style={{ height: '8%', minHeight: 26, display: 'flex', gap: 11,
-        alignItems: 'center', paddingLeft: 20, borderBottom: '2px solid #CDE5F3' }}>
+      {chrome && <div aria-hidden="true" style={{ height: '8%', minHeight: 26, display: 'flex', gap: 11,
+        alignItems: 'center', paddingLeft: 20, background: template === 'terminal' ? '#10283e' : undefined, borderBottom: '2px solid #CDE5F3' }}>
         {[warning, '#A16207', positive].map((dot) => <span key={dot} style={{ background: dot, width: 13, height: 13, borderRadius: 20 }} />)}
         <span style={{ width: '37%', height: '37%', background: '#E3EFF7', borderRadius: 20, marginLeft: 18 }} />
       </div>}
-      <div style={{ position: 'absolute', inset: template === 'demo' ? '8% 0 0' : 0, overflow: 'hidden' }}>
+      <div style={{ position: 'absolute', inset: chrome ? '8% 0 0' : 0, overflow: 'hidden' }}>
         {clip?.url ? <ClipImage clip={clip} format={format} frameAspect={frameAspect} strength={template === 'demo' ? 0 : strength}
           renderSources={!!renderSources} zoom={zoom} customization={customization} /> :
           <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontWeight: 730, fontSize: 46,
@@ -181,11 +194,11 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
         {template === 'alert' && customization.graphics && <div aria-hidden="true" style={{ position: 'absolute', top: `${zoom * 90}%`,
           height: 5, width: '100%', background: warning, opacity: 0.55 * strength }} />}
       </div>
-      {clip && <div data-provenance style={{ position: 'absolute', top: template === 'demo' ? '12%' : '5%', left: '3%',
+      {clip && <div data-provenance style={{ position: 'absolute', top: chrome ? '12%' : '5%', left: '3%',
         borderRadius: 8, padding: '8px 14px', color: clip.provenance === 'AI illustration' ? '#202721' : ink, background: '#FFFFFFF2',
         fontSize: 23, fontWeight: 750 }}>{clip.provenance}</div>}
     </div>
-    {customization.graphics && <Gesture x={x} y={y} angle={angle} strength={strength} color={accent} progress={emphasis} />}
+    {customization.graphics && template !== 'documentary' && <Gesture x={x} y={y} angle={angle} strength={strength} color={accent} progress={emphasis} />}
   </AbsoluteFill>;
 }
 
@@ -200,16 +213,16 @@ function Scene({ scene, props }: { scene: DesignScene; props: DesignCompositionP
   const takes = [];
   for (const [slot, clip] of scene.clips.entries()) {
     if (clip.from > cursor) takes.push(<Sequence key={`gap-${cursor}`} from={cursor - scene.from} durationInFrames={clip.from - cursor}>
-      <Shot {...shot} scene={scene.index} slot={slot} elapsed={cursor - scene.from} />
+      <Shot {...shot} scene={scene.index} sceneFrames={scene.frames} slot={slot} elapsed={cursor - scene.from} />
     </Sequence>);
     takes.push(<Sequence key={`clip-${clip.from}`} from={clip.from - scene.from} durationInFrames={clip.frames} premountFor={Math.round(fps / 4)}>
-      <Shot {...shot} clip={clip} scene={scene.index} slot={slot} elapsed={clip.from - scene.from} />
+      <Shot {...shot} clip={clip} scene={scene.index} sceneFrames={scene.frames} slot={slot} elapsed={clip.from - scene.from} />
     </Sequence>);
     cursor = clip.from + clip.frames;
   }
   const end = scene.from + scene.frames;
   if (cursor < end) takes.push(<Sequence key="end-gap" from={cursor - scene.from} durationInFrames={end - cursor}>
-    <Shot {...shot} scene={scene.index} slot={scene.clips.length} elapsed={cursor - scene.from} />
+    <Shot {...shot} scene={scene.index} sceneFrames={scene.frames} slot={scene.clips.length} elapsed={cursor - scene.from} />
   </Sequence>);
   return <>{takes}</>;
 }

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { dimensions, defaultDesign, fps, outroStart, templates, totalFrames } from '../src/design/contracts.ts';
 import { recommend, sequenceStoryboard } from '../src/design/planning.ts';
 import { defaultStyle, sizedArea } from '../src/design/style.ts';
-import { walkthroughHtml } from '../src/design/hyperframes.ts';
+import { hyperframesArea, isHyperFramesTemplate, walkthroughHtml } from '../src/design/hyperframes.ts';
 import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../src/design/timing.ts';
 import { layouts, transitionAt } from '../src/design/visuals.ts';
 import { DesignService } from '../src/main/design/service.ts';
@@ -35,14 +35,14 @@ test('Local recommendations use the topic, narration, and assigned demonstration
   assert.equal(recommend(project, '', [{ kind: 'recording' } as MediaAsset]).template, 'demo');
 });
 
-test('Six templates have distinct bounded responsive frames and non-overlapping cut effects', () => {
+test('Remotion templates have distinct bounded responsive frames and non-overlapping cut effects', () => {
   assert.equal(totalFrames, 1800);
   assert.equal(fps, 30);
   assert.equal(outroStart, 1740);
   assert.deepEqual(dimensions, { landscape: { width: 1920, height: 1080 }, portrait: { width: 1080, height: 1920 } });
   for (const format of ['landscape', 'portrait'] as const) {
     const placements = Object.keys(templates).map((name) => layouts[name as keyof typeof templates][format]);
-    assert.equal(new Set(placements.map(({ stage }) => JSON.stringify(stage))).size, 6);
+    assert.equal(new Set(placements.map(({ stage }) => JSON.stringify(stage))).size, Object.keys(templates).length);
     for (const { stage, headline } of placements) for (const box of [stage, headline]) {
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.w <= 100 && box.y + box.h <= 100);
     }
@@ -76,7 +76,7 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   assert.throws(() => design.approve(project, 0), /Approve a script/);
   const script = new ResearchData(db.db).addVersion(project, 0, {
     narration: { hook: 'Ma ogtahay Gemini?', body: 'Waxaan eegaynaa shaqada.', close: 'La wadaag asxaabta.' },
-    citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me',
+    citations: { hook: [], body: [], close: [] }, onScreen: 'Sida Gemini u shaqeeyo\nFollow Me',
   }, 'approved', 'review');
   const take = await voice.generate(project, script.revision, false);
   voice.review(project, take.id, 'approved');
@@ -113,6 +113,7 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   assert.deepEqual(branded.issues, []);
   const approved = design.approve(project, branded.revision);
   assert.equal(approved.approval, 'approved');
+  assert.equal(approved.manifest.title, 'Sida Gemini u shaqeeyo');
 
   const reopened = new StudioDatabase(path);
   try {
@@ -183,7 +184,13 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
       assert.equal(reloaded.state(project).content!.scenes[0].template, 'hf-interface-walkthrough');
       const reset = reloaded.change(project, styled.epoch, { kind: 'design', scene: first.index, template: null });
       assert.equal(reset.content!.scenes[0].template, undefined);
-      assert.equal(reloaded.change(project, reset.epoch, 'undo').content!.scenes[0].template, 'hf-interface-walkthrough');
+      const undoReset = reloaded.change(project, reset.epoch, 'undo');
+      assert.equal(undoReset.content!.scenes[0].template, 'hf-interface-walkthrough');
+      const automatic = reloaded.change(project, undoReset.epoch, { kind: 'design-all', mode: 'automatic', format: 'portrait' });
+      assert.ok(automatic.content!.scenes.every(({ template }) => template));
+      assert.deepEqual(automatic.content!.scenes.map(({ clips }) => clips), imported.content!.scenes.map(({ clips }) => clips));
+      const wholeVideo = reloaded.change(project, automatic.epoch, { kind: 'design-all', mode: 'reset', format: 'portrait' });
+      assert.ok(wholeVideo.content!.scenes.every(({ template }) => template === undefined));
     } finally { afterRestart.close(); }
     media.review(project, list[1].id, false, '');
     assert.ok(another.state(project).issues.some(({ code }) => code === 'missing'));
@@ -284,4 +291,22 @@ test('Custom frame sizing stays in bounds and HyperFrames renders the requested 
   assert.match(html, /font-family:Georgia, serif;font-size:86\.4px/);
   assert.match(html, /\.shot\{background:white\}/);
   assert.doesNotMatch(html, /header::after/);
+});
+
+
+test('Phone and history HyperFrames entries have distinct structures and responsive footage placement', () => {
+  const manifest = { title: 'Fixture', narrationFrames: 90, scenes: [{ index: 0, from: 0, frames: 90, clips: [] }] };
+  for (const format of ['portrait', 'landscape'] as const) {
+    const html = (template: 'hf-phone-review' | 'hf-history-rail') => walkthroughHtml({
+      manifest, format, from: 0, frames: 150, outroFrom: 90, scale: 1, asset: () => undefined, settings: { ...defaultDesign, template },
+    });
+    const phone = html('hf-phone-review');
+    const history = html('hf-history-rail');
+    assert.match(phone, /class="speaker"/);
+    assert.doesNotMatch(phone, /<ol class="chapters">/);
+    assert.match(history, /<ol class="chapters"><li class="active">Cutubka 1/);
+    assert.notDeepEqual(hyperframesArea('hf-phone-review', format), hyperframesArea('hf-history-rail', format));
+    for (const source of [phone, history]) assert.match(source, /<strong>Follow Me<\/strong>/);
+    assert.equal(isHyperFramesTemplate('hf-phone-review'), true);
+  }
 });

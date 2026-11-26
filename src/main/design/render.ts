@@ -14,7 +14,7 @@ import type { DesignCompositionProps } from '../../design/composition.tsx';
 import { dimensions, fps, outroStart, totalFrames, type DesignState, type Format } from '../../design/contracts.ts';
 import { narrationTimingIssue, productionCoverageIssue } from '../../design/timing.ts';
 import { needsEncodedPreview, visualSegments } from '../../design/segments.ts';
-import { hyperframesTemplate } from '../../design/hyperframes.ts';
+import { isHyperFramesTemplate } from '../../design/hyperframes.ts';
 import { renderHyperFrames } from './hyperframes.ts';
 import { mediaResponse, type LocalMedia } from './files.ts';
 
@@ -77,7 +77,7 @@ async function serveAssets(files: ReadonlyMap<string, LocalMedia>) {
 
 function renderProps(state: DesignState, format: Format, url: (id: string) => string): DesignCompositionProps {
   const selected = state.settings.template;
-  if (selected === hyperframesTemplate.id) throw new Error('HyperFrames templates require the HyperFrames renderer.');
+  if (isHyperFramesTemplate(selected)) throw new Error('HyperFrames templates require the HyperFrames renderer.');
   return {
     manifest: { ...state.manifest, logo: url('logo'), narration: undefined,
       scenes: state.manifest.scenes.map((scene) => ({ ...scene, clips: scene.clips.map((clip) => ({ ...clip, url: url(clip.id) })) })) },
@@ -135,7 +135,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
       const segmentState = { ...state, settings: { ...state.settings, template: run.template } };
       const output = join(staging, `visuals-${outputs.length}.mp4`);
       outputs.push(output);
-      if (run.template === hyperframesTemplate.id) {
+      if (isHyperFramesTemplate(run.template)) {
         if (browser) {
           await browser.close({ silent: true });
           browser = undefined;

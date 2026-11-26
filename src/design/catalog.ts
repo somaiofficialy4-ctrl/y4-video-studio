@@ -1,5 +1,5 @@
 import { templates, type DesignSettings, type Template } from './contracts.ts';
-import { hyperframesTemplate } from './hyperframes.ts';
+import { hyperframesTemplates } from './hyperframes.ts';
 
 export const categories = [
   'Technology News', 'AI News and Updates', 'AI Product Showcase', 'Website Demonstration', 'Mobile App Showcase',
@@ -32,6 +32,8 @@ const legacyCategories: Record<Template, DesignCategory> = {
   comparison: 'Software Comparison',
   alert: 'Cybersecurity Alerts',
   explainer: 'Technology Explainers',
+  documentary: 'Documentary Technology',
+  terminal: 'Programming and Development',
 };
 
 export const catalog: readonly TemplateEntry[] = [
@@ -39,7 +41,7 @@ export const catalog: readonly TemplateEntry[] = [
     const id = key as Template;
     return { ...details, id, engine: 'Remotion', category: legacyCategories[id] };
   }),
-  { ...hyperframesTemplate, engine: 'HyperFrames' },
+  ...hyperframesTemplates.map((entry): TemplateEntry => ({ ...entry, engine: 'HyperFrames' })),
 ];
 
 export function filterCatalog({ engine, category, search }: { engine?: Engine; category?: DesignCategory; search: string }) {
