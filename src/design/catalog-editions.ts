@@ -46,6 +46,17 @@ const briefs = [
     shape: 'balanced', motif: 'route', first: 15, next: 9, inset: 8 },
   { category: 'Programming and Development', name: 'Developer Desk', label: 'Horumarinta barnaamijyada', remotion: 2, hyperframes: 1,
     shape: 'balanced', motif: 'brackets', first: 11, next: 7, inset: 9 },
+  // Batch 5.
+  { category: 'Documentary Technology', name: 'Documentary', label: 'Sheekada teknolojiyadda', remotion: 2, hyperframes: 1,
+    shape: 'wide', motif: 'folio', first: 10, next: 3, inset: 7 },
+  { category: 'Technology History', name: 'Archive', label: 'Raadka taariikhda', remotion: 2, hyperframes: 2,
+    shape: 'wide', motif: 'timeline', first: 12, next: 9, inset: 8 },
+  { category: 'Open Source Software', name: 'Open Source Desk', label: 'Koodh furan', remotion: 1, hyperframes: 1,
+    shape: 'balanced', motif: 'index', first: 17, next: 7, inset: 10 },
+  { category: 'Digital Business', name: 'Business Desk', label: 'Ganacsiga dijitaalka', remotion: 1, hyperframes: 1,
+    shape: 'wide', motif: 'route', first: 15, next: 3, inset: 9 },
+  { category: 'Social Media Technology', name: 'Social Desk', label: 'Baraha bulshada', remotion: 1, hyperframes: 1,
+    shape: 'tall', motif: 'signal', first: 7, next: 9, inset: 5 },
 ] as const satisfies readonly CategoryBrief[];
 
 export type RemotionEditionId = `rm-edition-${string}-${number}`;
