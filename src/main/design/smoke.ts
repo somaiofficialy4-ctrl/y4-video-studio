@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { BrowserWindow } from 'electron';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { makeCancelSignal } from '@remotion/renderer';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -13,6 +13,9 @@ import { hyperframesTemplate } from '../../design/hyperframes.ts';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { verifyCatalogBatch } from './catalog-batch.ts';
+import { thumbnailCatalog } from '../../thumbnail/catalog.ts';
+import { platforms, platformPresets } from '../../publishing-contracts.ts';
+import { verifyMaster } from '../export/verify.ts';
 import { renderMotion, type ProofEngine } from './render.ts';
 import type { DesignService } from './service.ts';
 
@@ -424,6 +427,42 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     `);
     assert.deepEqual(results, { halted: 'paused', status: 'active', language: 'Somali', typography: true, approval: 'outdated' });
     console.log('Phase 8 Electron smoke verified the imported script, Director navigation, approval, scene typography, pause/resume, and design invalidation.');
+    if (process.env.Y4_VERIFY_PUBLISHING === '1') {
+      const covers = await window.webContents.executeJavaScript(`
+        (async () => {
+          const project = '${project}';
+          const api = window.studioPhase9;
+          const presets = ${JSON.stringify(platformPresets)};
+          const layouts = ${JSON.stringify([thumbnailCatalog.find(({ engine }) => engine === 'Remotion')!.id,
+            thumbnailCatalog.find(({ engine }) => engine === 'HyperFrames')!.id])};
+          const button = (text) => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text);
+          button('Thumbnail Studio').click();
+          for (let i = 0; i < 120 && !button('Save revision'); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+          if (!button('Save revision')) throw new Error('Thumbnail Studio did not render.');
+          const created = {};
+          for (const [index, destination] of Object.keys(presets).entries()) {
+            const state = await api.thumbnail(project);
+            if (!state.ready || state.headline === 'Local Motion Proof Fixture') throw new Error('Thumbnail publication headline missing.');
+            const captured = index === 0 ? await api.thumbnailAsset({ project, kind: 'footage', id: state.footage[0].id, seconds: .3 }) : state;
+            const saved = await api.thumbnailSave({ project, head: null, spec: {
+              template: layouts[index % 2], format: presets[destination].format, platform: destination, headline: 'Tijaabada Gemini',
+              typography: { design: 'automatic' }, background: '#FFFFFF', image: index === 0 ? captured.assets[0].id : null,
+              x: 50, y: 50, zoom: 100, framing: 'cover', logo: 'left'
+            } });
+            const candidate = saved.alternatives.find(item => item.spec.platform === destination);
+            if (!(await api.thumbnailApprove({ project, id: candidate.id, confirmed: true }).then(() => false, () => true))) throw new Error('Rendering gate bypassed.');
+            const rendered = (await api.thumbnailRender({ project, id: candidate.id })).alternatives.find(item => item.id === candidate.id);
+            if (!rendered.preview || rendered.approved) throw new Error('Rendered thumbnail requires approval.');
+            const approved = (await api.thumbnailApprove({ project, id: candidate.id, confirmed: true })).alternatives.find(item => item.id === candidate.id);
+            if (!approved.approved) throw new Error('Thumbnail approval was not stored.');
+            created[destination] = candidate.id;
+          }
+          return created;
+        })()
+      `);
+      assert.equal(Object.keys(covers).length, 4);
+      console.log('Phase 9B rendered and approved local Remotion and HyperFrames covers for all four destinations.');
+    }
     if (process.env.Y4_VERIFY_DIRECTOR_REVIEWS === '1') {
       const result = await window.webContents.executeJavaScript(`
         (async () => {
@@ -445,7 +484,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         })()
       `);
       assert.deepEqual(result, { approved: true, reviewed: ['landscape', 'portrait'], history: 3 });
-      console.log('Phase 8 rendered, scanned and reviewed both 60-second mixed-engine proxies, then recorded final approval.');
+      console.log('Phase 8 rendered, scanned and reviewed both native 60-second mixed-engine masters, then recorded final approval.');
       if (process.env.Y4_VERIFY_EXPORT === '1') {
         const output = await window.webContents.executeJavaScript(`
           (async () => {
@@ -481,10 +520,74 @@ export async function smokeDesign({ window, page, directory, database, media, vo
           verifyMotion(master, width, height, 60);
           verifyNarration(master, 59);
           verifyOutro(master, 59.8);
+          verifyMotionSamples(master);
         }
         console.log('Phase 9A cancelled and retried an export, verified both native mixed-engine masters and checked narration and outro.');
+        if (process.env.Y4_VERIFY_PUBLISHING === '1') {
+          const result = await window.webContents.executeJavaScript(`
+            (async () => {
+              const project = '${project}';
+              const api = window.studioPhase9;
+              let state = await api.publishing(project);
+              if (!state.masters.length) throw new Error('Verified masters are unavailable.');
+              for (const destination of ${JSON.stringify(platforms)}) {
+                const row = state.publications.find(item => item.platform === destination);
+                const thumbnail = state.thumbnails.find(item => item.spec.platform === destination).id;
+                state = await api.publishingSave({ project, platform: destination, version: row.version,
+                  metadata: { ...row.metadata, master: state.masters[0].id, thumbnail, checklist: true } });
+                const saved = state.publications.find(item => item.platform === destination);
+                if (!(await api.publishingApprove({ project, platform: destination, version: saved.version, confirmed: false }).then(() => false, () => true))) {
+                  throw new Error('Publishing consent was bypassed.');
+                }
+                state = await api.publishingApprove({ project, platform: destination, version: saved.version, confirmed: true });
+              }
+              state = await api.publishingExport({ project, platforms: ${JSON.stringify(platforms)} });
+              if (!state.publications.every(item => item.status === 'exported')) throw new Error('Package state was not persisted.');
+              const youtube = state.publications.find(item => item.platform === 'youtube');
+              if (!(await api.publishingRecord({ project, platform: 'youtube', version: youtube.version,
+                url: 'https://youtu.be/local-fixture', confirmed: false }).then(() => false, () => true))) throw new Error('Manual confirmation was bypassed.');
+              const response = await api.publishingRecord({ project, platform: 'youtube', version: youtube.version,
+                url: 'https://youtu.be/local-fixture', confirmed: true });
+              if (!response.publications.some(item => item.status === 'published')) throw new Error('Manual publication state missing.');
+              return Object.fromEntries(state.publications.map(item => [item.platform, item.folder]));
+            })()
+          `);
+          for (const destination of platforms) {
+            const folder = result[destination];
+            const metadata = JSON.parse(readFileSync(join(folder, 'validation.json'), 'utf8'));
+            assert.equal(metadata.format, platformPresets[destination].format);
+            assert.equal(metadata.frames, 1800);
+            assert.ok(statSync(join(folder, 'cover.jpg')).size > 100);
+          }
+          assert.equal(statSync(join(result.youtube, 'video.mp4')).ino, statSync(join(result.facebook, 'video.mp4')).ino);
+          console.log('Phase 9B verified four manual packages from two native masters, metadata and user-entered publication history.');
+        }
+
       }
 
+    }
+    if (process.env.Y4_VERIFY_ENGINE_MATRIX === '1') {
+      const current = design.state(project);
+      const approved = design.approve(project, current.revision);
+      const inputs = design.productionReviewInputs(project, approved.revision);
+      const bundlePath = join(dirname(page), 'motion');
+      for (const [engine, template] of [['Remotion', 'demo'], ['HyperFrames', 'hf-interface-walkthrough']] as const) {
+        const state = { ...inputs.state, settings: { ...inputs.state.settings, template },
+          manifest: { ...inputs.state.manifest, scenes: inputs.state.manifest.scenes.map((scene) => ({ ...scene, template: undefined })) } };
+        for (const format of ['landscape', 'portrait'] as const) {
+          const outputLocation = join(directory, `native-${engine}-${format}.mp4`);
+          const job = makeCancelSignal();
+          const timeout = setTimeout(job.cancel, 45 * 60_000);
+          try {
+            await renderMotion({ bundlePath, state, files: inputs.files, format, outputLocation, cancelSignal: job.cancelSignal, profile: 'production' });
+            await verifyMaster(outputLocation, format, AbortSignal.timeout(180_000), state.narrationSeconds ?? undefined);
+            verifyNarration(outputLocation, state.narrationSeconds!);
+            verifyOutro(outputLocation, 59.8);
+            verifyMotionSamples(outputLocation);
+            console.log(`Phase 9A verified full-resolution ${engine}-only ${format} with frame timestamps, continuous narration and moving footage.`);
+          } finally { clearTimeout(timeout); }
+        }
+      }
     }
     return;
   }
@@ -755,6 +858,25 @@ function verifyNarration(path: string, expectedSeconds: number) {
     '-af', 'silencedetect=noise=-45dB:d=0.04', '-f', 'null', '-'], { timeout: 20_000, encoding: 'utf8' });
   assert.equal(audio.status, 0, 'Could not analyze native master narration.');
   assert.doesNotMatch(audio.stderr, /silence_start:/, 'The continuous-tone narration fixture has a gap.');
+}
+
+function verifyMotionSamples(path: string) {
+  const frame = (at: number) => execFileSync('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', path,
+    '-vf', 'scale=240:240,format=rgb24', '-an', '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', '-'],
+  { timeout: 15_000 });
+  for (const at of [0, 1, 29, 59.8]) {
+    const pixels = frame(at);
+    assert.equal(pixels.length, 240 * 240 * 3);
+    const bright = pixels.filter((value) => value > 100).length;
+    assert.ok(bright > pixels.length * .05, `Unexpected blank frame at ${at}s.`);
+  }
+  for (const at of [1, 29]) {
+    const left = frame(at);
+    const right = frame(at + .2);
+    let variation = 0;
+    for (let index = 0; index < left.length; index++) if (Math.abs(left[index] - right[index]) >= 10) variation++;
+    assert.ok(variation > 150, `Synthetic moving footage is stationary near ${at}s.`);
+  }
 }
 
 function verifyOutro(path: string, time: number) {

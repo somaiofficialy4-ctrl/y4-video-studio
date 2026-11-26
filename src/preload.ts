@@ -1,3 +1,4 @@
+import { phase9Channels, type Phase9Api } from './publishing-contracts.ts';
 import { exportChannels, type ExportApi } from './export-contracts.ts';
 import { directorChannels, type DirectorApi } from './director-contracts.ts';
 import { contentChannels, type ContentApi } from './content-contracts.ts';
@@ -174,3 +175,23 @@ const exportApi: ExportApi = {
   cancel: (input) => ipcRenderer.invoke(exportChannels.cancel, input),
 };
 contextBridge.exposeInMainWorld('studioExport', exportApi);
+
+const phase9: Phase9Api = {
+  thumbnail: (input) => ipcRenderer.invoke(phase9Channels.thumbnail, input),
+  thumbnailSave: (input) => ipcRenderer.invoke(phase9Channels.thumbnailSave, input),
+  thumbnailHead: (input) => ipcRenderer.invoke(phase9Channels.thumbnailHead, input),
+  thumbnailRender: (input) => ipcRenderer.invoke(phase9Channels.thumbnailRender, input),
+  thumbnailApprove: (input) => ipcRenderer.invoke(phase9Channels.thumbnailApprove, input),
+  thumbnailAsset: (input) => ipcRenderer.invoke(phase9Channels.thumbnailAsset, input),
+  thumbnailFavorite: (input) => ipcRenderer.invoke(phase9Channels.thumbnailFavorite, input),
+  publishing: (input) => ipcRenderer.invoke(phase9Channels.publishing, input),
+  publishingSave: (input) => ipcRenderer.invoke(phase9Channels.publishingSave, input),
+  publishingSuggest: (input) => ipcRenderer.invoke(phase9Channels.publishingSuggest, input),
+  publishingApprove: (input) => ipcRenderer.invoke(phase9Channels.publishingApprove, input),
+  publishingExport: (input) => ipcRenderer.invoke(phase9Channels.publishingExport, input),
+  publishingRecord: (input) => ipcRenderer.invoke(phase9Channels.publishingRecord, input),
+  openPackage: (input) => ipcRenderer.invoke(phase9Channels.openPackage, input),
+  copyText: (input) => ipcRenderer.invoke(phase9Channels.copyText, input),
+  cancel: (input) => ipcRenderer.invoke(phase9Channels.cancel, input),
+};
+contextBridge.exposeInMainWorld('studioPhase9', phase9);

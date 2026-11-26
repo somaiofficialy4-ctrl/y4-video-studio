@@ -1,6 +1,6 @@
 import { Assistant } from './ai.tsx';
 import { DirectorEvidence } from './director-evidence.tsx';
-import { useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import type { Project } from '../contracts.ts';
 import { directorSources, type DirectorApi, type DirectorChange, type DirectorPlan, type DirectorSource, type DirectorStage } from '../director-contracts.ts';
 import { catalog } from '../design/catalog.ts';
@@ -12,7 +12,32 @@ export const stagePages = {
   topic: 'Trending Topics', script: 'Research Center', narration: 'Voice Studio', storyboard: 'Storyboard',
   footage: 'Storyboard', timeline: 'Timeline Editor', look: 'Design Studio', design: 'Design Studio', preview: 'Video Preview',
 } as const;
-type Module = typeof stagePages[DirectorStage] | 'Content Import' | 'Script Editor' | 'Media Library' | 'Settings';
+type Module = typeof stagePages[DirectorStage] | 'Content Import' | 'Script Editor' | 'Media Library' | 'Settings' | 'Thumbnail Studio' | 'Export Center' | 'Publishing Studio' | 'Google Flow Studio';
+const DirectorThumbnails = lazy(() => import('./thumbnail.tsx').then(({ ThumbnailWorkspace }) => ({ default: ThumbnailWorkspace })));
+const DirectorPublishing = lazy(() => import('./publishing.tsx').then(({ PublishingWorkspace }) => ({ default: PublishingWorkspace })));
+function DirectorDelivery({ project, finalCurrent, openModule }: { project: string; finalCurrent: boolean; openModule: (page: Module, id: string) => void }) {
+  const [section, setSection] = useState<'thumbnails' | 'publishing'>();
+  const [masterCount, setMasterCount] = useState<number>();
+  useEffect(() => {
+    let active = true;
+    void window.studioPhase9.publishing(project).then((state) => { if (active) setMasterCount(state.masters.length); }).catch(() => {});
+    return () => { active = false; };
+  }, [project, finalCurrent, section]);
+  return <section className="card panel">
+    <h2>Export and publishing</h2>
+    <p>{!finalCurrent ? 'Resolve production blockers and approve both orientation previews.' :
+      masterCount ? 'Current verified landscape and portrait masters are ready.' : 'Export a verified master pair for this approval.'}</p>
+    <div className="actions">
+      <button className="secondary" onClick={() => openModule('Export Center', project)}>Open Export Center</button>
+      <button className="secondary" onClick={() => setSection(section === 'thumbnails' ? undefined : 'thumbnails')}>Prepare thumbnails</button>
+      <button className="secondary" onClick={() => setSection(section === 'publishing' ? undefined : 'publishing')}>Prepare publishing packages</button>
+    </div>
+    <Suspense fallback={<p>Loading production tools…</p>}>
+      {section === 'thumbnails' && <DirectorThumbnails project={project} openFlow={(id) => openModule('Google Flow Studio', id)} />}
+      {section === 'publishing' && <DirectorPublishing project={project} />}
+    </Suspense>
+  </section>;
+}
 const names: Record<DirectorStage, string> = {
   topic: 'Topic', script: 'Script and factual review', narration: 'Narration', storyboard: 'Storyboard',
   footage: 'Moving footage and rights', timeline: 'Timeline', look: 'Scene looks', design: 'Design approval', preview: 'Production preview',
@@ -154,5 +179,6 @@ function DirectorWorkspace({ project, projects, openModule, correction }: { proj
           <button disabled={busy} onClick={() => change('apply', plan.next!.token)}>{actionNames[plan.next.action]}</button>}
       </div>
     </section>}
+    <DirectorDelivery project={project} finalCurrent={!!plan?.finalCurrent} openModule={openModule} />
   </>;
 }

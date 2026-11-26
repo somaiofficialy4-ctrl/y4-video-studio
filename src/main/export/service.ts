@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, renameSync } from 'node:fs';
-import { mkdir, rm, statfs } from 'node:fs/promises';
+import { copyFile, mkdir, rm, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { makeCancelSignal } from '@remotion/renderer';
@@ -12,6 +12,10 @@ import type { DesignService } from '../design/service.ts';
 import type { DirectorService } from '../director/service.ts';
 import { verifyMaster } from './verify.ts';
 
+const fileStamp = (path: string) => {
+  const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return info?.isFile() ? [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':') : null;
+};
 const formats = ['landscape', 'portrait'] as const;
 const message = (error: unknown) => error instanceof Error ? error.message : 'The local export failed.';
 type SavedJob = Pick<ExportJob, 'id' | 'status' | 'detail'> & {
@@ -64,6 +68,25 @@ export class ExportService {
       progress: row.status === 'complete' ? 1 : live ? this.progress : 0,
       ...(row.status === 'complete' ? { output: this.destination(row) } : {}) } : null;
     return { blocker, busy: !!active, job };
+  }
+
+  approvedMasters(project: string) {
+    let key: string;
+    try { key = this.inputs(project).key; } catch { return []; }
+    return (this.studio.db.prepare(`SELECT * FROM export_jobs WHERE project=? AND fingerprint=? AND status='complete'
+      ORDER BY rowid DESC LIMIT 20`).all(project, key) as SavedJob[]).flatMap((job) => {
+      const folder = this.destination(job);
+      const receipt = this.studio.db.prepare('SELECT landscape,portrait FROM export_receipts WHERE job=?').get(job.id);
+      if (!receipt || !formats.every((format) => fileStamp(join(folder, `${format}.mp4`)) === receipt[format])) return [];
+      return [{ id: job.id, folder }];
+    });
+  }
+
+  private complete(job: SavedJob, output: string) {
+    const [landscape, portrait] = formats.map((format) => fileStamp(join(output, `${format}.mp4`)));
+    if (!landscape || !portrait) throw new Error('The verified master pair is unavailable.');
+    this.studio.db.prepare('INSERT OR REPLACE INTO export_receipts VALUES (?,?,?)').run(job.id, landscape, portrait);
+    this.setStatus(job.id, 'complete', 'Both MP4 masters verified');
   }
 
   approval(project: string) {
@@ -121,7 +144,7 @@ export class ExportService {
       if (ownsStage && !lstatSync(staged, { throwIfNoEntry: false }) && lstatSync(output, { throwIfNoEntry: false })?.isDirectory()) {
         phase = 'recover the published export';
         for (const format of formats) await verifyMaster(join(output, `${format}.mp4`), format, signal);
-        this.setStatus(job.id, 'complete', 'Both MP4 masters verified');
+        this.complete(job, output);
         return;
       }
 
@@ -148,7 +171,9 @@ export class ExportService {
           await delay(500, undefined, { signal });
         }
         check();
-        await this.render(format, join(staged, `${format}.mp4`), inputs, signal, (fraction, detail) => {
+        const reviewed = this.design.reviewedMaster(job.project, format, inputs.fingerprint);
+        if (reviewed) await copyFile(reviewed, join(staged, `${format}.mp4`));
+        else await this.render(format, join(staged, `${format}.mp4`), inputs, signal, (fraction, detail) => {
           this.progress = Math.max(this.progress, (index + fraction) / formats.length);
           if (!signal.aborted) this.detail = `${index + 1}/2 · ${format} · ${detail}`;
         });
@@ -162,7 +187,7 @@ export class ExportService {
       renameSync(staged, output);
       published = true;
       ownsStage = false;
-      this.setStatus(job.id, 'complete', 'Both MP4 masters verified');
+      this.complete(job, output);
     } catch (error) {
       if (published) throw error;
       let cleanupFailed = false;

@@ -195,3 +195,12 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .imported-source { max-height: 18rem; overflow: auto; padding: .65rem; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .draft-preview-warning { padding: .75rem 1rem; border: 1px solid #b45309; background: #fffbeb; color: #78350f; border-radius: .4rem; font-weight: 600; }
+
+.phase9-editor { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(240px, 1fr); gap: 20px; align-items: start; }
+.phase9-preview { width: 100%; overflow: hidden; background: #eef7fb; border-radius: 8px; }
+.phase9-rendered { display: block; max-width: 100%; max-height: 345px; object-fit: contain; border-radius: 8px; }
+.phase9-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 12px; margin: 12px 0; }
+.phase9-gallery article { display: grid; gap: 8px; padding: 8px; border: 1px solid #516576; border-radius: 8px; }
+.phase9-gallery img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; }
+.phase9-editor fieldset { display: grid; gap: 8px; min-width: 0; }
+@media (max-width: 900px) { .phase9-editor { grid-template-columns: minmax(0, 1fr); } }

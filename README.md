@@ -293,3 +293,7 @@ npm start
 3. In **Storyboard**, check that a final narration scene containing only “Follow Me” has no footage picker. Import the timeline and check the branded close in Design Studio. Draft Preview remains available under its existing approval and export restrictions.
 
 `Y4_VERIFY_RECORDING=1 npm test` exercises sandboxed Chrome against local fixtures. Adding `Y4_VERIFY_PUBLIC_RECORDING=1` also attempts capture of the public GNU GPL documentation page over HTTPS under the same robots and redirect rules.
+
+## Thumbnail and Publishing Studio
+
+After current production approval, Export Center can reuse same-session native orientation reviews. Thumbnail Studio saves project-specific landscape images and portrait covers with local Remotion and HyperFrames renders. Publishing Studio assembles platform packages from the two validated masters and records manually confirmed publication links. See [Phase 9 progress and manual checks](PHASE_9_PROGRESS.md).

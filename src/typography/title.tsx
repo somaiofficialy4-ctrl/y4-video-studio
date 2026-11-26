@@ -5,9 +5,9 @@ import { textMotion, type TitleLayout } from './layout.ts';
 
 const loaded = new Map<string, Promise<void>>();
 
-function loadFace(faceInfo: RegisteredFont | ImportedFont, encoded: boolean) {
+function loadFace(faceInfo: RegisteredFont | ImportedFont, encoded: boolean, root?: string) {
   const { id } = faceInfo;
-  const url = 'url' in faceInfo ? faceInfo.url : encoded ? staticFile(fontFile(id)) : `./typography-fonts/${fontFile(id)}`;
+  const url = 'url' in faceInfo ? faceInfo.url : root ? root + fontFile(id) : encoded ? staticFile(fontFile(id)) : `./typography-fonts/${fontFile(id)}`;
   const cached = loaded.get(url);
   if (cached) return cached;
   const [min, max] = faceInfo.weights;
@@ -17,16 +17,20 @@ function loadFace(faceInfo: RegisteredFont | ImportedFont, encoded: boolean) {
   return pending;
 }
 
-export function StyledTitle({ plan, frame, encoded }: { plan: TitleLayout; frame: number; encoded: boolean }) {
+export function useTitleFonts(plan: TitleLayout, encoded: boolean, root?: string) {
   const fonts = JSON.stringify(plan.faces.map((face) => ({ id: face.id, weights: face.weights, ...('url' in face ? { url: face.url } : {}) })));
   useEffect(() => {
     const selected = JSON.parse(fonts) as (RegisteredFont | ImportedFont)[];
     if (!selected.length) return;
     const handle = encoded ? delayRender('Load local typography fonts') : undefined;
-    void Promise.all(selected.map((face) => loadFace(face, encoded))).catch((error: unknown) => {
+    void Promise.all(selected.map((face) => loadFace(face, encoded, root))).catch((error: unknown) => {
       if (encoded) cancelRender(error instanceof Error ? error : String(error));
     }).then(() => { if (handle !== undefined) continueRender(handle); });
-  }, [fonts, encoded]);
+  }, [fonts, encoded, root]);
+}
+
+export function StyledTitle({ plan, frame, encoded }: { plan: TitleLayout; frame: number; encoded: boolean }) {
+  useTitleFonts(plan, encoded);
   return <div data-typography-title style={plan.surface}>
     {plan.label && <div style={plan.labelStyle}>{plan.label}</div>}
     <h1 aria-label={plan.title} style={plan.typography}>

@@ -1,3 +1,4 @@
+import { migratePublishing } from './publishing/schema.ts';
 import { migrateExport } from './export/schema.ts';
 import { migrateDirector } from './director/schema.ts';
 import { randomUUID } from 'node:crypto';
@@ -21,7 +22,7 @@ export class StudioDatabase {
     try {
       this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 17) {
+      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 18) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
       if (version === 0) {
@@ -74,6 +75,7 @@ export class StudioDatabase {
       if (version < 15) migrateDirector(this.db);
       if (version < 16) migrateExport(this.db);
       if (version < 17) migrateVoiceTempo(this.db);
+      if (version < 18) migratePublishing(this.db);
     } catch (error) {
       this.db.close();
       throw error;

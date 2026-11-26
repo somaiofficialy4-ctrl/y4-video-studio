@@ -18,11 +18,6 @@ export async function renderHyperFrames({ state, files, format, from, frames, ou
   state: DesignState; files: ReadonlyMap<string, LocalMedia>; format: Format;
   from: number; frames: number; outroFrom: number; scale: number; browser: string; fontDir: string; output: string; signal: AbortSignal; onProgress?: (progress: number) => void;
 }) {
-  let cli: string;
-  try {
-    cli = join(dirname(resolve('hyperframes/package.json')), 'bin', 'hyperframes.mjs');
-    await access(cli, constants.R_OK);
-  } catch { throw new Error('HyperFrames CLI is unavailable. Restore the pinned project dependencies.'); }
   const project = await mkdtemp(join(tmpdir(), 'y4-hyperframes-'));
   try {
     const ids = new Set(state.manifest.scenes.flatMap(({ clips }) => clips.filter((clip) =>
@@ -65,37 +60,7 @@ export async function renderHyperFrames({ state, files, format, from, frames, ou
     });
     for (const [file, source] of selectedFonts) await copyFile(source, join(project, file), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
     await writeFile(join(project, 'index.html'), html);
-    // Only the local project, bundled runtime and staged media are visible to the composition.
-    // Do not propagate provider credentials or CLI settings from the parent process.
-    const env = {
-      PATH: '/usr/local/bin:/usr/bin:/bin',
-      LANG: 'C.UTF-8',
-      ELECTRON_RUN_AS_NODE: '1',
-      HYPERFRAMES_NO_TELEMETRY: '1',
-      DO_NOT_TRACK: '1',
-      HYPERFRAMES_CHROME_SANDBOX: '1',
-      HYPERFRAMES_BROWSER_PATH: browser,
-      PRODUCER_HEADLESS_SHELL_PATH: browser,
-      PRODUCER_RESTRICT_PAGE_NETWORK: '1',
-      HYPERFRAMES_CONFIG_DIR: join(project, 'config'),
-    };
-    try {
-      const render = exec(process.execPath, [cli, 'render', project, '--output', output, '--fps', String(fps),
-        '--workers', '1', '--low-memory-mode', '--no-browser-gpu', '--no-best-effort', '--no-wait',
-        '--refuse-outside-files', '--strict', '--sdr', '--frames-cache-dir', 'off',
-        '--quality', scale === 1 ? 'looks' : 'draft', ...(onProgress ? [] : ['--quiet'])], {
-        cwd: project, env, signal, maxBuffer: 4 * 1024 * 1024,
-      });
-      const lines = onProgress && render.child.stdout ? createInterface({ input: render.child.stdout }) : undefined;
-      lines?.on('line', (line) => {
-        const match = /^@hf-progress .*"pct":([0-9]{1,3})\}$/.exec(line);
-        if (match) onProgress?.(Math.min(100, Number(match[1])) / 100);
-      });
-      try { await render; } finally { lines?.close(); }
-    } catch {
-      if (signal.aborted) throw new Error('HyperFrames rendering was cancelled.');
-      throw new Error('HyperFrames could not render with the local sandboxed Chrome and FFmpeg.');
-    }
+    await runHyperFramesProject(project, browser, output, signal, scale === 1, onProgress);
     const { stdout } = await exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
       '-show_entries', 'stream=width,height,avg_frame_rate,nb_frames', '-of', 'json', output], { signal, timeout: 10_000 });
     const [video] = JSON.parse(stdout).streams;
@@ -106,5 +71,46 @@ export async function renderHyperFrames({ state, files, format, from, frames, ou
     }
   } finally {
     await rm(project, { recursive: true, force: true });
+  }
+}
+
+export async function runHyperFramesProject(project: string, browser: string, output: string, signal: AbortSignal, native: boolean,
+  onProgress?: (progress: number) => void) {
+  let cli: string;
+  try {
+    cli = join(dirname(resolve('hyperframes/package.json')), 'bin', 'hyperframes.mjs');
+    await access(cli, constants.R_OK);
+  } catch { throw new Error('HyperFrames CLI is unavailable. Restore the pinned project dependencies.'); }
+
+  // Only the local project, bundled runtime and staged media are visible to the composition.
+  // Do not propagate provider credentials or CLI settings from the parent process.
+  const env = {
+    PATH: '/usr/local/bin:/usr/bin:/bin',
+    LANG: 'C.UTF-8',
+    ELECTRON_RUN_AS_NODE: '1',
+    HYPERFRAMES_NO_TELEMETRY: '1',
+    DO_NOT_TRACK: '1',
+    HYPERFRAMES_CHROME_SANDBOX: '1',
+    HYPERFRAMES_BROWSER_PATH: browser,
+    PRODUCER_HEADLESS_SHELL_PATH: browser,
+    PRODUCER_RESTRICT_PAGE_NETWORK: '1',
+    HYPERFRAMES_CONFIG_DIR: join(project, 'config'),
+  };
+  try {
+    const render = exec(process.execPath, [cli, 'render', project, '--output', output, '--fps', String(fps),
+      '--workers', '1', '--low-memory-mode', '--no-browser-gpu', '--no-best-effort', '--no-wait',
+      '--refuse-outside-files', '--strict', '--sdr', '--frames-cache-dir', 'off',
+      '--quality', native ? 'looks' : 'draft', ...(onProgress ? [] : ['--quiet'])], {
+      cwd: project, env, signal, maxBuffer: 4 * 1024 * 1024,
+    });
+    const lines = onProgress && render.child.stdout ? createInterface({ input: render.child.stdout }) : undefined;
+    lines?.on('line', (line) => {
+      const match = /^@hf-progress .*"pct":([0-9]{1,3})\}$/.exec(line);
+      if (match) onProgress?.(Math.min(100, Number(match[1])) / 100);
+    });
+    try { await render; } finally { lines?.close(); }
+  } catch {
+    if (signal.aborted) throw new Error('HyperFrames rendering was cancelled.');
+    throw new Error('HyperFrames could not render with the local sandboxed Chrome and FFmpeg.');
   }
 }

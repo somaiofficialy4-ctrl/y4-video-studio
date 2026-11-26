@@ -1,3 +1,6 @@
+import { ThumbnailService } from './publishing/thumbnails.ts';
+import { PublishingService } from './publishing/packages.ts';
+import { registerPublishing } from './publishing/ipc.ts';
 import { ExportService } from './export/service.ts';
 import { registerExport } from './export/ipc.ts';
 import { productionContext } from './director/context.ts';
@@ -48,6 +51,8 @@ let voice: VoiceService | undefined;
 let media: MediaService | undefined;
 let design: DesignService | undefined;
 let exportsService: ExportService | undefined;
+let thumbnails: ThumbnailService | undefined;
+let publishing: PublishingService | undefined;
 let proofEngine: ProofEngine | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
@@ -105,6 +110,9 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   exportsService = new ExportService(db, design, director, join(__dirname, 'motion'));
   registerExport(exportsService, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
   exportsService.resume();
+  thumbnails = new ThumbnailService(db, design, media, exportsService, join(dataPath, 'thumbnails'), join(__dirname, 'motion'));
+  publishing = new PublishingService(db, design, media, exportsService, thumbnails, smoke ? undefined : ai);
+  registerPublishing(thumbnails, publishing, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
   const services = { voice, media, timeline, design, director };
   ai.setProductionSnapshot((project) => productionContext(db, services, project));
   registerDesign(design, handle, smokeDirectory ? async () => ({
@@ -150,6 +158,9 @@ async function launch(): Promise<void> {
         const response = mediaResponse(design.file(parts), request);
         if (parts[0] === 'font') response.headers.set('Access-Control-Allow-Origin', 'null');
         return response;
+      }
+      if (thumbnails && url.hostname === 'publication' && !url.search && !url.hash) {
+        return mediaResponse(thumbnails.file(url.pathname.slice(1).split('/')), request);
       }
       if (media) return previewResponse(media, request);
     } catch { /* File is unavailable. */ }
@@ -402,7 +413,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (exportShutdown) return;
   exportShutdown = true;
-  void exportsService.close().finally(() => {
+  void Promise.allSettled([exportsService.close(), thumbnails?.close(), publishing?.close()]).finally(() => {
     exportsService = undefined;
     app.quit();
   });

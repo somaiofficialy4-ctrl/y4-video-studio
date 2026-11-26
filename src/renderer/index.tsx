@@ -4,7 +4,7 @@ import { PreviewPage } from './preview.tsx';
 import { ExportCenter } from './export.tsx';
 import { TimelinePage } from './timeline.tsx';
 import { DesignPage } from './design.tsx';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { FormEvent } from 'react';
 import { categories, modes } from '../contracts.ts';
@@ -17,20 +17,24 @@ import { FlowPage } from './flow.tsx';
 import { MediaPage } from './media.tsx';
 import './studio.css';
 
+import type { Phase9Api } from '../publishing-contracts.ts';
+const ThumbnailPage = lazy(() => import('./thumbnail.tsx'));
+const PublishingPage = lazy(() => import('./publishing.tsx'));
+
 declare global {
-  interface Window { studio: StudioApi }
+  interface Window { studio: StudioApi; studioPhase9: Phase9Api }
 }
 
 const navigation = {
   Workspace: ['Dashboard', 'Create Video', 'Content Import', 'Projects'],
   Intelligence: ['AI Director', 'AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
-  Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center'],
+  Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio'],
   Studio: ['System Health', 'Settings'],
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
 const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
-  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Export Center']);
+  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -61,7 +65,7 @@ function App() {
     setMobileNav(false);
   }
 
-  function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import' | 'AI Director' | 'Trending Topics' | 'Video Preview' | 'Settings', projectId: string) {
+  function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import' | 'AI Director' | 'Trending Topics' | 'Video Preview' | 'Settings' | 'Thumbnail Studio' | 'Export Center' | 'Publishing Studio', projectId: string) {
     setProductionProject(projectId);
     go(next);
   }
@@ -191,6 +195,13 @@ function App() {
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
       {page === 'System Health' && <SystemHealth />}
+      {page === 'Thumbnail Studio' && <Suspense fallback={<p>Loading Thumbnail Studio…</p>}>
+        <ThumbnailPage projects={projects ?? []} initialProject={productionProject} openFlow={(id) => production('Google Flow Studio', id)} />
+      </Suspense>}
+      {page === 'Publishing Studio' && <Suspense fallback={<p>Loading Publishing Studio…</p>}>
+        <PublishingPage projects={projects ?? []} initialProject={productionProject}
+          openThumbnail={(id) => production('Thumbnail Studio', id)} openExport={(id) => production('Export Center', id)} />
+      </Suspense>}
       {page === 'Export Center' && <ExportCenter projects={projects ?? []} initialProject={productionProject} />}
       {!available.has(page) && <section className="card panel"><h2>Planned feature</h2>
         <p className="muted">{page} will become available in a later phase.</p></section>}
