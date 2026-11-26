@@ -233,7 +233,7 @@ export class PublishingService {
           'attribution.json': JSON.stringify({ scriptRevision: script.revision, citations: script.citations, sources,
             thumbnail: this.thumbs.provenance(project, metadata.thumbnail!) }, null, 2),
           'validation.json': JSON.stringify({ checkedAt: new Date().toISOString(), platform: platformPresets[platform].label,
-            format, fps: 30, frames: 1800, seconds: 60, video: 'H.264', audio: 'AAC', verifiedBy: 'FFprobe',
+            format, fps: 30, frames: 1800, seconds: 60, video: 'H.264', pixelFormat: 'yuv420p', audio: 'AAC', fastStart: true, verifiedBy: 'FFprobe',
             width: format === 'landscape' ? 1920 : 1080, height: format === 'landscape' ? 1080 : 1920 }, null, 2),
         };
         for (const [name, body] of Object.entries(textFiles)) await writeFile(join(destination, name), body + '\n', { flag: 'wx' });

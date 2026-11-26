@@ -394,7 +394,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     console.log(`Catalog gallery mounted at most 12 cards per page · ${sample.pages} pages · ${sample.cards} designs · ${sample.milliseconds} ms`);
   }
   console.log('Phase 7A verified Storyboard import, four timing tracks, proxy seeking, persistent edits, undo/redo and Design Studio reapproval');
-  if (process.env.Y4_VERIFY_DIRECTOR === '1') {
+  const engineCase = process.argv.find((arg) => arg.startsWith('--y4-engine-case='))?.split('=')[1];
+  if (process.env.Y4_VERIFY_DIRECTOR === '1' || engineCase) {
     const project = motionProject.id;
     const results = await window.webContents.executeJavaScript(`
       (async () => {
@@ -566,7 +567,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       }
 
     }
-    if (process.env.Y4_VERIFY_ENGINE_MATRIX === '1') {
+    if (process.env.Y4_VERIFY_ENGINE_MATRIX === '1' || engineCase) {
+      if (engineCase && !/^(remotion|hyperframes)-(landscape|portrait)$/.test(engineCase)) throw new Error('Unknown native engine test case.');
       const current = design.state(project);
       const approved = design.approve(project, current.revision);
       const inputs = design.productionReviewInputs(project, approved.revision);
@@ -575,6 +577,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         const state = { ...inputs.state, settings: { ...inputs.state.settings, template },
           manifest: { ...inputs.state.manifest, scenes: inputs.state.manifest.scenes.map((scene) => ({ ...scene, template: undefined })) } };
         for (const format of ['landscape', 'portrait'] as const) {
+          if (engineCase && engineCase !== `${engine.toLowerCase()}-${format}`) continue;
           const outputLocation = join(directory, `native-${engine}-${format}.mp4`);
           const job = makeCancelSignal();
           const timeout = setTimeout(job.cancel, 45 * 60_000);

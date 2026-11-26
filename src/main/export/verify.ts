@@ -82,6 +82,9 @@ export async function verifyMaster(path: string, orientation: Format, signal: Ab
   }
   const metadata = JSON.parse(output);
   checkMaster(metadata, orientation, narrationSeconds);
+  if (!metadata.streams.some((stream: Stream) => stream.codec_type === 'video' && stream.pix_fmt === 'yuv420p')) {
+    throw new Error(`The ${orientation} master failed the limited-range yuv420p compatibility check.`);
+  }
   // Audio frame records omit dimensions but have a media type in ffprobe's frame list.
   checkPresentation(metadata.frames.filter((frame: { media_type: string }) => frame.media_type === 'video'), orientation);
   if (!await fastStart(path)) throw new Error(`The ${orientation} master is missing its fast-start MP4 index.`);

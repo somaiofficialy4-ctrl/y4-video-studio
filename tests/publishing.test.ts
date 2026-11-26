@@ -32,7 +32,7 @@ test('Thumbnail catalog contains 300 distinct authored layout variants evenly sp
     const { layout, size } = thumbnailLayout(spec);
     const [left, top, right, bottom] = platformPresets[platform].safe;
     assert.deepEqual(size, thumbnailSize[spec.format]);
-    assert.ok(layout.safe.x >= left && layout.safe.y >= top);
+    assert.ok(layout.safe.x >= left && layout.safe.y >= top + 8);
     assert.ok(layout.safe.x + layout.safe.w <= 100 - right && layout.safe.y + layout.safe.h <= 100 - bottom);
   }
   assert.throws(() => thumbSpec({ template: 'prototype', platform: 'youtube', format: 'landscape' }), /registered thumbnail/);

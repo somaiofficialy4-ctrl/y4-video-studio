@@ -15,10 +15,11 @@ export function thumbnailLayout(spec: ThumbnailSpec) {
   const [image, title, graphic] = design[spec.format];
   const [left, top, right, bottom] = platformPresets[spec.platform].safe;
   const x = Math.min(Math.max(left, title[0]), 100 - right - 12);
-  const y = Math.min(Math.max(top, title[1]), 100 - bottom - 12);
+  const titleTop = top + 8;
+  const y = Math.min(Math.max(titleTop, title[1]), 100 - bottom - 12);
   const height = Math.min(Math.max(title[3], 20), 100 - y - bottom);
-  const movedY = spec.typography.position === 'top' ? top : spec.typography.position === 'bottom' ? 100 - bottom - height :
-    spec.typography.position === 'center' ? Math.max(top, (100 - height) / 2) : y;
+  const movedY = spec.typography.position === 'top' ? titleTop : spec.typography.position === 'bottom' ? 100 - bottom - height :
+    spec.typography.position === 'center' ? Math.max(titleTop, (100 - height) / 2) : y;
   const layout = titleLayout({ settings: spec.typography, title: spec.headline, label: '', category: design.category,
     box: { x, y: movedY, w: Math.min(Math.max(18, title[2]), 100 - right - x), h: height },
     ...size, motion: 0, scale: 1 });
@@ -42,8 +43,11 @@ export function ThumbnailArt({ spec, image, logo, fontRoot = './typography-fonts
     <div style={{ ...box(imageBox), overflow: 'hidden', background: 'linear-gradient(130deg,#e0f2fe,#38bdf8)',
       border: '3px solid #a8c4d3', borderRadius: radii[design.frame], boxSizing: 'border-box',
       boxShadow: design.frame === 'flat' ? undefined : '0 12px 24px #15314830' }}>
-      {image && <img alt="" src={image} style={{ width: '100%', height: '100%', objectFit: spec.framing,
-        objectPosition: `${spec.x}% ${spec.y}%`, transformOrigin: `${spec.x}% ${spec.y}%`, transform: `scale(${spec.zoom / 100})` }} />}
+      {image ? <img alt="" src={image} style={{ width: '100%', height: '100%', objectFit: spec.framing,
+        objectPosition: `${spec.x}% ${spec.y}%`, transformOrigin: `${spec.x}% ${spec.y}%`, transform: `scale(${spec.zoom / 100})` }} /> :
+        <div aria-hidden="true" style={{ position: 'absolute', inset: '15%', overflow: 'hidden' }}>
+          {editorialGraphic(design, 1, 3, '#227aa3', '#f4fbff').map((style, i) => <div key={i} style={style} />)}
+        </div>}
     </div>
     <div style={layout.surface}>
       <div style={{ ...layout.typography, whiteSpace: 'pre' }}>
