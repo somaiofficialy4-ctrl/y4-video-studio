@@ -1,6 +1,6 @@
 import { describeProjectStatus, projectStatusLanguage, unavailableStatus, type ProductionSnapshot } from './director/status.ts';
 import { geminiTtsModel, type GeminiVoice } from '../voice-contracts.ts';
-import { requestGeminiSpeech, SpeechFailure } from './voice/gemini.ts';
+import { requestGeminiSpeech, SpeechFailure, speechTimeoutMs } from './voice/gemini.ts';
 import { createHash } from 'node:crypto';
 import type { AiConfig, ChatSnapshot, GeminiStatus } from '../ai-contracts.ts';
 import { AiData, utcStart } from './ai-data.ts';
@@ -366,16 +366,20 @@ export class AiService {
     const controller = new AbortController();
     this.checking = true;
     this.speechController = controller;
+    const limit = sample ? speechTimeoutMs.sample : speechTimeoutMs.narration;
+    const deadline = AbortSignal.timeout(limit);
+    const requestSignal = AbortSignal.any([signal, controller.signal, deadline]);
     try {
-      const result = await requestGeminiSpeech(key, voice, text, style,
-        AbortSignal.any([signal, controller.signal, AbortSignal.timeout(80_000)]));
-      signal.throwIfAborted();
+      const result = await requestGeminiSpeech(key, voice, text, style, requestSignal);
+      requestSignal.throwIfAborted();
       if (this.closed) throw new Error('Application closed.');
       this.data.finishUsage(usage, 'success', null, result.metrics);
       return result.wav;
     } catch (error) {
       const stopped = signal.aborted || controller.signal.aborted;
-      const failure = error instanceof SpeechFailure ? error : stopped ? providerFailure(error) : this.failure(error);
+      const failure = deadline.aborted && !stopped
+        ? { code: 'TIMEOUT', message: `Gemini speech did not finish within ${limit / 1000} seconds. Check Gemini usage before retrying.` }
+        : error instanceof SpeechFailure ? error : stopped ? providerFailure(error) : this.failure(error);
       if (!this.closed) {
         if (!stopped && error && typeof error === 'object' && 'retryMs' in error &&
             typeof error.retryMs === 'number' && error.retryMs > 0 &&
@@ -383,8 +387,10 @@ export class AiService {
           this.data.block(this.now() + error.retryMs);
         }
         const message = stopped ? 'Speech request cancelled.' :
-          failure.code === 'MODEL_NOT_FOUND' ? 'The Somali-capable Gemini TTS model is unavailable for this project. Check Google AI Studio.' : failure.message;
-        this.data.finishUsage(usage, stopped ? 'stopped' : 'failed', message, undefined, stopped ? 'CANCELLED' : failure.code);
+          failure.code === 'MODEL_NOT_FOUND' ? `${geminiTtsModel} is unavailable for this project. Check model access in Google AI Studio.` :
+          failure.code === 'BAD_REQUEST' ? 'Gemini rejected the speech request (HTTP 400). Check the selected voice settings and speech instructions.' :
+          failure.message;
+        this.data.finishUsage(usage, stopped ? 'stopped' : 'failed', message, undefined, stopped ? 'CANCELLED' : this.failureDiagnostic(failure));
         throw new Error(message);
       }
       throw new Error('Application closed.');

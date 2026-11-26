@@ -105,7 +105,7 @@ test('Gemini speech shares the free-tier gate, tracks calls, pauses on 429, and 
   const usage = f.ai.data.usage(f.now());
   assert.equal(usage.ttsRequests, 2);
   assert.equal(usage.history[0].kind, 'tts-test');
-  assert.equal(usage.history[0].diagnostic, 'RATE_LIMIT');
+  assert.equal(usage.history[0].diagnostic, 'RATE_LIMIT · HTTP 429');
   assert.equal(usage.history[1].output, 150);
   assert.equal(JSON.stringify(usage).includes(key), false);
 });
@@ -202,4 +202,79 @@ test('A test rendition outside the short duration window cannot establish a Gemi
   await assert.rejects(voice.sample(f.project, 'gemini', defaultGeminiVoice), /expected 1–25 seconds/);
   assert.deepEqual(voice.state(f.project).samples, []);
   assert.equal(voice.state(f.project).preferredGemini, null);
+});
+
+test('Speech transport and HTTP errors are actionable, bounded and sanitized', async (t) => {
+  const networkError = (code: string) => new TypeError(key, { cause: new Error(key, {
+    cause: Object.assign(new Error(key), { code }),
+  }) });
+  const cases: [string, RegExp, () => Response][] = [
+    ['DNS', /resolve.*hostname/, () => { throw networkError('ENOTFOUND'); }],
+    ['TLS', /trusted TLS/, () => { throw networkError('CERT_HAS_EXPIRED'); }],
+    ['CONNECT_TIMEOUT', /connection.*timed out/, () => { throw networkError('UND_ERR_CONNECT_TIMEOUT'); }],
+    ['TRANSPORT_TIMEOUT', /network timed out/, () => { throw networkError('UND_ERR_HEADERS_TIMEOUT'); }],
+    ['CONNECTION_CLOSED', /connection closed/, () => { throw networkError('ECONNRESET'); }],
+    ['RESPONSE_TIMEOUT', /download timed out/, () =>
+      new Response(new ReadableStream({ start(controller) { controller.error(networkError('UND_ERR_BODY_TIMEOUT')); } }))],
+    ['RESPONSE_INTERRUPTED', /download was interrupted/, () =>
+      new Response(new ReadableStream({ start(controller) { controller.error(networkError('UND_ERR_SOCKET')); } }))],
+    ['PROVIDER_RESPONSE', /unreadable speech response/, () => new Response(key)],
+    ['NO_AUDIO', /no narration audio/, () => Response.json({ status: 'completed', steps: [] })],
+    ['INVALID_AUDIO', /invalid or incomplete WAV/, () => Response.json(fixtureResponse(Buffer.from(key)))],
+    ['BAD_REQUEST · HTTP 400', /speech request \(HTTP 400\)/, () => Response.json({ error: { message: key } }, { status: 400 })],
+    ['QUOTA · HTTP 429', /quota exhaustion/, () => Response.json({ error: { message: key, details: [
+      { violations: [{ quotaId: 'GenerateRequestsPerDayPerProject' }] },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '1000s' },
+    ] } }, { status: 429 })],
+    ['UPSTREAM_HTTP · HTTP 503', /upstream error \(HTTP 503\)/, () => Response.json({ error: { message: key } }, { status: 503 })],
+  ];
+  for (const [diagnostic, message, respond] of cases) {
+    await t.test(diagnostic, async (t) => {
+      const f = setup();
+      t.after(() => { f.db.close(); rmSync(f.folder, { force: true, recursive: true }); });
+      f.ai.configure(flags);
+      const fetchMock = t.mock.method(globalThis, 'fetch', async () => respond());
+      const call = () => f.ai.synthesizeSpeech('Charon', 'Ma ogtahay?', 'Natural Somali', false, new AbortController().signal);
+      await assert.rejects(call(), message);
+      if (diagnostic.startsWith('QUOTA')) {
+        f.advance(15 * 60_000 + 1);
+        await assert.rejects(call(), /paused/);
+      }
+      assert.equal(fetchMock.mock.callCount(), 1);
+      const usage = f.ai.data.usage(f.now());
+      assert.equal(usage.history[0].diagnostic, diagnostic);
+      assert.equal(JSON.stringify(usage).includes(key), false);
+    });
+  }
+});
+
+test('Full speech has a longer deadline, rejects concurrent generation and records cancellation separately', async (t) => {
+  const f = setup();
+  t.after(() => { f.db.close(); rmSync(f.folder, { force: true, recursive: true }); });
+  f.ai.configure(flags);
+  let deadline = new AbortController();
+  const timeouts: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { timeouts.push(ms); return deadline.signal; });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      options.signal!.addEventListener('abort', () => reject(new TypeError(key)), { once: true });
+    }));
+  const start = (sample: boolean, controller: AbortController) =>
+    f.ai.synthesizeSpeech('Charon', 'Ma ogtahay?', 'Natural Somali', sample, controller.signal);
+  const narration = start(false, new AbortController());
+  await assert.rejects(start(false, new AbortController()), /another|wait|progress|finish|running/i);
+  deadline.abort();
+  await assert.rejects(narration, /within 180 seconds/);
+  deadline = new AbortController();
+  const user = new AbortController();
+  const sample = start(true, user);
+  user.abort();
+  await assert.rejects(sample, /cancelled/);
+  assert.deepEqual(timeouts, [180_000, 80_000]);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  const usage = f.ai.data.usage(f.now());
+  assert.deepEqual(usage.history.map(({ status, diagnostic }) => [status, diagnostic]), [
+    ['stopped', 'CANCELLED'], ['failed', 'TIMEOUT'],
+  ]);
+  assert.equal(JSON.stringify(usage).includes(key), false);
 });

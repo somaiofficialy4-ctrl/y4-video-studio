@@ -78,6 +78,8 @@ Y4 uses the Gemini Developer API’s unary Interactions endpoint with `gemini-3.
 
 Only the verbatim narration and delivery guidance go to Gemini. Requests use `store=false`; Google’s free-tier data-use terms still apply. Pronunciation instructions go in speech metadata, where they guide delivery without changing the written script. Cached audio and take metadata stay in the local SQLite and audio stores. **Generate Voiceover** reuses matching audio when available. **Regenerate Voiceover · 1 request** explicitly requests a new rendition. Failed Gemini requests leave approved takes intact and offer Muuse as a manual choice. [Google data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention)
 
+**Test connection** checks access to the Google model catalog. Speech synthesis has a separate request deadline of 80 seconds for an audition and 180 seconds for a full take. Voice Studio reports DNS, TLS, connection and download failures, request deadlines, provider HTTP errors and invalid audio separately. **API Usage** records the sanitized diagnostic. After an interrupted request, check Gemini usage before retrying because the provider may already have processed it.
+
 ### Manual Gemini TTS verification
 
 ```sh
