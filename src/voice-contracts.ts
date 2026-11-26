@@ -19,7 +19,12 @@ export const minimumRate = -10;
 export const maximumRate = 10;
 export type AudioFormat = 'wav' | 'mp3';
 export interface Pronunciation { term: string; spoken: string }
+export const minimumTempo = 0.75;
+export const maximumTempo = 1.25;
+export interface VoiceAdjustment { original: string; originalDuration: number; speed: number; target: number | null }
+export interface TempoRequest { project: string; id: string; mode: 'target' | 'speed'; value: number }
 export interface VoiceVersion {
+  adjustment?: VoiceAdjustment;
   id: string;
   scriptRevision: number;
   created: number;
@@ -54,18 +59,19 @@ export interface VoiceApi {
   savePronunciation(input: Pronunciation): Promise<Pronunciation[]>;
   removePronunciation(term: string): Promise<Pronunciation[]>;
   rate(input: { project: string; rate: number }): Promise<VoiceState>;
+  adjust(input: TempoRequest): Promise<VoiceVersion>;
   generate(input: VoiceGeneration): Promise<VoiceVersion>;
   sample(input: { project: string; provider: VoiceProvider; settings?: GeminiVoiceSettings; fresh?: boolean }): Promise<VoiceSample>;
   sampleAudio(input: { project: string; id: string }): Promise<Uint8Array>;
   reviewSample(input: { project: string; id: string; approve: boolean }): Promise<VoiceState>;
   cancel(project: string): Promise<void>;
-  review(input: { project: string; id: string; decision: 'approved' | 'rejected' }): Promise<VoiceVersion>;
+  review(input: { project: string; id: string; decision: 'approved' | 'rejected'; listened?: boolean }): Promise<VoiceVersion>;
   audio(input: { project: string; id: string }): Promise<Uint8Array>;
   saveAudio(input: { project: string; id: string; format: AudioFormat }): Promise<boolean>;
 }
 export const voiceChannels = {
   state: 'voice:state', check: 'voice:check', dictionary: 'voice:dictionary',
   savePronunciation: 'voice:pronunciation-save', removePronunciation: 'voice:pronunciation-remove',
-  rate: 'voice:rate', generate: 'voice:generate', sample: 'voice:sample', sampleAudio: 'voice:sample-audio', reviewSample: 'voice:sample-review', cancel: 'voice:cancel', review: 'voice:review',
+  rate: 'voice:rate', adjust: 'voice:adjust', generate: 'voice:generate', sample: 'voice:sample', sampleAudio: 'voice:sample-audio', reviewSample: 'voice:sample-review', cancel: 'voice:cancel', review: 'voice:review',
   audio: 'voice:audio', saveAudio: 'voice:save-audio',
 } as const satisfies Record<keyof VoiceApi, string>;

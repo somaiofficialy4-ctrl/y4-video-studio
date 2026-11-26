@@ -25,6 +25,13 @@ export function registerVoice(service: VoiceService, handle: (channel: string, a
     if (typeof input.rate !== 'number') throw new Error('Choose a numeric speaking rate.');
     return service.setRate(projectId(input.project), input.rate);
   });
+  handle(voiceChannels.adjust, (value) => {
+    const input = record(value);
+    if ((input.mode !== 'target' && input.mode !== 'speed') || typeof input.value !== 'number') {
+      throw new Error('Enter a target duration or speed multiplier.');
+    }
+    return service.adjust({ project: projectId(input.project), id: projectId(input.id), mode: input.mode, value: input.value });
+  });
   handle(voiceChannels.generate, (value) => {
     const input = record(value);
     if (typeof input.forceReview !== 'boolean') throw new Error('Choose whether to start a new voiceover review.');
@@ -59,7 +66,7 @@ export function registerVoice(service: VoiceService, handle: (channel: string, a
   handle(voiceChannels.review, (value) => {
     const input = record(value);
     if (input.decision !== 'approved' && input.decision !== 'rejected') throw new Error('Choose a voiceover review decision.');
-    return service.review(projectId(input.project), projectId(input.id), input.decision);
+    return service.review(projectId(input.project), projectId(input.id), input.decision, input.listened === true);
   });
   handle(voiceChannels.audio, (value) => {
     const input = record(value);

@@ -1,8 +1,8 @@
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import { defaultGeminiVoice, geminiTtsModel, geminiVoices, maximumRate, minimumRate, narrationLimit, narrationTarget, voiceTestText } from '../voice-contracts.ts';
-import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceApi, VoiceCheck, VoiceProvider, VoiceState } from '../voice-contracts.ts';
+import { defaultGeminiVoice, geminiTtsModel, geminiVoices, maximumRate, minimumRate, maximumTempo, minimumTempo, narrationLimit, narrationTarget, voiceTestText } from '../voice-contracts.ts';
+import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceApi, VoiceCheck, VoiceProvider, VoiceState, VoiceVersion } from '../voice-contracts.ts';
 
 declare global { interface Window { studioVoice: VoiceApi } }
 const api = window.studioVoice;
@@ -45,6 +45,8 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   const [project, setProject] = useState(initialProject || projects[0]?.id || '');
   const [state, setState] = useState<VoiceState | null>(null);
   const [selected, setSelected] = useState('');
+  const [listened, setListened] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
   const [comparison, setComparison] = useState('');
   const [provider, setProvider] = useState<VoiceProvider>('edge');
   const [gemini, setGemini] = useState<GeminiVoiceSettings>(defaultGeminiVoice);
@@ -119,7 +121,8 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   const busy = working || running || !!state?.busy;
   const busyReason = busy ? 'Wait for the current Voice Studio operation.' : null;
   const reviewReason = busyReason ?? (take?.outdated ? 'This take belongs to a different script revision. Select a take for the current script.' : null);
-  const acceptReason = reviewReason ?? (take?.status === 'approved'
+  const acceptReason = reviewReason ?? (take?.adjustment && take.status !== 'approved' && listened !== take.id
+    ? 'Confirm that you listened to the adjusted narration.' : null) ?? (take?.status === 'approved'
     ? state?.draftPreview ? 'This take is already in use for Draft Preview. You can import its planned scenes in Timeline Editor.'
       : 'This take is already approved for the current script.'
     : null);
@@ -162,9 +165,31 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   function review(decision: 'approved' | 'rejected') {
     if (!take) return;
     void run(async () => {
-      await api.review({ project, id: take.id, decision });
+      await api.review({ project, id: take.id, decision, listened: listened === take.id });
       setState(await api.state(project));
       setNotice(decision === 'approved' ? state?.draftPreview ? 'Voiceover accepted for draft preview.' : 'Voiceover approved.' : 'Voiceover rejected.');
+    });
+  }
+
+  function applyTempo(mode: 'target' | 'speed', value: number) {
+    if (!take) return;
+    setAdjusting(true);
+    void run(async () => {
+      const result = await api.adjust({ project, id: take.id, mode, value });
+      setState(await api.state(project));
+      choose(result.id);
+      setListened('');
+      setNotice(result.status === 'approved' ? 'The matching adjusted take is already approved.' : 'Adjusted audio saved. Listen and approve it before use.');
+    }).finally(() => setAdjusting(false));
+  }
+
+  function restoreOriginal(id: string) {
+    void run(async () => {
+      await api.review({ project, id, decision: 'approved' });
+      setState(await api.state(project));
+      choose(id);
+      setListened('');
+      setNotice('The original take is active again.');
     });
   }
 
@@ -259,10 +284,10 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
         </div>
         <p className="muted">Target about 58 seconds. Matching narration and settings reuse local audio when you choose Generate.</p>
       </div>}
-      {(running || state?.busy) && <div className="actions"><p className="muted" role="status">Generating and measuring audio…</p>
+      {(adjusting || running || state?.busy) && <div className="actions"><p className="muted" role="status">{adjusting ? 'Adjusting and measuring audio locally…' : 'Processing audio…'}</p>
         <button className="secondary" onClick={() => {
           void api.cancel(project).catch((failure: unknown) => setError(errorText(failure)));
-        }}>Cancel synthesis</button></div>}
+        }}>{adjusting ? 'Cancel adjustment' : 'Cancel synthesis'}</button></div>}
       {error && <><p role="alert" className="error">{error}</p>{provider === 'gemini' &&
         <button className="secondary" disabled={busy} onClick={() => {
           setProvider('edge'); setConfirmed(false); setNotice('Edge TTS selected. Generate Voiceover when ready.');
@@ -285,6 +310,10 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
       onPlay={(event) => soloPlayback(event.currentTarget)}
           onError={() => setPlaybackError('This audio file could not be played.')} />}
         {playbackError && <p className="error" role="alert">{playbackError}</p>}
+        {take.adjustment && take.status !== 'approved' && !take.outdated && <label>
+          <input type="checkbox" checked={listened === take.id} disabled={busy} onChange={(event) => setListened(event.target.checked ? take.id : '')} />
+          I listened to the adjusted narration and checked its delivery.
+        </label>}
         <div className="actions">
           <button className="primary" disabled={!!acceptReason} aria-describedby={acceptReason ? "voice-accept-reason" : undefined}
             onClick={() => review('approved')}>{state.draftPreview ? 'Use Voiceover in Draft Preview' : 'Approve Voiceover'}</button>
@@ -301,6 +330,8 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
       </select></label>}
       {comparison && comparison !== selected && <Listen key={comparison} id={comparison} project={project} label="Comparison narration" />}
     </section>}
+    {take && <DurationControls key={take.id} project={project} take={take}
+      disabled={busy || take.outdated || !!state?.draftPreview} apply={applyTempo} restore={restoreOriginal} />}
     <section className="card panel form">
       <h2>Pronunciation dictionary</h2>
       <p className="muted">These substitutions apply to Edge TTS. Set Gemini pronunciation guidance above and listen to verify it.</p>
@@ -328,4 +359,48 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
       </div>)}
     </section>
   </div>;
+}
+
+function DurationControls({ project, take, disabled, apply, restore }: {
+  project: string; take: VoiceVersion; disabled: boolean;
+  apply: (mode: 'target' | 'speed', value: number) => void; restore: (id: string) => void;
+}) {
+  const adjustment = take.adjustment;
+  const original = adjustment?.originalDuration ?? take.duration;
+  const [target, setTarget] = useState(String(narrationTarget));
+  const [speed, setSpeed] = useState(String(adjustment?.speed.toFixed(3) ?? '1'));
+  const [compare, setCompare] = useState(false);
+  const allowed = (value: number) => Number.isFinite(value) && value >= minimumTempo && value <= maximumTempo;
+  const targetRatio = original / Number(target);
+  const fitRatio = original / narrationTarget;
+  const eligible = !take.outdated && take.duration >= narrationTarget && take.duration <= narrationLimit;
+  return <section className="card panel">
+    <h2>Audio Duration &amp; Speed Control</h2>
+    <p>Original {original.toFixed(2)} s · Adjusted {adjustment ? `${take.duration.toFixed(2)} s` : '—'} · Speed {adjustment ? adjustment.speed.toFixed(3) : '1.000'}×</p>
+    <p>{eligible ? take.status === 'approved' ? 'Approved and within the 58–60 second production window.'
+      : 'Within the 58–60 second window. Listening review and approval are required.' : 'This take is outside the production window or belongs to an outdated script.'}</p>
+    <p className="muted">Local FFmpeg processing uses the original recording. Changes above 10% can sound less natural.</p>
+    {adjustment && Math.abs(adjustment.speed - 1) > .1 && <p role="status">Listen for unnatural pacing before approving this adjustment.</p>}
+    <div className="actions">
+      <button disabled={disabled || !allowed(fitRatio)} onClick={() => apply('target', narrationTarget)}>Fit to 58 seconds</button>
+      <label>Target duration (seconds)<input type="number" min="1" max="240" step="0.01" value={target}
+        disabled={disabled} onChange={(event) => setTarget(event.target.value)} /></label>
+      <button className="secondary" disabled={disabled || !allowed(targetRatio) || Number(target) < 1 || Number(target) > 240}
+        onClick={() => apply('target', Number(target))}>Apply target</button>
+      <label>Speed multiplier<input type="number" min={minimumTempo} max={maximumTempo} step="0.001" value={speed}
+        disabled={disabled} onChange={(event) => setSpeed(event.target.value)} /></label>
+      <button className="secondary" disabled={disabled || !allowed(Number(speed))}
+        onClick={() => apply('speed', Number(speed))}>Apply speed</button>
+    </div>
+    {adjustment && <div className="voice-actions">
+      <div className="actions">
+        <button className="secondary" aria-expanded={compare} onClick={() => setCompare((shown) => !shown)}>Compare Original &amp; Adjusted</button>
+        <button className="secondary" disabled={disabled} onClick={() => restore(adjustment.original)}>Restore Original</button>
+      </div>
+      {compare && <>
+        <Listen project={project} id={adjustment.original} label="Original narration" />
+        <Listen project={project} id={take.id} label="Adjusted narration" />
+      </>}
+    </div>}
+  </section>;
 }

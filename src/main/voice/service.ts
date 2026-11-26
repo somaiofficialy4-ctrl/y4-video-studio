@@ -10,16 +10,18 @@ import type { StudioDatabase } from '../database.ts';
 import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
 import { geminiTtsModel, muuse, voiceTestText } from '../../voice-contracts.ts';
-import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceGeneration, VoiceProvider, VoiceSample, VoiceState, VoiceVersion } from '../../voice-contracts.ts';
+import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceGeneration, VoiceProvider, VoiceSample, VoiceState, VoiceVersion, VoiceAdjustment, TempoRequest } from '../../voice-contracts.ts';
 import { applyPronunciation, pronunciationEntry, pronunciationTerm, spokenNarration } from './pronunciation.ts';
-import type { VoiceAudio } from './audio.ts';
+import { adjustTempo, type VoiceAudio } from './audio.ts';
 
 type Asset = Pick<VoiceVersion, 'duration' | 'voice' | 'provider' | 'model'> & { asset: string };
-type VersionRow = Asset & Omit<VoiceVersion, 'outdated'>;
+type VersionRow = Asset & Omit<VoiceVersion, 'outdated' | 'adjustment'> & Partial<VoiceAdjustment>;
 type SampleRow = Omit<VoiceSample, 'settings'> & { settings: string | null };
 type VoiceSpec = { text: string; rate: number; settings: GeminiVoiceSettings | null; sample: boolean };
 type GeminiSpeech = Pick<import('../ai-service.ts').AiService, 'synthesizeSpeech' | 'noteSpeechCache'>;
 const assetColumns = 'a.asset,a.duration,a.provider,a.model,a.voice';
+const versionColumns = `v.id,v.scriptRevision,v.rate,v.status,v.created,${assetColumns},j.original,j.originalDuration,j.speed,j.target`;
+const versionSource = 'voice_versions v JOIN voice_assets a ON a.asset=v.asset LEFT JOIN voice_adjustments j ON j.take=v.id';
 const hashInput = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const audioLimit = 24 * 1024 * 1024;
 
@@ -247,8 +249,61 @@ export class VoiceService {
     }
   }
 
-  review(project: string, id: string, decision: 'approved' | 'rejected'): VoiceVersion {
+  async adjust({ project, id, mode, value }: TempoRequest): Promise<VoiceVersion> {
+    if (this.job) throw new Error('Wait for the current Voice Studio operation.');
+    if (!Number.isFinite(value) || value <= 0) throw new Error('Enter a valid target duration or speed multiplier.');
+    const selected = this.row(project, id);
+    const original = selected.original ? this.row(project, selected.original) : selected;
+    const revision = original.scriptRevision;
+    const checkScript = () => {
+      if (approvedVersion(this.db, project)?.revision !== revision) {
+        throw new Error('Choose an original take for the current approved script.');
+      }
+    };
+    checkScript();
+    const source = this.validateFile(original.asset, 'wav');
+    const hash = hashInput(['voice-tempo-v1', original.id, mode, value]);
+    const cached = this.db.db.prepare(`SELECT ${versionColumns} FROM ${versionSource}
+      WHERE v.project=? AND a.hash=?`).get(project, hash) as VersionRow | undefined;
+    if (cached && this.fileIsAvailable(cached.asset)) return this.version(cached, revision);
+
+    const staging = mkdtempSync(join(this.folder, '.work-'));
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.job = { project, controller };
+    let published: string | undefined;
+    try {
+      const wav = join(staging, 'voice.wav');
+      const mp3 = join(staging, 'voice.mp3');
+      const measured = await adjustTempo(source, wav, mp3, { mode, value }, signal);
+      signal.throwIfAborted();
+      checkScript();
+      this.assertAudioFile(wav);
+      this.assertAudioFile(mp3);
+      const asset = randomUUID();
+      const destination = join(this.folder, asset);
+      renameSync(staging, destination);
+      published = destination;
+      return this.transaction(() => {
+        if (cached) this.db.db.prepare('UPDATE voice_assets SET hash=? WHERE asset=?').run('replaced-' + cached.asset, cached.asset);
+        this.db.db.prepare('INSERT INTO voice_assets(project,hash,asset,duration,provider,model,voice) VALUES (?,?,?,?,?,?,?)')
+          .run(project, hash, asset, measured.duration, original.provider, original.model, original.voice);
+        const adjustment = { original: original.id, originalDuration: measured.originalDuration, speed: measured.speed, target: measured.target };
+        return this.addVersion(project, revision, { ...original, asset, duration: measured.duration }, original.rate, adjustment);
+      });
+    } catch (error) {
+      if (published) rmSync(published, { force: true, recursive: true });
+      if (signal.aborted) throw new Error('Audio adjustment cancelled. No new take was saved.');
+      throw error;
+    } finally {
+      this.job = undefined;
+      rmSync(staging, { force: true, recursive: true });
+    }
+  }
+
+  review(project: string, id: string, decision: 'approved' | 'rejected', listened = false): VoiceVersion {
     const row = this.row(project, id);
+    if (row.original && decision === 'approved' && !listened) throw new Error('Listen to the adjusted take and confirm your review before approving it.');
     const draft = draftPreviewVersion(this.db, project);
     const revision = (draft ?? approvedVersion(this.db, project))?.revision;
     if (row.scriptRevision !== revision) throw new Error('This take belongs to an outdated script.');
@@ -259,7 +314,7 @@ export class VoiceService {
         .run(project, draft ? 1 : 0, revision);
       this.db.db.prepare(`UPDATE voice_versions SET status=?,
         calibrationApprovedAt=CASE WHEN ?='approved' THEN ? ELSE calibrationApprovedAt END WHERE project=? AND id=?`)
-        .run(decision, draft ? null : decision, Date.now(), project, id);
+        .run(decision, draft || row.original ? null : decision, Date.now(), project, id);
       return this.version({ ...row, status: decision }, revision);
     });
   }
@@ -289,26 +344,31 @@ export class VoiceService {
     return this.validateFile(row.asset, 'wav');
   }
 
-  private addVersion(project: string, scriptRevision: number, file: Asset, rate: number): VoiceVersion {
-    const row: VersionRow = { ...file, id: randomUUID(), scriptRevision, rate, status: 'preview', created: Date.now() };
+  private addVersion(project: string, scriptRevision: number, file: Asset, rate: number, adjustment?: VoiceAdjustment): VoiceVersion {
+    const row: VersionRow = { ...file, ...adjustment, id: randomUUID(), scriptRevision, rate, status: 'preview', created: Date.now() };
     this.db.db.prepare('INSERT INTO voice_versions(id,project,scriptRevision,asset,rate,status,created) VALUES (?,?,?,?,?,?,?)')
       .run(row.id, project, scriptRevision, file.asset, rate, row.status, row.created);
+    if (adjustment) this.db.db.prepare('INSERT INTO voice_adjustments VALUES (?,?,?,?,?)')
+      .run(row.id, adjustment.original, adjustment.originalDuration, adjustment.speed, adjustment.target);
     return this.version(row, scriptRevision);
   }
   private rows(project: string): VersionRow[] {
-    return this.db.db.prepare(`SELECT v.id,v.scriptRevision,v.rate,v.status,v.created,${assetColumns}
-      FROM voice_versions v JOIN voice_assets a ON a.asset=v.asset WHERE v.project=? ORDER BY v.created DESC,v.rowid DESC LIMIT 50`)
-      .all(project) as unknown as VersionRow[];
+    return this.db.db.prepare(`SELECT ${versionColumns}
+      FROM ${versionSource} WHERE v.project=? AND (v.status='approved' OR v.rowid IN (
+        SELECT rowid FROM voice_versions WHERE project=? ORDER BY created DESC,rowid DESC LIMIT 50))
+      ORDER BY v.created DESC,v.rowid DESC`)
+      .all(project, project) as unknown as VersionRow[];
   }
   private row(project: string, id: string): VersionRow {
-    const row = this.db.db.prepare(`SELECT v.id,v.scriptRevision,v.rate,v.status,v.created,${assetColumns}
-      FROM voice_versions v JOIN voice_assets a ON a.asset=v.asset WHERE v.project=? AND v.id=?`).get(project, id);
+    const row = this.db.db.prepare(`SELECT ${versionColumns}
+      FROM ${versionSource} WHERE v.project=? AND v.id=?`).get(project, id);
     if (!row) throw new Error('Voiceover version could not be found for this project.');
     return row as unknown as VersionRow;
   }
   private version(row: VersionRow, current?: number): VoiceVersion {
     const { id, scriptRevision, rate, status, created, duration, voice, provider, model } = row;
     return { id, scriptRevision, rate, status: scriptRevision !== current && status === 'approved' ? 'preview' : status,
+      ...(row.original ? { adjustment: { original: row.original, originalDuration: row.originalDuration!, speed: row.speed!, target: row.target ?? null } } : {}),
       created, duration, voice, provider, model, outdated: scriptRevision !== current };
   }
   private assertDirectory(path: string): void {

@@ -75,6 +75,7 @@ const voice: VoiceApi = {
   savePronunciation: (input) => ipcRenderer.invoke(voiceChannels.savePronunciation, input),
   removePronunciation: (term) => ipcRenderer.invoke(voiceChannels.removePronunciation, term),
   rate: (input) => ipcRenderer.invoke(voiceChannels.rate, input),
+  adjust: (input) => ipcRenderer.invoke(voiceChannels.adjust, input),
   generate: (input) => ipcRenderer.invoke(voiceChannels.generate, input),
   sample: (input) => ipcRenderer.invoke(voiceChannels.sample, input),
   sampleAudio: (input) => ipcRenderer.invoke(voiceChannels.sampleAudio, input),

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -9,6 +10,7 @@ import { ResearchData } from '../src/main/research/data.ts';
 import { VoiceService } from '../src/main/voice/service.ts';
 import { edgeAudio, type VoiceAudio } from '../src/main/voice/audio.ts';
 import { decodeGeminiSpeech } from '../src/main/voice/gemini.ts';
+import { TimelineService } from '../src/main/timeline/service.ts';
 import { MediaService } from '../src/main/media/service.ts';
 import { sequenceStoryboard } from '../src/design/planning.ts';
 import { defaultGeminiVoice, geminiTtsModel, muuse } from '../src/voice-contracts.ts';
@@ -277,4 +279,75 @@ test('Full speech has a longer deadline, rejects concurrent generation and recor
     ['stopped', 'CANCELLED'], ['failed', 'TIMEOUT'],
   ]);
   assert.equal(JSON.stringify(usage).includes(key), false);
+});
+
+test('Local adjustment fits 51.81 seconds to 58 seconds without pitch shift and follows approval across restart', async (t) => {
+  const f = setup();
+  t.after(() => { f.db.close(); rmSync(f.folder, { force: true, recursive: true }); });
+  const id = randomUUID();
+  const asset = randomUUID();
+  const root = join(f.folder, 'audio');
+  const wav = fixtureWav(51.81);
+  mkdirSync(join(root, asset), { recursive: true });
+  writeFileSync(join(root, asset, 'voice.wav'), wav);
+  writeFileSync(join(root, asset, 'voice.mp3'), 'original mock preview');
+  f.db.db.prepare(`INSERT INTO voice_assets(project,hash,asset,duration,provider,model,voice) VALUES (?,?,?,51.81,'gemini',?,'Charon')`)
+    .run(f.project, 'original', asset, geminiTtsModel);
+  f.db.db.prepare(`INSERT INTO voice_versions(id,project,scriptRevision,asset,rate,status,created)
+    VALUES (?,?,?,?,0,'approved',0)`).run(id, f.project, f.revision, asset);
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network call'); });
+  const voice = new VoiceService(f.db, root, edgeAudio(''), f.ai);
+  const media = new MediaService(f.db, join(f.folder, 'media'), async () => { throw new Error('Unexpected recording'); });
+  const timeline = new TimelineService(f.db, media, voice);
+  const oldPlan = media.plan(f.project);
+  const oldTimeline = timeline.change(f.project, 0, 'import');
+  const request = { project: f.project, id, mode: 'target' as const, value: 58 };
+  await assert.rejects(voice.adjust({ ...request, value: 100 }), /Choose a speed/);
+  const adjusted = await voice.adjust(request);
+  assert.notEqual(adjusted.id, id);
+  assert.equal(adjusted.status, 'preview');
+  assert.equal(adjusted.scriptRevision, f.revision);
+  assert.equal(adjusted.adjustment?.original, id);
+  assert.equal(adjusted.adjustment?.originalDuration, 51.81);
+  assert.ok(adjusted.duration >= 58 && adjusted.duration < 58.04);
+  assert.equal((await voice.adjust({ ...request, id: adjusted.id })).id, adjusted.id);
+  const custom = await voice.adjust({ ...request, id: adjusted.id, mode: 'speed', value: 1.1 });
+  assert.equal(custom.adjustment?.original, id);
+  assert.equal(custom.adjustment?.speed, 1.1);
+  assert.equal(custom.adjustment?.target, null);
+  assert.ok(Math.abs(custom.duration - 51.81 / 1.1) < .04);
+  assert.deepEqual(Buffer.from(voice.bytes(f.project, id, 'wav')), wav);
+  assert.equal(media.state(f.project).voice, id);
+  assert.equal(timeline.state(f.project).epoch, oldTimeline.epoch);
+  // A one-second interval should still have roughly 440 positive zero crossings.
+  const audio = Buffer.from(voice.bytes(f.project, adjusted.id, 'wav'));
+  const start = audio.indexOf('data', 36) + 8 + 2 * 24_000;
+  let crossings = 0;
+  for (let i = start; i < start + 2 * 24_000; i += 2) {
+    if (audio.readInt16LE(i) <= 0 && audio.readInt16LE(i + 2) > 0) crossings++;
+  }
+  assert.ok(Math.abs(crossings - 440) < 8, `Unexpected pitch: ${crossings} Hz`);
+  assert.throws(() => voice.review(f.project, adjusted.id, 'approved'), /confirm your review/);
+  voice.review(f.project, adjusted.id, 'approved', true);
+  const plan = media.state(f.project);
+  assert.equal(plan.voice, adjusted.id);
+  assert.equal(plan.voiceDuration, adjusted.duration);
+  assert.equal(plan.scenes.at(-1)?.end, adjusted.duration);
+  assert.deepEqual(plan.scenes.map(({ narration }) => narration), oldPlan.scenes.map(({ narration }) => narration));
+  assert.ok(timeline.state(f.project).issues.some(({ code }) => code === 'source'));
+  const updated = timeline.change(f.project, oldTimeline.epoch, 'import');
+  assert.equal(updated.content?.narrationFrames, Math.round(adjusted.duration * 30));
+  assert.equal(updated.content?.source.voice, adjusted.id);
+  assert.equal(updated.canUndo, true);
+  assert.equal(f.ai.data.usage(f.now()).ttsRequests, 0);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  const reopened = new StudioDatabase(f.path);
+  try {
+    const restored = new VoiceService(reopened, root, edgeAudio(''));
+    assert.deepEqual(restored.state(f.project).versions.find((take) => take.id === adjusted.id)?.adjustment, adjusted.adjustment);
+    restored.review(f.project, id, 'approved');
+    assert.deepEqual(Buffer.from(restored.bytes(f.project, id, 'wav')), wav);
+    assert.equal(restored.state(f.project).versions.find((take) => take.id === id)?.status, 'approved');
+    assert.equal(restored.state(f.project).versions.find((take) => take.id === adjusted.id)?.status, 'preview');
+  } finally { reopened.close(); }
 });

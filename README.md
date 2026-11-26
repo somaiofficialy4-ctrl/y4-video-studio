@@ -80,6 +80,12 @@ Only the verbatim narration and delivery guidance go to Gemini. Requests use `st
 
 **Test connection** checks access to the Google model catalog. Speech synthesis has a separate request deadline of 80 seconds for an audition and 180 seconds for a full take. Voice Studio reports DNS, TLS, connection and download failures, request deadlines, provider HTTP errors and invalid audio separately. **API Usage** records the sanitized diagnostic. After an interrupted request, check Gemini usage before retrying because the provider may already have processed it.
 
+### Audio Duration & Speed Control
+
+In **Voice Studio**, select a saved take for the approved script. **Fit to 58 seconds** creates a local preview using FFmpeg’s pitch-preserving tempo filter. **Apply target** and **Apply speed** offer a custom duration or a 0.75×–1.25× multiplier. The WAV duration is measured with FFprobe. Target fitting allows up to 0.04 seconds of processing variance and keeps production-window targets within 58–60 seconds.
+
+Use **Compare Original & Adjusted** to audition both recordings, then confirm that you listened and choose **Approve Voiceover**. For a previously planned Storyboard, scene timings and assigned footage inherit from the original at the new duration, capped by available footage. Review coverage in Storyboard, reimport it in Timeline Editor, then review the current design and both production previews. Existing timeline revisions are available through history. **Restore Original** reselects and approves the original recording. The saved adjusted take remains available for review. Adjustments use no provider requests and leave the script and its reviews intact.
+
 ### Manual Gemini TTS verification
 
 ```sh
@@ -90,7 +96,7 @@ npm start
 
 1. In **Settings → Gemini**, save an API key from a project with no paid billing, and save the Strict Free Mode confirmation. The TTS model is separate from the chat model selection.
 2. In **Voice Studio**, select the project and **Gemini TTS**, choose Charon, and optionally enter style and pronunciation guidance. Select **Generate Gemini test** and listen for clear Somali, the glottal stop in da’da, and English pronunciation of Google Gemini, API, and GitHub. Use **Generate Muuse test** for comparison. Choose **Approve Gemini test and prefer voice** to save the tested settings for this project.
-3. Approve a script beginning “Ma ogtahay”. Return to Voice Studio, authorize one Gemini request if needed, and choose **Generate Voiceover**. Play it, compare it with another take if available, and check the measured duration. Design Studio accepts 58–60 seconds, with the branded outro starting at 58 seconds. Adjust the approved script or audition new delivery settings if the duration falls outside that window. Audio is never sped up or cut to fit.
+3. Approve a script beginning “Ma ogtahay”. Return to Voice Studio, authorize one Gemini request if needed, and choose **Generate Voiceover**. Play it, compare it with another take if available, and check the measured duration. Design Studio accepts 58–60 seconds, with the branded outro starting at 58 seconds. If the measured take falls outside that window, use the local duration controls below or audit the script and delivery settings.
 4. Approve the take, open **Storyboard**, and plan the scenes for the new narration. Prior saved assignments can be restored by reapproving their take. Open **Design Studio**, review and approve the updated design, and play the opening in both orientations. You can create a three-second proof with the approved WAV. **API Usage** shows the test and narration records.
 5. To exercise fallback, select **Edge TTS · Muuse Neural**, then explicitly choose **Generate Voiceover**. Gemini quota and access errors offer a button to make the same provider selection. No other provider runs automatically.
 

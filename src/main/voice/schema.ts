@@ -59,3 +59,19 @@ export function migrateGeminiVoice(db: DatabaseSync): void {
     COMMIT;
   `);
 }
+
+export function migrateVoiceTempo(db: DatabaseSync) {
+  db.exec(`
+    BEGIN IMMEDIATE;
+    CREATE TABLE IF NOT EXISTS voice_adjustments (
+      take TEXT PRIMARY KEY REFERENCES voice_versions(id),
+      original TEXT NOT NULL REFERENCES voice_versions(id),
+      originalDuration REAL NOT NULL CHECK(originalDuration > 0),
+      speed REAL NOT NULL CHECK(speed BETWEEN 0.75 AND 1.25),
+      target REAL,
+      CHECK(take <> original)
+    ) STRICT;
+    PRAGMA user_version = 17;
+    COMMIT;
+  `);
+}

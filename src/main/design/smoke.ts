@@ -175,6 +175,47 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   `);
   voice.review(motionProject.id, take.id, 'approved');
   console.log('Gemini TTS smoke verified audition, explicit approval, measured local WAV and archived narration via mocked synthesis');
+  if (process.env.Y4_VERIFY_VOICE_TEMPO === '1') {
+    const timing = await window.webContents.executeJavaScript(`
+      (async () => {
+        const project = '${motionProject.id}';
+        const original = '${take.id}';
+        const voice = window.studioVoice;
+        const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
+        async function waitFor(read, label) {
+          for (let i = 0; i < 300; i++) {
+            const result = await read();
+            if (result) return result;
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          throw new Error(label + ' did not become ready.');
+        }
+        button('Storyboard').click();
+        await waitFor(() => document.querySelector('h1')?.textContent === 'Storyboard', 'Storyboard navigation');
+        button('Voice Studio').click();
+        (await waitFor(() => !button('Fit to 58 seconds')?.disabled && button('Fit to 58 seconds'), 'Tempo control')).click();
+        const adjusted = await waitFor(async () => (await voice.state(project)).versions.find(item => item.adjustment?.original === original), 'Adjusted take');
+        if (adjusted.status !== 'preview') throw new Error('An adjustment must start as a preview.');
+        (await waitFor(() => button('Compare Original & Adjusted'), 'Compare button')).click();
+        const audio = await waitFor(() => document.querySelector('audio[aria-label="Adjusted narration"]'), 'Adjusted preview');
+        await waitFor(() => document.querySelector('audio[aria-label="Original narration"]'), 'Original preview');
+        audio.muted = true;
+        await audio.play();
+        await waitFor(() => audio.currentTime > 0.15, 'Adjusted playback');
+        audio.pause();
+        if (!button('Approve Voiceover').disabled) throw new Error('Listening confirmation was bypassed.');
+        const confirm = [...document.querySelectorAll('label')].find(node => node.textContent.includes('I listened to the adjusted narration'));
+        confirm.querySelector('input').click();
+        button('Approve Voiceover').click();
+        await waitFor(async () => (await voice.state(project)).versions.find(item => item.id === adjusted.id)?.status === 'approved', 'Adjusted approval');
+        (await waitFor(() => !button('Restore Original')?.disabled && button('Restore Original'), 'Restore original')).click();
+        await waitFor(async () => (await voice.state(project)).versions.find(item => item.id === original)?.status === 'approved', 'Original approval');
+        return adjusted.duration;
+      })()
+    `);
+    assert.ok(timing >= 58 && timing <= 58.04);
+    console.log('Voice tempo smoke verified local fitting, both previews, explicit review, and restoring the original.');
+  }
   media.plan(motionProject.id);
   const motionClips: string[] = [];
   for (let index = 0; index < 4; index++) {

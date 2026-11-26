@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { muuse } from '../../voice-contracts.ts';
+import { maximumTempo, minimumTempo, muuse, narrationLimit, narrationTarget, type TempoRequest } from '../../voice-contracts.ts';
 import type { VoiceCheck } from '../../voice-contracts.ts';
 
 const exec = promisify(execFile);
@@ -87,4 +87,39 @@ export function edgeAudio(appPath: string): VoiceAudio {
           voices.message === 'Voice catalog reached.' ? 'Muuse Neural was not listed in the live Edge catalog.' : voices.message };
     },
   };
+}
+
+export async function adjustTempo(source: string, wav: string, mp3: string, request: Pick<TempoRequest, 'mode' | 'value'>, signal: AbortSignal) {
+  const options = ['-nostdin', '-v', 'error', '-threads', '1', '-filter_threads', '1', '-protocol_whitelist', 'file,pipe'];
+  try {
+    const originalDuration = await inspectDuration(source, signal);
+    const target = request.mode === 'target' ? request.value : null;
+    const expected = target ?? originalDuration / request.value;
+    let speed = target === null ? request.value : originalDuration / target;
+    if (!Number.isFinite(speed) || speed < minimumTempo || speed > maximumTempo || expected < 1 || expected > 240) {
+      throw new RangeError('Choose a speed from 0.75× to 1.25× and a resulting duration from 1 to 240 seconds.');
+    }
+    // Atempo uses overlapping windows, so the measured length differs slightly from the ratio.
+    // For target mode, fit the measured output from the original with bounded corrective passes.
+    const inProductionWindow = target !== null && target >= narrationTarget && target <= narrationLimit;
+    const aim = inProductionWindow ? Math.max(narrationTarget + .012, Math.min(target, narrationLimit - .012)) : expected;
+    let duration = 0;
+    for (let pass = 0; pass < 3; pass++) {
+      await command('ffmpeg', [...options, '-y', '-f', 'wav', '-i', source, '-map', '0:a:0', '-map_metadata', '-1',
+        '-af', `atempo=${speed.toFixed(9)}`, '-c:a', 'pcm_s16le', wav], 45_000, signal);
+      duration = await inspectDuration(wav, signal);
+      if (target === null || (Math.abs(duration - target) <= .04 &&
+          (!inProductionWindow || (duration >= narrationTarget && duration <= narrationLimit)))) break;
+      speed = Math.max(minimumTempo, Math.min(maximumTempo, speed * duration / aim));
+      if (pass === 2) throw new RangeError('FFmpeg could not reach that target within 0.04 seconds. Try a nearby duration.');
+    }
+    await command('ffmpeg', [...options, '-n', '-f', 'wav', '-i', wav, '-map', '0:a:0', '-map_metadata', '-1',
+      '-c:a', 'libmp3lame', '-b:a', '128k', mp3], 30_000, signal);
+    return { originalDuration, duration, speed, target };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof RangeError) throw error;
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') throw new Error('FFmpeg or FFprobe is missing. Check System Health.');
+    throw new Error('FFmpeg could not adjust or verify this narration. Check the source WAV and available disk space.');
+  }
 }

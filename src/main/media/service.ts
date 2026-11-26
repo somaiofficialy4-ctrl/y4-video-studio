@@ -75,7 +75,23 @@ export class MediaService {
     if (!voice) return null;
     const plan = this.db.db.prepare('SELECT payload FROM media_plans WHERE project=? AND voice=?').get(project, voice) ??
       this.db.db.prepare('SELECT payload FROM media_plan_history WHERE project=? AND voice=?').get(project, voice);
-    return typeof plan?.payload === 'string' ? JSON.parse(plan.payload) as SavedScene[] : null;
+    if (typeof plan?.payload === 'string') return JSON.parse(plan.payload) as SavedScene[];
+    const adjustment = this.db.db.prepare(`SELECT j.original,j.originalDuration,a.duration FROM voice_adjustments j
+      JOIN voice_versions v ON v.id=j.take JOIN voice_assets a ON a.asset=v.asset
+      WHERE v.project=? AND j.take=?`).get(project, voice);
+    if (!adjustment) return null;
+    const original = this.savedPlan(project, String(adjustment.original));
+    const ratio = Number(adjustment.duration) / Number(adjustment.originalDuration);
+    if (!original) return null;
+    const durations = new Map(this.db.db.prepare("SELECT id,json_extract(payload,'$.duration') AS duration FROM media_items WHERE project=?")
+      .all(project).map(({ id, duration }) => [String(id), Number(duration)]));
+    return original.map((scene) => ({
+      ...scene, start: scene.start * ratio, end: scene.end * ratio,
+      clips: scene.clips?.flatMap((clip) => {
+        const duration = Math.min(clip.duration * ratio, (durations.get(clip.assetId) ?? 0) - clip.sourceIn);
+        return duration > 0 ? [{ ...clip, duration }] : [];
+      }),
+    }));
   }
 
   private atomic<T>(write: () => T): T {
