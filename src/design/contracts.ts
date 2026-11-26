@@ -88,6 +88,7 @@ export interface DesignApi {
   save(input: { project: string; revision: number; settings: DesignSettings }): Promise<DesignState>;
   approve(input: { project: string; revision: number }): Promise<DesignState>;
   importLogo(input: { project: string; revision: number }): Promise<DesignState | null>;
+  renderProductionReview(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
   renderHyperFramesPreview(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
   cancelRender(): Promise<void>;
   renderProof(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
@@ -97,5 +98,5 @@ export const designChannels = {
   gallery: 'design:gallery', setFavorite: 'design:favorite',
   state: 'design:state', save: 'design:save', approve: 'design:approve',
   importLogo: 'design:logo', renderProof: 'design:proof',
-  renderHyperFramesPreview: 'design:hf-preview', cancelRender: 'design:cancel-render',
+  renderProductionReview: 'design:production-review', renderHyperFramesPreview: 'design:hf-preview', cancelRender: 'design:cancel-render',
 } as const satisfies Record<keyof DesignApi, string>;

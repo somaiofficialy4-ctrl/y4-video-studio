@@ -89,7 +89,7 @@ function renderProps(state: DesignState, format: Format, url: (id: string) => st
 
 type RenderRequest = {
   bundlePath: string; state: DesignState; files: ReadonlyMap<string, LocalMedia>;
-  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview'; proofStart?: number; proofFrames?: number;
+  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview' | 'review'; proofStart?: number; proofFrames?: number;
 };
 
 // Both engines share the render slot, approval gates and narration mux.
@@ -99,7 +99,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
   if (profile === 'preview' && !needsEncodedPreview(state)) throw new Error('The current design uses the live Remotion preview.');
   if (profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
   if (profile !== 'preview' && (state.approval !== 'approved' || state.draftPreview)) throw new Error('Approve the current, complete design before rendering.');
-  if (profile === 'production') {
+  if (profile === 'production' || profile === 'review') {
     const issue = narrationTimingIssue(state.narrationSeconds) ??
       productionCoverageIssue(state.narrationSeconds!, state.manifest.scenes);
     if (issue) throw new Error(issue);
@@ -239,7 +239,7 @@ export class ProofEngine {
 
   cancel() { this.running?.cancel(); }
 
-  async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void, profile: 'proof' | 'preview' = 'proof', cacheKey?: string) {
+  async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void, profile: 'proof' | 'preview' | 'review' = 'proof', cacheKey?: string) {
     if (this.running || this.closed) throw new Error('A motion proof is already running or the application is closing.');
     if (cacheKey && this.current?.cacheKey === cacheKey) {
       revalidate();
@@ -247,13 +247,25 @@ export class ProofEngine {
     }
     const job = makeCancelSignal();
     this.running = job;
-    const timeout = setTimeout(job.cancel, profile === 'preview' ? 600_000 : 120_000);
+    const timeout = setTimeout(job.cancel, profile === 'proof' ? 120_000 : 600_000);
     let folder: string | undefined;
     try {
       folder = await mkdtemp(join(tmpdir(), 'y4-motion-'));
       const path = join(folder, 'proof.mp4');
       await renderMotion({ bundlePath: this.bundlePath, state, files, format, outputLocation: path,
         cancelSignal: job.cancelSignal, profile });
+      if (profile === 'review') {
+        const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries',
+          'stream=codec_name,width,height,avg_frame_rate,nb_frames:format=duration', '-of', 'json', path], { timeout: 10_000 });
+        const { streams, format: meta } = JSON.parse(stdout);
+        const video = streams.find((stream: { codec_name: string }) => stream.codec_name === 'h264');
+        const size = dimensions[format];
+        if (video?.width !== size.width * .4 || video.height !== size.height * .4 || video.avg_frame_rate !== '30/1' ||
+          Number(video.nb_frames) !== totalFrames || Number(meta.duration) !== totalFrames / fps ||
+          streams.filter((stream: { codec_name: string }) => stream.codec_name === 'aac').length !== 1) {
+          throw new Error('Production review video failed its frame, size or audio checks.');
+        }
+      }
       if (this.closed) throw new Error('The application is closing.');
       revalidate();
       if (this.current) await rm(this.current.folder, { recursive: true, force: true });

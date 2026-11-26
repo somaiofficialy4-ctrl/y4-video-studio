@@ -207,6 +207,15 @@ export class TimelineService {
     if (content.source.voice !== media.voice || content.source.script !== workingVersion(this.studio, project)?.revision) {
       throw new Error('The approved script or narration changed. Reimport the current Storyboard.');
     }
+    if (edit.kind === 'director-look') {
+      for (const look of edit.looks) {
+        const scene = content.scenes.find(({ index }) => index === look.scene);
+        if (!scene || scene.from >= outroStart || isBrandingScene(content, scene.index)) throw new Error('Refresh the proposed scene looks.');
+        if (look.template && !scene.template) scene.template = look.template;
+        if (look.typography && !scene.typography) scene.typography = look.typography;
+      }
+      return content;
+    }
     if (edit.kind === 'design-all') {
       if (edit.mode === 'reset') {
         for (const scene of content.scenes) delete scene.template;

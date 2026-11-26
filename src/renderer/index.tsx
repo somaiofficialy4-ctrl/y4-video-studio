@@ -1,3 +1,4 @@
+import { DirectorPage } from './director.tsx';
 import { ContentPage, type ContentResearch, type ContentStep } from './content.tsx';
 import { ExportReadiness, PreviewPage } from './preview.tsx';
 import { TimelinePage } from './timeline.tsx';
@@ -21,13 +22,13 @@ declare global {
 
 const navigation = {
   Workspace: ['Dashboard', 'Create Video', 'Content Import', 'Projects'],
-  Intelligence: ['AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
+  Intelligence: ['AI Director', 'AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
   Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center'],
   Studio: ['System Health', 'Settings'],
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
-const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'System Health', 'Settings', 'AI Assistant', 'AI Memory', 'API Usage',
+const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
   'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -58,7 +59,7 @@ function App() {
     setMobileNav(false);
   }
 
-  function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import', projectId: string) {
+  function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import' | 'AI Director' | 'Trending Topics' | 'Video Preview', projectId: string) {
     setProductionProject(projectId);
     go(next);
   }
@@ -158,8 +159,10 @@ function App() {
           production('Research Center', input.project);
           setContentResearch(input);
         }} /></div>}
+      {page === 'AI Director' && <DirectorPage projects={projects ?? []} initialProject={productionProject} openModule={production} />}
       {page === 'Video Preview' && <PreviewPage projects={projects ?? []} initialProject={productionProject}
-        openDesign={(id) => production('Design Studio', id)} openTimeline={(id) => production('Timeline Editor', id)} />}
+        openDesign={(id) => production('Design Studio', id)} openTimeline={(id) => production('Timeline Editor', id)}
+        openDirector={(id) => production('AI Director', id)} />}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
       {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
         onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}

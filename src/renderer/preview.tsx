@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import type { DirectorPlan } from '../director-contracts.ts';
 import { draftPreviewWarning } from '../content-contracts.ts';
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
@@ -5,8 +7,8 @@ import type { Project } from '../contracts.ts';
 import type { DesignState, Format } from '../design/contracts.ts';
 import { DesignPlayer } from './design.tsx';
 
-export function PreviewPage({ projects, initialProject, openDesign, openTimeline }: {
-  projects: Project[]; initialProject: string; openDesign: (id: string) => void; openTimeline: (id: string) => void;
+export function PreviewPage({ projects, initialProject, openDesign, openTimeline, openDirector }: {
+  projects: Project[]; initialProject: string; openDesign: (id: string) => void; openTimeline: (id: string) => void; openDirector: (id: string) => void;
 }) {
   const [selected, select] = useState<string>();
   const project = selected ?? (initialProject || projects[0]?.id || '');
@@ -20,6 +22,7 @@ export function PreviewPage({ projects, initialProject, openDesign, openTimeline
       {project && <div className="actions">
         <button className="secondary" onClick={() => openDesign(project)}>Open Design Studio</button>
         <button className="secondary" onClick={() => openTimeline(project)}>Open Timeline Editor</button>
+        <button className="secondary" onClick={() => openDirector(project)}>Request a correction in AI Director</button>
       </div>}
     </section>
     {project && <Playback project={project} key={project} />}
@@ -30,6 +33,46 @@ function Playback({ project }: { project: string }) {
   const [state, setState] = useState<DesignState>();
   const [error, setError] = useState('');
   const [format, setFormat] = useState<Format>('landscape');
+  const [seekFrame, setSeekFrame] = useState<number>();
+  const [plan, setPlan] = useState<DirectorPlan | null>(null);
+  const [reviewError, setReviewError] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [rendered, setRendered] = useState<{ format: Format; url: string }>();
+  const [renderBusy, setRenderBusy] = useState(false);
+  const player = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (player.current && seekFrame !== undefined) player.current.currentTime = seekFrame / 30;
+  }, [seekFrame, rendered, format]);
+
+  async function renderReview() {
+    if (!state) return;
+    setRenderBusy(true);
+    setReviewError('');
+    setRendered(undefined);
+    try {
+      const { url } = await window.studioDesign.renderProductionReview({ project, revision: state.revision, format });
+      setRendered({ format, url });
+    } catch (error) {
+      setReviewError(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'Could not render the review.');
+    } finally { setRenderBusy(false); }
+  }
+  useEffect(() => {
+    let active = true;
+    void window.studioDirector.state(project).then((result) => { if (active) setPlan(result); })
+      .catch(() => { if (active) setReviewError('Could not load production review status.'); });
+    return () => { active = false; };
+  }, [project]);
+
+  async function review(change: 'review' | 'finalize') {
+    if (!plan) return;
+    setReviewBusy(true);
+    setReviewError('');
+    try { setPlan(await window.studioDirector.change({ project, revision: plan.revision, change, token: plan.reviewToken, format })); }
+    catch (error) {
+      setReviewError(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'Could not save the review.');
+      setPlan(await window.studioDirector.state(project).catch(() => null));
+    } finally { setReviewBusy(false); }
+  }
   useEffect(() => {
     let current = true;
     void window.studioDesign.state(project).then((value) => {
@@ -48,7 +91,25 @@ function Playback({ project }: { project: string }) {
       </select></label>
       {issues.length > 0 && <ul>{issues.map((item, index) =>
         <li key={index}>{item}</li>)}</ul>}
-      <DesignPlayer project={project} state={state} settings={state.settings} format={format} />
+      {state.manifest.scenes.length > 0 && <label>Go to scene <select value={seekFrame ?? ''} onChange={(event) =>
+        setSeekFrame(event.target.value ? Number(event.target.value) : undefined)}>
+        <option value="">Select a scene</option>{state.manifest.scenes.map(({ index, from, branding }) =>
+          <option value={from} key={index}>{branding ? 'Follow Me' : `Scene ${index + 1}`}</option>)}</select></label>}
+      {rendered?.format === format
+        ? <video ref={player} controls preload="metadata" src={rendered.url} className="media-preview" />
+        : <DesignPlayer project={project} state={state} settings={state.settings} format={format} seekFrame={seekFrame} />}
+      {plan && <div className="actions">
+        <span>{plan.finalCurrent ? 'Production approved' : `${plan.reviewed.length}/2 orientations reviewed`}</span>
+        {plan.status === 'active' && plan.reviewToken && <>
+          <button disabled={renderBusy} onClick={() => void renderReview()}>Render 60-second {format} review</button>
+          {renderBusy && <button className="secondary" onClick={() => void window.studioDesign.cancelRender().catch(() =>
+            setReviewError('Could not cancel the current render.'))}>Cancel review render</button>}
+          <button className="secondary" disabled={renderBusy || reviewBusy || rendered?.format !== format || plan.reviewed.includes(format)} onClick={() => void review('review')}>
+            Mark {format} reviewed</button>
+          <button disabled={renderBusy || reviewBusy || plan.reviewed.length !== 2} onClick={() => void review('finalize')}>Approve production</button>
+        </>}
+      </div>}
+      {reviewError && <p role="alert">{reviewError}</p>}
     </> : <>
       <p>Approve the current composition in Design Studio to play it here.</p>
       {!!state.issues.length && <ul>{state.issues.map((item) => <li key={item}>{item}</li>)}</ul>}

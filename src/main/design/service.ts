@@ -26,6 +26,7 @@ const knownId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
 export class DesignService {
   private logoBusy = false;
+  private readonly reviewedRenders = new Map<string, string>();
 
   constructor(private readonly studio: StudioDatabase, private readonly media: MediaService,
     private readonly voice: VoiceService, private readonly folder: string, private readonly engine?: ProofEngine, private readonly timeline?: TimelineService, readonly typographyFonts?: TypographyFonts) {}
@@ -209,7 +210,29 @@ export class DesignService {
         throw new Error('The approved production inputs changed during rendering.');
       }
     };
-    return { state, files, revalidate };
+    return { state, files, revalidate, fingerprint };
+  }
+
+  productionReviewInputs(project: string, revision: number) {
+    const inputs = this.productionInputs(project, revision);
+    const issue = narrationTimingIssue(inputs.state.narrationSeconds) ??
+      productionCoverageIssue(inputs.state.narrationSeconds!, inputs.state.manifest.scenes);
+    if (issue) throw new Error(issue);
+    return inputs;
+  }
+
+  hasReviewRender(project: string, format: Format, fingerprint: string) {
+    return this.reviewedRenders.get(`${project}/${format}`) === fingerprint;
+  }
+
+  async renderProductionReview(project: string, revision: number, format: Format) {
+    if (!this.engine) throw new Error('The review encoder is unavailable.');
+    const { state, files, revalidate, fingerprint } = this.productionReviewInputs(project, revision);
+    const result = await this.engine.proof(state, files, format, revalidate, 'review', hash(['review', project, format, fingerprint]));
+    const key = `${project}/${format}`;
+    this.reviewedRenders.set(key, fingerprint);
+    if (this.reviewedRenders.size > 32) this.reviewedRenders.delete(this.reviewedRenders.keys().next().value!);
+    return result;
   }
 
   async renderProof(project: string, revision: number, format: Format) {

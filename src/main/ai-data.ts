@@ -8,8 +8,8 @@ const day = 86_400_000;
 export const utcStart = (now: number): number => Math.floor(now / day) * day;
 
 export class AiData {
-  constructor(private readonly db: DatabaseSync) {
-    db.exec(`
+  constructor(private readonly db: DatabaseSync, recoverInterrupted = true) {
+    if (recoverInterrupted) db.exec(`
       UPDATE chat_messages SET state='stopped', error='Generation was interrupted.' WHERE state='pending';
       UPDATE ai_usage SET status='stopped', error='Generation was interrupted.' WHERE status='pending';
     `);

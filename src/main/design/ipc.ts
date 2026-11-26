@@ -92,6 +92,11 @@ export function registerDesign(design: DesignService, handle: (channel: string, 
     } finally { picking = false; }
   });
   handle(designChannels.cancelRender, () => design.cancelRender());
+  handle(designChannels.renderProductionReview, (input) => {
+    const { project, revision, format } = record(input);
+    if (format !== 'landscape' && format !== 'portrait') throw new Error('Choose a supported video orientation.');
+    return design.renderProductionReview(projectId(project), revisionNumber(revision), format);
+  });
   handle(designChannels.renderHyperFramesPreview, (input) => {
     const { project, revision, format } = record(input);
     if (format !== 'landscape' && format !== 'portrait') throw new Error('Choose a supported video orientation.');

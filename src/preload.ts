@@ -1,3 +1,4 @@
+import { directorChannels, type DirectorApi } from './director-contracts.ts';
 import { contentChannels, type ContentApi } from './content-contracts.ts';
 import { timelineChannels, type TimelineApi } from './timeline/contracts.ts';
 import { designChannels, type DesignApi } from './design/contracts.ts';
@@ -127,6 +128,7 @@ const design: DesignApi = {
   save: (input) => ipcRenderer.invoke(designChannels.save, input),
   approve: (input) => ipcRenderer.invoke(designChannels.approve, input),
   importLogo: (input) => ipcRenderer.invoke(designChannels.importLogo, input),
+  renderProductionReview: (input) => ipcRenderer.invoke(designChannels.renderProductionReview, input),
   renderHyperFramesPreview: (input) => ipcRenderer.invoke(designChannels.renderHyperFramesPreview, input),
   cancelRender: () => ipcRenderer.invoke(designChannels.cancelRender),
   renderProof: (input) => ipcRenderer.invoke(designChannels.renderProof, input),
@@ -154,3 +156,12 @@ const content: ContentApi = {
   review: (input) => ipcRenderer.invoke(contentChannels.review, input),
 };
 contextBridge.exposeInMainWorld('studioContent', content);
+
+const director: DirectorApi = {
+  state: (project) => ipcRenderer.invoke(directorChannels.state, project),
+  propose: (input) => ipcRenderer.invoke(directorChannels.propose, input),
+  change: (input) => ipcRenderer.invoke(directorChannels.change, input),
+  generateVoice: (input) => ipcRenderer.invoke(directorChannels.generateVoice, input),
+  feedback: (input) => ipcRenderer.invoke(directorChannels.feedback, input),
+};
+contextBridge.exposeInMainWorld('studioDirector', director);

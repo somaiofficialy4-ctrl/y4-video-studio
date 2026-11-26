@@ -1,6 +1,6 @@
 # Phase 7C progress
 
-Phase 7B.3 was manually approved at the verified catalog baseline `8814eda`. Phase 7C implementation and representative verification are ready for manual review. Phase 8 requires separate manual authorization.
+Phase 7B.3 was manually approved at the verified catalog baseline `8814eda`. Phase 7C passed manual review, including gallery selection, both preview orientations, project and scene saving, and Undo/Redo (revision 8 → 7 → 8). Phase 8 requires separate manual authorization.
 
 ## Batch 1 · Bundled font library
 
@@ -35,7 +35,7 @@ Run `python3 scripts/typography-fonts.py` with local fontTools to audit the comm
 
 The [verification ledger](TYPOGRAPHY_VERIFICATION.json) records the exact counts, checks and preview checksums. The [rendered previews](verification/typography) include short and long approved headlines. The final Electron run used a long Somali headline with a curly apostrophe, project and scene font settings and a real imported TTF. It rendered a two-second mixed-engine proof in each orientation and a two-second branded portrait outro. Native 60-second Phase 7B.3 evidence remains on record for the existing production path.
 
-Run `Y4_VERIFY_TYPOGRAPHY=1 Y4_TYPOGRAPHY_PREVIEWS_DIR=/tmp/y4-7c-previews npm run smoke` to repeat the targeted desktop proof. Phase 7C visual checks are representative. Full-duration typography renders and hardware-scale timing remain open.
+Run `Y4_VERIFY_TYPOGRAPHY=1 Y4_TYPOGRAPHY_PREVIEWS_DIR=/tmp/y4-7c-previews npm run smoke` to repeat the targeted desktop proof. Phase 7C visual checks are representative. Full-duration typography renders and target-device performance benchmarks are Phase 12 verification.
 
 ## Manual review
 
@@ -44,4 +44,4 @@ Run `Y4_VERIFY_TYPOGRAPHY=1 Y4_TYPOGRAPHY_PREVIEWS_DIR=/tmp/y4-7c-previews npm r
 3. In Timeline Editor, expand **Typography Studio** for a non-outro scene. Save a scene typography override and test Undo and Redo. Open Video Preview to check the scene cut and branded ending.
 4. In the Fonts library, confirm you have permission to use your file before importing it. Check the preview, then save a typography revision to use the imported face in a render.
 
-Phase 8 awaits manual approval. Verification made zero Gemini API requests and used zero Google Flow credits.
+Phase 8 was subsequently authorized. Verification made zero Gemini API requests and used zero Google Flow credits.

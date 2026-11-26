@@ -32,22 +32,28 @@ function TemplatePoster({ id, format }: { id: string; format: Format }) {
       src={`./template-thumbnails/${id}-${format}.webp`} />;
 }
 
-export function DesignPlayer({ project, state, settings, format }: {
+export function DesignPlayer({ project, state, settings, format, seekFrame }: {
+  seekFrame?: number;
   project: string; state: DesignState; settings: DesignSettings; format: Format;
 }) {
   if (needsEncodedPreview({ ...state, settings })) {
-    return <EncodedPreview key={`${project}/${state.revision}/${state.timelineEpoch}/${format}`} project={project} state={state} format={format}
+    return <EncodedPreview key={`${project}/${state.revision}/${state.timelineEpoch}/${format}`} project={project} state={state} format={format} seekFrame={seekFrame}
       saved={JSON.stringify(state.settings) === JSON.stringify(settings)} />;
   }
   const template = settings.template === 'automatic' ? state.recommendation : settings.template;
   if (isHyperFramesTemplate(template)) return null;
-  return <RemotionPlayer state={state} settings={settings} format={format} template={template} />;
+  return <RemotionPlayer state={state} settings={settings} format={format} template={template} seekFrame={seekFrame} />;
 }
 
-function EncodedPreview({ project, state, format, saved }: {
+function EncodedPreview({ project, state, format, saved, seekFrame }: {
+  seekFrame?: number;
   project: string; state: DesignState; format: Format; saved: boolean;
 }) {
   const [video, setVideo] = useState('');
+  const playback = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    if (playback.current && seekFrame !== undefined) playback.current.currentTime = seekFrame / fps;
+  }, [seekFrame, video]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const mixed = state.manifest.scenes.some(({ template }) => template !== undefined);
@@ -65,7 +71,7 @@ function EncodedPreview({ project, state, format, saved }: {
     finally { setBusy(false); }
   }
   return <>
-    {video && saved && <video className="media-preview" controls preload="metadata" src={video} />}
+    {video && saved && <video ref={playback} className="media-preview" controls preload="metadata" src={video} />}
     <p className="muted">{label} · {(state.preview.frames / fps).toFixed(2)} s preview · Outro at {(state.preview.outroFrom / fps).toFixed(2)} s</p>
     {reason && <p className="muted">{reason}</p>}
     {error && <p role="alert">{error}</p>}
@@ -76,10 +82,12 @@ function EncodedPreview({ project, state, format, saved }: {
   </>;
 }
 
-function RemotionPlayer({ state, settings, format, template }: {
+function RemotionPlayer({ state, settings, format, template, seekFrame }: {
+  seekFrame?: number;
   state: DesignState; settings: DesignSettings; format: Format; template: RemotionTemplateId;
 }) {
   const player = useRef<PlayerRef>(null);
+  useEffect(() => { if (seekFrame !== undefined) player.current?.seekTo(seekFrame); }, [seekFrame, format]);
   const inputProps: DesignCompositionProps = useMemo(() => ({
     manifest: state.manifest, preview: state.preview, settings, format,
     template,

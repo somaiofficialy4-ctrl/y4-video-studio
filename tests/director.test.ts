@@ -1,0 +1,135 @@
+import type { VoiceService } from '../src/main/voice/service.ts';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { StudioDatabase } from '../src/main/database.ts';
+import { ResearchData } from '../src/main/research/data.ts';
+import { DirectorService } from '../src/main/director/service.ts';
+import { proposeLooks } from '../src/main/director/looks.ts';
+import { defaultDesign, type DesignState, type Format } from '../src/design/contracts.ts';
+import type { DesignService } from '../src/main/design/service.ts';
+import type { MediaService } from '../src/main/media/service.ts';
+import type { TimelineService } from '../src/main/timeline/service.ts';
+import type { TimelineState } from '../src/timeline/contracts.ts';
+import type { MediaState } from '../src/media-contracts.ts';
+
+function fixture() {
+  const db = new StudioDatabase(':memory:');
+  const project = db.create({ title: 'AI news', category: 'AI', notes: '' }).id;
+  const research = new ResearchData(db.db);
+  const media = { scenes: [], voice: 'accepted', voiceDuration: 59 } as unknown as MediaState;
+  const timeline = { content: null, epoch: 0, issues: [], previewScenes: [] } as unknown as TimelineState;
+  const design = { approval: 'approved', revision: 1, preview: { frames: 1830 }, settings: defaultDesign, issues: [],
+    recommendation: 'news', reason: '', manifest: { title: 'Go’aamada AI', scenes: [] } } as unknown as DesignState;
+  const renders = new Set<Format>();
+  let runs = 0;
+  let fingerprint = 'inputs-1';
+  const reopen = (voice?: VoiceService) => new DirectorService(db, {
+    state: () => design, gallery: () => ({ favorites: [], recent: [] }), productionReviewInputs: () => ({ fingerprint }),
+    hasReviewRender: (_project: string, format: Format) => renders.has(format),
+  } as unknown as DesignService, {
+    state: () => media, plan: () => {
+      runs++;
+      media.scenes.push({ index: 0, start: 0, end: 59, narration: 'Wararka AI', clips: [], covered: 0,
+        mode: 'automatic', suggestions: [] });
+    },
+  } as unknown as MediaService, { state: () => timeline } as unknown as TimelineService, voice);
+  return { db, project, research, media, timeline, design, renders, reopen, runs: () => runs, revise: () => { fingerprint += 'new'; } };
+}
+
+function script(f: ReturnType<typeof fixture>) {
+  const blank = { hook: [], body: [], close: [] };
+  f.research.addVersion(f.project, 0, { narration: { hook: 'Ma ogtahay', body: 'Sharaxaad', close: 'Gunaanad' },
+    onScreen: 'Follow Me', citations: blank }, 'approved', 'manual');
+}
+
+test('Director gates local work, rejects replay, and recovers an interrupted operation without repeating completed work', (t) => {
+  const f = fixture(); t.after(() => f.db.close());
+  const director = f.reopen();
+  let plan = director.propose(f.project, 0, 'custom', 'Fadlan dib u eeg qoraalka', 'landscape');
+  assert.equal(plan.language, 'Somali');
+  assert.equal(plan.focus, 'script');
+  assert.equal(plan.next, undefined);
+  script(f);
+  plan = director.change(f.project, plan.revision, 'approve');
+  assert.equal(plan.next, undefined);
+  plan = director.change(f.project, plan.revision, 'confirm-facts', plan.factToken);
+  const pending = plan.next!;
+  assert.equal(pending.action, 'storyboard');
+  assert.throws(() => director.change(f.project, plan.revision, 'apply', 'incorrect'));
+  plan = director.change(f.project, plan.revision, 'apply', pending.token);
+  assert.equal(f.runs(), 1);
+  assert.throws(() => director.change(f.project, plan.revision, 'apply', pending.token));
+  f.db.db.prepare("UPDATE director_plans SET payload=json_set(payload,'$.pending','storyboard') WHERE project=?").run(f.project);
+  const restarted = f.reopen();
+  plan = restarted.state(f.project)!;
+  assert.equal(plan.status, 'interrupted');
+  assert.equal(plan.next, undefined);
+  plan = restarted.change(f.project, plan.revision, 'resume');
+  plan = restarted.change(f.project, plan.revision, 'pause');
+  assert.equal(plan.status, 'paused');
+  plan = restarted.change(f.project, plan.revision, 'cancel');
+  assert.equal(plan.status, 'cancelled');
+  assert.equal(f.runs(), 1);
+});
+
+test('final approval requires actual review evidence for both orientations and becomes outdated when inputs change', (t) => {
+  const f = fixture(); t.after(() => f.db.close());
+  const director = f.reopen();
+  script(f);
+  f.timeline.content = { source: { script: 1, voice: 'accepted', storyboard: 'fixture' }, narrationFrames: 1770, scenes: [] };
+  let plan = director.propose(f.project, 0, 'provided-script', 'Check the preview', 'portrait');
+  plan = director.change(f.project, plan.revision, 'approve');
+  plan = director.change(f.project, plan.revision, 'confirm-facts', plan.factToken);
+  assert.throws(() => director.change(f.project, plan.revision, 'review', plan.reviewToken, 'portrait'));
+  f.renders.add('portrait');
+  plan = director.change(f.project, plan.revision, 'review', plan.reviewToken, 'portrait');
+  assert.throws(() => director.change(f.project, plan.revision, 'finalize', plan.reviewToken));
+  f.renders.add('landscape');
+  plan = director.change(f.project, plan.revision, 'review', plan.reviewToken, 'landscape');
+  plan = director.change(f.project, plan.revision, 'finalize', plan.reviewToken);
+  assert.equal(plan.finalCurrent, true);
+  f.revise();
+  assert.equal(director.state(f.project)?.finalCurrent, false);
+  assert.deepEqual(director.state(f.project)?.reviewed, []);
+});
+
+test('scene proposals use catalog typography and preserve project and scene overrides', (t) => {
+  const f = fixture(); t.after(() => f.db.close());
+  const scene = { index: 0, from: 0, frames: 100, narration: 'Wararka AI', clips: [], motion: true };
+  const saved = { ...scene, index: 1, from: 100, template: 'demo' as const, typography: { design: 'automatic' } };
+  f.timeline.content = { source: { script: 1, voice: '', storyboard: '' }, narrationFrames: 200, scenes: [scene, saved] };
+  f.timeline.previewScenes = [scene, saved];
+  const proposed = proposeLooks(f.timeline, f.design, 'landscape', [], []);
+  assert.equal(proposed.length, 1);
+  assert.ok(proposed[0].typography?.animation && proposed[0].typography?.effect && proposed[0].typography?.font);
+  assert.deepEqual(proposeLooks(f.timeline, { ...f.design, settings: { ...defaultDesign, template: 'demo',
+    typography: { design: 'automatic' } } }, 'portrait', [], []), []);
+});
+
+test('explicit Director narration authorization is scoped and replay-safe through the shared provider service', async (t) => {
+  const f = fixture(); t.after(() => f.db.close());
+  script(f);
+  f.media.voiceDuration = null;
+  f.media.voice = null;
+  let calls = 0;
+  const voice = {
+    state: () => ({ approved: { revision: 1 }, busy: false, versions: [], preferredGemini: { voice: 'Charon' }, rate: 0 }),
+    generateSelected: (input: { provider: string; confirmed: boolean }) => {
+      assert.equal(input.provider, 'gemini');
+      assert.equal(input.confirmed, true);
+      calls++;
+      return Promise.resolve();
+    },
+  } as unknown as VoiceService;
+  const director = f.reopen(voice);
+  let plan = director.propose(f.project, 0, 'custom', 'Generate narration', 'portrait');
+  await assert.rejects(director.generateVoice(f.project, plan.revision, 'unapproved'));
+  plan = director.change(f.project, plan.revision, 'approve');
+  plan = director.change(f.project, plan.revision, 'confirm-facts', plan.factToken);
+  assert.equal(plan.voice?.provider, 'gemini');
+  const before = plan;
+  plan = await director.generateVoice(f.project, before.revision, before.voice!.token);
+  assert.equal(plan.voice, undefined);
+  await assert.rejects(f.reopen(voice).generateVoice(f.project, before.revision, before.voice!.token));
+  assert.equal(calls, 1);
+});

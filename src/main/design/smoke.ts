@@ -346,6 +346,41 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     console.log(`Catalog gallery mounted at most 12 cards per page · ${sample.pages} pages · ${sample.cards} designs · ${sample.milliseconds} ms`);
   }
   console.log('Phase 7A verified Storyboard import, four timing tracks, proxy seeking, persistent edits, undo/redo and Design Studio reapproval');
+  if (process.env.Y4_VERIFY_DIRECTOR === '1') {
+    const project = motionProject.id;
+    const results = await window.webContents.executeJavaScript(`
+      (async () => {
+        const project = '${project}';
+        const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === text);
+        const wait = async (predicate) => {
+          for (let tries = 0; tries < 200; tries++) {
+            const found = predicate();
+            if (found) return found;
+            await new Promise((resolve) => setTimeout(resolve, 30));
+          }
+          throw new Error('Director page did not become ready.');
+        };
+        button('AI Director').click();
+        await wait(() => !button('Propose production plan')?.disabled && button('Propose production plan'));
+        const api = window.studioDirector;
+        let plan = await api.propose({ project, revision: 0, source: 'provided-script', request: 'Fadlan eeg naqshad', format: 'portrait' });
+        const update = (change, token) => api.change({ project, revision: plan.revision, change, token });
+        plan = await update('approve');
+        const before = plan.next;
+        if (before?.action !== 'look' || !before.looks.every((item) => item.typography)) throw new Error('Director look proposal missing.');
+        plan = await update('apply', before.token);
+        plan = await update('pause');
+        const halted = plan.status;
+        plan = await update('resume');
+        const timeline = await window.studioTimeline.state(project);
+        const design = await window.studioDesign.state(project);
+        return { halted, status: plan.status, language: plan.language, typography: !!timeline.content.scenes[0].typography, approval: design.approval };
+      })()
+    `);
+    assert.deepEqual(results, { halted: 'paused', status: 'active', language: 'Somali', typography: true, approval: 'outdated' });
+    console.log('Phase 8 Electron smoke verified the imported script, Director navigation, approval, scene typography, pause/resume, and design invalidation.');
+    return;
+  }
   if (process.env.Y4_VERIFY_TYPOGRAPHY === '1') {
     await smokeTypography(window, page, directory, design, motionProject.id, Number(motionSmoke));
     return;

@@ -38,6 +38,7 @@ export interface TimelineState {
   assets: { id: string; title: string; frames: number; generated: boolean; scenes: number[] | null }[];
 }
 export type TimelineEdit =
+  | { kind: 'director-look'; looks: import('../director-contracts.ts').SceneLook[] }
   | { kind: 'design-all'; mode: 'automatic' | 'reset'; format: import('../design/contracts.ts').Format }
   | { kind: 'typography'; scene: number; typography: TypographySettings | null }
   | { kind: 'design'; scene: number; template: TemplateId | 'automatic' | null; format?: import('../design/contracts.ts').Format }

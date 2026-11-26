@@ -12,9 +12,9 @@ const editorialCues: { category: DesignCategory; terms: RegExp; reason: string }
     reason: 'A device frame suits the mobile app discussed in the script.' },
 ];
 
-export function rankTemplates({ primary, reason, clips, format, recent, favorites, topic = '', compact = true }: {
+export function rankTemplates({ primary, reason, clips, format, recent, favorites, topic = '', compact = true, limit = 3 }: {
   primary: TemplateId; reason: string; clips: readonly Pick<DesignClip, 'width' | 'height' | 'provenance'>[];
-  format: Format; topic?: string; recent: readonly TemplateId[]; favorites: readonly TemplateId[]; compact?: boolean;
+  format: Format; topic?: string; recent: readonly TemplateId[]; favorites: readonly TemplateId[]; compact?: boolean; limit?: number;
 }) {
   const ratio = format === 'landscape' ? 16 / 9 : 9 / 16;
   const matching = clips.some(({ width, height }) => Math.min(width / height / ratio, ratio / (width / height)) >= 0.75);
@@ -44,5 +44,5 @@ export function rankTemplates({ primary, reason, clips, format, recent, favorite
     if (favorites.includes(entry.id)) { score += 4; reasons.push('Saved in your favorites.'); }
     if (recent.includes(entry.id)) score -= Math.max(2, 14 - recent.indexOf(entry.id));
     return { id: entry.id, score, reason: reasons.join(' ') || 'An alternative from the local template gallery.' };
-  }).sort((left, right) => right.score - left.score || left.id.localeCompare(right.id)).slice(0, 3);
+  }).sort((left, right) => right.score - left.score || left.id.localeCompare(right.id)).slice(0, limit);
 }

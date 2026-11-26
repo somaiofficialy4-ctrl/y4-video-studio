@@ -1,3 +1,5 @@
+import { DirectorService } from './director/service.ts';
+import { registerDirector } from './director/ipc.ts';
 import { TypographyFonts } from './design/typography-fonts.ts';
 import { TimelineService } from './timeline/service.ts';
 import { registerTimeline } from './timeline/ipc.ts';
@@ -94,6 +96,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   const typographyFonts = new TypographyFonts(join(dataPath, 'typography-fonts'), join(__dirname, 'typography-fonts.py'));
   registerTimeline(timeline, handle, (id) => !!typographyFonts.get(id));
   design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine, timeline, typographyFonts);
+  registerDirector(new DirectorService(db, design, media, timeline, voice), handle);
   registerDesign(design, handle, smokeDirectory ? async () => ({
     canceled: false, filePaths: [join(smokeDirectory, 'design-logo.png')],
   }) : undefined, smokeDirectory ? async () => ({

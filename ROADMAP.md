@@ -85,7 +85,7 @@ Phase 7B.3 is manually approved. Phase 7C adds the offline Typography Studio to 
 
 **Dependencies**
 
-All three Phase 7B subphases verified and approved, with the canonical timeline, Research Center, Assistant, Flow Studio and Design Studio.
+All three Phase 7B subphases verified and approved, with the canonical timeline, Research Center, Assistant, Flow Studio and Design Studio. Phase 7C has passed manual review. See [Phase 8 progress](PHASE_8_PROGRESS.md) for the current implementation and remaining verification.
 
 - Build on Phase 7B.1 proxy playback with formal production preview and local quality gates. Check frame duration, audio, black/frozen or missing footage, label/provenance, safe areas, opening/logo/outro, and rights. Add version-bound preview/final production approval and human factual verification. A claim links to evidence, verdict, reviewer and revision. Flag contradictory/missing sources and invalidate edited claims. Local review remains the complete fallback.
 - Persist AI Director jobs with scoped proposals, state transitions, pause, resume, cancel, retry and distinct generation approvals. Extend Trend Finder, Viral Hook Generator, Somali Script Writer, Prompt Optimizer, storyboard and footage proposals using local rules and optional Gemini within the approved budget. Reuse memory only with approved context. Preview documents what changed and which steps need reapproval.
@@ -150,7 +150,7 @@ Use system-browser OAuth with state, provider-required PKCE and exact registered
 
 Stable Phase 7–11 contracts, migration and backup recovery. External capabilities may remain disabled where unavailable.
 
-- Integrate first-run setup, diagnostics, approval continuity, release checks and local restore. Profile a complete 60-second render in both formats on the EliteBook, measure CPU/RAM/disk and time, exercise long-running queues and safe cancellation, and enable acceleration only after repeatable verification. Bundle pinned dependencies and a signed or checksummed Kali x86_64 .deb with install, upgrade and removal instructions.
+- Integrate first-run setup, diagnostics, approval continuity, release checks and local restore. Verify full-duration typography in both masters and profile a complete 60-second render in both formats on the EliteBook, measure CPU/RAM/disk and time, exercise long-running queues and safe cancellation, and enable acceleration only after repeatable verification. Bundle pinned dependencies and a signed or checksummed Kali x86_64 .deb with install, upgrade and removal instructions.
 - **Acceptance.** Clean install, upgrade from a Phase 6.1 fixture and recovery preserve approved data, prove both 1080p masters and manual publishing without Plus, and exercise all enabled adapters with mock failure and policy gates. Document resource budgets, installer test results and remaining conditional capabilities. No external generation in automated regressions. System dependency setup asks permission. Updates must never discard project data.
 
 **Recommended next step**
