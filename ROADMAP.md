@@ -105,6 +105,8 @@ Phase 7 timeline and Phase 8 local preview, fact and production approvals. Advan
 
 ## Phase 10 — Google Drive, Subscription, Credit, and System Management
 
+Local Drive, backup and subscription workflows are implemented. See [Phase 10 progress](PHASE_10_PROGRESS.md) for the verified scope, OAuth setup, and remaining system management work.
+
 **Dependencies**
 
 Export/queue metadata from Phase 9, SQLite consistency and secrets boundaries from the existing app.

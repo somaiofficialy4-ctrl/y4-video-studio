@@ -86,15 +86,17 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, Gtk
 provider = sys.argv[1]
-dialog = Gtk.Dialog(title="Y4 Video Studio — " + provider + " API key", modal=True)
+passphrase = len(sys.argv) > 2 and sys.argv[2] == "passphrase"
+label = "Backup archive passphrase" if passphrase else provider + " API key"
+dialog = Gtk.Dialog(title="Y4 Video Studio — " + label, modal=True)
 dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-dialog.add_button("Save key", Gtk.ResponseType.OK)
+dialog.add_button("Continue" if passphrase else "Save key", Gtk.ResponseType.OK)
 dialog.set_default_response(Gtk.ResponseType.OK)
 dialog.set_keep_above(True)
 entry = Gtk.Entry()
 entry.set_visibility(False)
 entry.set_activates_default(True)
-entry.set_placeholder_text(provider + " API key")
+entry.set_placeholder_text(label)
 entry.set_max_length(1024)
 entry.set_margin_start(18)
 entry.set_margin_end(18)
@@ -109,10 +111,11 @@ def paste(widget):
     widget.stop_emission_by_name("paste-clipboard")
     clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
     # Trim before GTK can truncate a multiline paste at its first newline.
-    text = (clipboard.wait_for_text() or "").strip()
+    copied = clipboard.wait_for_text() or ""
+    text = copied if passphrase else copied.strip()
     if not text:
         error.set_text("The clipboard has no API key to paste.")
-    elif any(character.isspace() for character in text):
+    elif (any(character in text for character in "\\r\\n") if passphrase else any(character.isspace() for character in text)):
         error.set_text("The copied text contains whitespace inside the key. Copy the key again from the provider.")
     elif len(text) > 1024:
         error.set_text("The copied API key is too long.")
@@ -122,7 +125,7 @@ def paste(widget):
         error.set_text("")
 
 entry.connect("paste-clipboard", paste)
-paste_button = Gtk.Button(label="Paste key")
+paste_button = Gtk.Button(label="Paste passphrase" if passphrase else "Paste key")
 paste_button.connect("clicked", lambda *_: entry.emit("paste-clipboard"))
 dialog.get_content_area().add(paste_button)
 dialog.show_all()
@@ -132,10 +135,10 @@ if dialog.run() == Gtk.ResponseType.OK:
 dialog.destroy()
 `;
 
-export async function promptForKey(provider = 'Gemini'): Promise<string | null> {
+export async function promptForKey(provider = 'Gemini', archivePassphrase = false, signal?: AbortSignal): Promise<string | null> {
   try {
-    const { stdout } = await promisify(execFile)('/usr/bin/python3', ['-I', '-c', prompt, provider], {
-      timeout: 180_000,
+    const { stdout } = await promisify(execFile)('/usr/bin/python3', ['-I', '-c', prompt, provider, ...(archivePassphrase ? ['passphrase'] : [])], {
+      timeout: 180_000, signal,
     });
     if (!stdout) return null;
     const value: unknown = JSON.parse(stdout);

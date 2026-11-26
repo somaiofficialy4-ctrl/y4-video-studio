@@ -1,3 +1,4 @@
+import { providerRecord } from '../operations/providers.ts';
 import { randomUUID } from 'node:crypto';
 import { flowCost, flowDays, flowModels, type FlowCredits, type FlowCreditSettings, type FlowDraft, type FlowRequest, type FlowState } from '../../flow-contracts.ts';
 import type { StudioDatabase } from '../database.ts';
@@ -103,6 +104,7 @@ export class FlowService {
   approve(draft: FlowDraft, expected: number): FlowRequest {
     const date = this.now();
     const prepared = this.prepare(draft, date);
+    if (!providerRecord(this.studio, 'Google Flow').settings.enabled) throw new Error('Google Flow is disabled in Subscriptions & APIs.');
     if (expected !== prepared.credits) throw new Error('The estimate changed. Review the new cost before approving.');
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -129,6 +131,7 @@ export class FlowService {
   }
 
   open(project: string, id: string) {
+    if (!providerRecord(this.studio, 'Google Flow').settings.enabled) throw new Error('Google Flow is disabled in Subscriptions & APIs.');
     const item = this.get(project, id);
     if (item.status !== 'reserved') throw new Error('Approve a new generation to continue.');
     this.prepare(item);

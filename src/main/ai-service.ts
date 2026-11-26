@@ -1,3 +1,4 @@
+import { enforceProvider } from './operations/providers.ts';
 import { describeProjectStatus, projectStatusLanguage, unavailableStatus, type ProductionSnapshot } from './director/status.ts';
 import { geminiTtsModel, type GeminiVoice } from '../voice-contracts.ts';
 import { requestGeminiSpeech, SpeechFailure, speechTimeoutMs } from './voice/gemini.ts';
@@ -360,7 +361,7 @@ export class AiService {
     if (requestText.includes(key) || text.includes(key) || style.includes(key)) {
       throw new Error('Remove the API key from the narration or voice settings.');
     }
-    this.checkLimits(config);
+    this.checkLimits(config, true);
     const now = this.now();
     const usage = this.data.startUsage(sample ? 'tts-test' : 'tts-narration', geminiTtsModel, now);
     const controller = new AbortController();
@@ -405,8 +406,9 @@ export class AiService {
     return this.key.read();
   }
 
-  private checkLimits(config: AiConfig & { blockedUntil: number }): void {
+  private checkLimits(config: AiConfig & { blockedUntil: number }, speech = false): void {
     const now = this.now();
+    enforceProvider(this.database, speech ? 'Gemini TTS' : 'Gemini API', now);
     if (config.blockedUntil > now) throw new Error('Gemini requests are paused after a quota or rate-limit response. Check Google AI Studio and try again later.');
     if (this.data.countSince(utcStart(now)) >= config.dailyLimit) throw new Error('The studio reached its local UTC daily request limit.');
     if (this.data.countSince(now - 60_000) >= config.minuteLimit) throw new Error('The studio reached its local one-minute request limit.');

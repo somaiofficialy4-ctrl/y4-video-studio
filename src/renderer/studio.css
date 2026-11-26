@@ -204,3 +204,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .phase9-gallery img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 5px; }
 .phase9-editor fieldset { display: grid; gap: 8px; min-width: 0; }
 @media (max-width: 900px) { .phase9-editor { grid-template-columns: minmax(0, 1fr); } }
+
+.ops-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(192px, 1fr)); gap: 12px; }
+.ops-grid article { border: 1px solid #b7deef; border-radius: 10px; padding: 12px; background: #f6fbff; color: #142d41; }
+.ops-grid article button[aria-pressed=true] { outline: 2px solid #38bdf8; }

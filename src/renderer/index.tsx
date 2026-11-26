@@ -18,6 +18,7 @@ import { MediaPage } from './media.tsx';
 import './studio.css';
 
 import type { Phase9Api } from '../publishing-contracts.ts';
+const OperationsPage = lazy(() => import('./operations.tsx'));
 const ThumbnailPage = lazy(() => import('./thumbnail.tsx'));
 const PublishingPage = lazy(() => import('./publishing.tsx'));
 
@@ -29,11 +30,11 @@ const navigation = {
   Workspace: ['Dashboard', 'Create Video', 'Content Import', 'Projects'],
   Intelligence: ['AI Director', 'AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
   Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio'],
-  Studio: ['System Health', 'Settings'],
+  Studio: ['Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Settings'],
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
-const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
+const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
   'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -194,6 +195,9 @@ function App() {
         openScript={(id) => production('Script Editor', id)} />}
       {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
+      {(page === 'Drive & Backups' || page === 'Subscriptions & APIs') && <Suspense fallback={<p>Loading local operations…</p>}>
+        <OperationsPage key={page} view={page === 'Drive & Backups' ? 'drive' : 'providers'} projects={projects ?? []} />
+      </Suspense>}
       {page === 'System Health' && <SystemHealth />}
       {page === 'Thumbnail Studio' && <Suspense fallback={<p>Loading Thumbnail Studio…</p>}>
         <ThumbnailPage projects={projects ?? []} initialProject={productionProject} openFlow={(id) => production('Google Flow Studio', id)} />

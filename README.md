@@ -297,3 +297,7 @@ npm start
 ## Thumbnail and Publishing Studio
 
 After current production approval, Export Center can reuse same-session native orientation reviews. Thumbnail Studio saves project-specific landscape images and portrait covers with local Remotion and HyperFrames renders. Publishing Studio assembles platform packages from the two validated masters and records manually confirmed publication links. See [Phase 9 progress and manual checks](PHASE_9_PROGRESS.md).
+
+## Drive, backups and subscriptions
+
+Use **Drive & Backups** for local workspace snapshots, optional passphrase encryption, staged restoration and authorized Drive transfers. Use **Subscriptions & APIs** for manual plan dates, provider-reported quota snapshots, local usage, request limits and secure credential controls. See [Phase 10 setup and verification](PHASE_10_PROGRESS.md).

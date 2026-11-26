@@ -23,7 +23,7 @@ const endpoints = {
 export class MediaHttpError extends Error {
   constructor(readonly status: number) { super(`The server returned HTTP ${status}.`); }
 }
-export interface StockQuota { resetAt: number; exhausted: boolean }
+export interface StockQuota { resetAt: number; exhausted: boolean; remaining?: number; limit?: number }
 export async function stockJson(provider: StockProvider, query: URLSearchParams, key: string, knownReset?: number) {
   if (!key) throw new Error(`Save a ${provider} API key in Settings.`);
   const url = new URL(endpoints[provider]);
@@ -70,8 +70,11 @@ export async function publicResponse(value: string, maxBytes: number, allow: (ur
         const seconds = typeof reset === 'string' && /^\d+$/.test(reset) ? Number(reset) : 0;
         const resetAt = auth && seconds ? Math.min(8.64e15, auth.provider === 'Pixabay'
           ? Date.now() + seconds * 1000 : seconds * 1000) : undefined;
-        const quota = resetAt && resetAt > Date.now()
-          ? { resetAt, exhausted: res.headers['x-ratelimit-remaining'] === '0' } : undefined;
+        const requestCount = (value: string | string[] | undefined) =>
+          typeof value === 'string' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+        const remaining = requestCount(res.headers['x-ratelimit-remaining']);
+        const limit = requestCount(res.headers['x-ratelimit-limit']);
+        const quota = resetAt && resetAt > Date.now() ? { resetAt, exhausted: remaining === 0, remaining, limit } : undefined;
         if (status !== 200 || !acceptType(type) || Number(res.headers['content-length']) > maxBytes ||
             (res.headers['content-encoding'] && res.headers['content-encoding'] !== 'identity')) {
           res.destroy();

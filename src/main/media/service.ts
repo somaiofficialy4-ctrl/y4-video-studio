@@ -1,3 +1,4 @@
+import { enforceProvider, providerRecord } from '../operations/providers.ts';
 import { flowModels, flowUrl } from '../../flow-contracts.ts';
 import { imageFormats, prepareImage } from './image.ts';
 import { createHash, randomUUID } from 'node:crypto';
@@ -443,6 +444,7 @@ export class MediaService {
         if (last && now - last.created < 10_000) throw new Error('Wait 10 seconds between connection tests.');
         this.cache.cache(key, true, now);
       }
+      enforceProvider(this.db, provider, Date.now(), true);
       const result = this.network.stock
         ? await this.network.stock(provider, query, previous?.resetAt, verify)
         : await findStock(provider, query, this.keys?.read(provider) ?? '', previous?.resetAt, verify);
@@ -472,7 +474,7 @@ export class MediaService {
     }
   }
   private providerEnabled(provider: StockProvider) {
-    return this.network.enabled?.(provider) ?? this.keys?.enabled(provider) ?? false;
+    return providerRecord(this.db, provider).settings.enabled && (this.network.enabled?.(provider) ?? this.keys?.enabled(provider) ?? false);
   }
   private enabledStock() {
     return stockProviders.filter((provider) => this.providerEnabled(provider));

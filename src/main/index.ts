@@ -1,3 +1,10 @@
+import { CredentialStore } from './credentials.ts';
+import { validRestoredName } from './operations/archive.ts';
+import { authorizeDesktop, DriveAuth } from './operations/oauth.ts';
+import { DriveClient } from './operations/drive.ts';
+import { ProviderDashboard } from './operations/providers.ts';
+import { Operations } from './operations/service.ts';
+import { registerOperations } from './operations/ipc.ts';
 import { ThumbnailService } from './publishing/thumbnails.ts';
 import { PublishingService } from './publishing/packages.ts';
 import { registerPublishing } from './publishing/ipc.ts';
@@ -18,9 +25,9 @@ import { FlowService } from './flow/service.ts';
 import { registerFlow } from './flow/ipc.ts';
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session } from 'electron';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { smokeDesign } from './design/smoke.ts';
 import { pathToFileURL } from 'node:url';
 import { channels } from '../contracts.ts';
@@ -39,8 +46,24 @@ import { inspectSystem } from './health.ts';
 import * as validate from './validation.ts';
 
 const smoke = process.argv.includes('--y4-smoke');
+const operationsSmoke = smoke && process.env.Y4_VERIFY_OPERATIONS === '1' ? mkdtempSync(join(tmpdir(), 'y4-operations-smoke-')) : null;
 const smokeDirectory = smoke ? mkdtempSync(join(tmpdir(), 'y4-smoke-')) : null;
+const profileFlag = '--y4-restored=';
+const requestedProfile = !smoke ? process.argv.find((value) => value.startsWith(profileFlag))?.slice(profileFlag.length) : undefined;
+function workspace(path: string) {
+  if (!isAbsolute(path) || !validRestoredName(path) || realpathSync(path) !== path ||
+      !lstatSync(path).isDirectory() || !lstatSync(join(path, 'studio.sqlite')).isFile()) {
+    throw new Error('The restored local workspace is unavailable.');
+  }
+  return path;
+}
+let invalidRequestedWorkspace = false;
 if (smokeDirectory) app.setPath('userData', smokeDirectory);
+else if (requestedProfile) {
+  try { app.setPath('userData', workspace(requestedProfile)); }
+  catch { invalidRequestedWorkspace = true; }
+}
+const secondary = !!requestedProfile && app.getPath('userData') === requestedProfile;
 app.disableHardwareAcceleration();
 protocol.registerSchemesAsPrivileged([{ scheme: 'y4-media', privileges: { standard: true, secure: true, stream: true, corsEnabled: true } }]);
 
@@ -53,6 +76,7 @@ let design: DesignService | undefined;
 let exportsService: ExportService | undefined;
 let thumbnails: ThumbnailService | undefined;
 let publishing: PublishingService | undefined;
+let operations: Operations | undefined;
 let proofEngine: ProofEngine | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
@@ -120,7 +144,19 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   }) : undefined, smokeDirectory ? async () => ({
     canceled: false, filePaths: [join(__dirname, 'typography-fonts', 'orbitron.ttf')],
   }) : undefined);
-  registerFlow(new FlowService(db, media), handle, smokeDirectory ? {
+  const flow = new FlowService(db, media);
+  operations = new Operations(db, dataPath, new DriveAuth(new CredentialStore(join(dataPath, 'drive.credential'),
+    safeStorage, 'Google Drive', (value) => value)), new DriveClient(),
+    new ProviderDashboard(db, ai, flow, providerKeys), { exports: exportsService, thumbnails, publishing }, secondary);
+  registerOperations(operations, handle, (path) => {
+    if (smoke) throw new Error('Workspace relaunch is disabled in smoke tests.');
+    const args = process.argv.slice(1).filter((part) => !part.startsWith(profileFlag));
+    if (path) args.push(profileFlag + workspace(path));
+    app.relaunch({ args });
+    app.quit();
+  }, operationsSmoke ? { folder: () => operationsSmoke, archive: () => operations?.state().archive } : undefined);
+  operations.startScheduler();
+  registerFlow(flow, handle, smokeDirectory ? {
     open: async (url) => { if (url !== flowUrl) throw new Error('Unexpected Flow URL.'); },
     pick: async () => ({ canceled: false, filePaths: [join(smokeDirectory, 'flow-fixture.png')] }),
   } : undefined);
@@ -144,6 +180,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
 }
 
 async function launch(): Promise<void> {
+  if (invalidRequestedWorkspace) throw new Error('The restored workspace is unavailable. Launch normally to open the original workspace.');
   const dataPath = app.getPath('userData');
   database = new StudioDatabase(join(dataPath, 'studio.sqlite'));
   registerHandlers(database, dataPath);
@@ -402,6 +439,42 @@ async function launch(): Promise<void> {
     console.log(flowSmoke);
     if (!voice || !design || !proofEngine) throw new Error('Design services unavailable.');
     await smokeDesign({ window, page, directory: smokeDirectory, database, media, voice, design, proofEngine });
+    if (operationsSmoke) {
+      const result = await window.webContents.executeJavaScript(`
+        (async () => {
+          const api = window.studioOperations;
+          const button = (name) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === name);
+          const state = await api.state();
+          if (state.active || state.providers.length !== 8) throw new Error('Operation defaults failed.');
+          button('Drive & Backups').click();
+          for (let attempts = 0; attempts < 160 && !button('Create local backup'); attempts++) await new Promise((resolve) => setTimeout(resolve, 50));
+          if (!button('Create local backup')) throw new Error('Drive UI did not render.');
+          await api.backup({ includeMedia: true });
+          const rejected = await api.restore({ confirmed: false }).then(() => false, () => true);
+          if (!rejected) throw new Error('Restore confirmation was bypassed.');
+          const restored = await api.restore({ confirmed: true });
+          button('Subscriptions & APIs').click();
+          for (let attempts = 0; attempts < 160 && !button('Google AI Plus'); attempts++) await new Promise((resolve) => setTimeout(resolve, 50));
+          if (!button('Google AI Plus')) throw new Error('Subscriptions UI did not render.');
+          return restored.restored;
+        })()
+      `);
+      const restored = new StudioDatabase(join(result, 'studio.sqlite'));
+      try {
+        if (restored.list().length !== database.list().length) throw new Error('Restored projects differ.');
+      } finally { restored.close(); }
+      const grant = await authorizeDesktop({ id: 'test.apps.googleusercontent.com', secret: 'test' }, async (url) => {
+        const query = new URL(url).searchParams;
+        const callback = new URL(query.get('redirect_uri')!);
+        callback.search = new URLSearchParams({ code: 'local-fixture-code', state: 'a'.repeat(64) }).toString();
+        if ((await fetch(callback)).status !== 400) throw new Error('OAuth callback accepted the wrong state.');
+        callback.searchParams.set('state', query.get('state')!);
+        if (query.get('code_challenge_method') !== 'S256' || (await fetch(callback)).status !== 200) throw new Error('Desktop OAuth callback failed.');
+      }, AbortSignal.timeout(10_000));
+      if (grant.code !== 'local-fixture-code') throw new Error('OAuth fixture grant failed.');
+      console.log('Phase 10 Electron smoke verified both dashboards, offline backup, explicit restore, project recovery and the loopback OAuth state check.');
+    }
+
     app.quit();
   }
 }
@@ -413,13 +486,14 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (exportShutdown) return;
   exportShutdown = true;
-  void Promise.allSettled([exportsService.close(), thumbnails?.close(), publishing?.close()]).finally(() => {
+  void Promise.allSettled([exportsService.close(), thumbnails?.close(), publishing?.close(), operations?.close()]).finally(() => {
     exportsService = undefined;
     app.quit();
   });
 });
 app.on('will-quit', () => { proofEngine?.close(); voice?.close(); ai?.close(); database?.close(); });
 process.once('exit', () => {
+  if (operationsSmoke) rmSync(operationsSmoke, { recursive: true, force: true });
   if (smokeDirectory) rmSync(smokeDirectory, { recursive: true, force: true });
 });
 const ownsInstance = smoke || app.requestSingleInstanceLock();

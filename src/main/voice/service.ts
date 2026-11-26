@@ -1,3 +1,4 @@
+import { enforceProvider } from '../operations/providers.ts';
 import { readImportReview } from '../content/review.ts';
 import { hasY4Hook } from '../../content-contracts.ts';
 import { approvedVersion, draftPreviewVersion, workingVersion } from '../content/preview.ts';
@@ -214,6 +215,7 @@ export class VoiceService {
       } else {
         const textFile = join(staging, 'narration.txt');
         writeFileSync(textFile, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        enforceProvider(this.db, 'Muuse Neural', Date.now(), true);
         await this.audio.synthesize(textFile, raw, rate, signal);
         rmSync(textFile);
       }

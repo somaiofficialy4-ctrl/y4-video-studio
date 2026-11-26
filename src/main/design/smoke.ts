@@ -60,11 +60,12 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       data.items.add(new File([text], 'narration.md', { type: 'text/markdown' }));
       file.files = data.files;
       file.dispatchEvent(new Event('change', { bubbles: true }));
-      (await waitFor(() => button('Save original source')?.disabled === false && button('Save original source'), 'Original file save')).click();
+      (await waitFor(() => button('Save original source')?.matches(':enabled') && button('Save original source'), 'Original file save')).click();
+      await waitFor(() => document.body.textContent.includes('Original source saved in this project.'), 'Original source commit');
       if (${JSON.stringify(typographyHeadline)}) {
         fill(await waitFor(() => field('Publication headline'), 'Publication headline'), ${JSON.stringify(typographyHeadline)});
       }
-      (await waitFor(() => button('Use Original Script')?.disabled === false && button('Use Original Script'), 'Original draft')).click();
+      (await waitFor(() => button('Use Original Script')?.matches(':enabled') && button('Use Original Script'), 'Original draft')).click();
       await waitFor(() => document.body.textContent.includes('Saved script draft 1.'), 'Local source draft');
       const draft = await window.studioContent.state(project);
       const source = await window.studioContent.source({ project, id: draft.script.imported.id });
@@ -111,7 +112,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         button('Save factual and rights review'), 'Review after Draft Preview');
       const current = await window.studioContent.state(project);
       if (current.script.revision !== draft.script.revision || !current.preview) throw new Error('Draft Preview altered the saved revision.');
-      (await waitFor(() => button('Use Original Script')?.disabled === false && button('Use Original Script'), 'Repeated original action')).click();
+      (await waitFor(() => button('Use Original Script')?.matches(':enabled') && button('Use Original Script'), 'Repeated original action')).click();
       await waitFor(() => document.body.innerText.includes('Saved script draft 1.'), 'Unchanged original action');
       if ((await window.studioResearch.scripts(project)).versions.length !== 1) throw new Error('Repeated original action created a revision.');
       fill(field('Factual verification'), 'no-factual-claims');

@@ -1,3 +1,4 @@
+import { operationChannels, type OperationsApi } from './operations-contracts.ts';
 import { phase9Channels, type Phase9Api } from './publishing-contracts.ts';
 import { exportChannels, type ExportApi } from './export-contracts.ts';
 import { directorChannels, type DirectorApi } from './director-contracts.ts';
@@ -195,3 +196,25 @@ const phase9: Phase9Api = {
   cancel: (input) => ipcRenderer.invoke(phase9Channels.cancel, input),
 };
 contextBridge.exposeInMainWorld('studioPhase9', phase9);
+
+const operations: OperationsApi = {
+  state: () => ipcRenderer.invoke(operationChannels.state),
+  setup: () => ipcRenderer.invoke(operationChannels.setup),
+  connect: () => ipcRenderer.invoke(operationChannels.connect),
+  disconnect: (input) => ipcRenderer.invoke(operationChannels.disconnect, input),
+  select: (input) => ipcRenderer.invoke(operationChannels.select, input),
+  quota: () => ipcRenderer.invoke(operationChannels.quota),
+  backup: (input) => ipcRenderer.invoke(operationChannels.backup, input),
+  restore: (input) => ipcRenderer.invoke(operationChannels.restore, input),
+  schedule: (input) => ipcRenderer.invoke(operationChannels.schedule, input),
+  upload: (input) => ipcRenderer.invoke(operationChannels.upload, input),
+  retry: (input) => ipcRenderer.invoke(operationChannels.retry, input),
+  download: (input) => ipcRenderer.invoke(operationChannels.download, input),
+  cancel: () => ipcRenderer.invoke(operationChannels.cancel),
+  openRestore: (input) => ipcRenderer.invoke(operationChannels.openRestore, input),
+  original: (input) => ipcRenderer.invoke(operationChannels.original, input),
+  provider: (input) => ipcRenderer.invoke(operationChannels.provider, input),
+  flow: (input) => ipcRenderer.invoke(operationChannels.flow, input),
+  gemini: (input) => ipcRenderer.invoke(operationChannels.gemini, input),
+};
+contextBridge.exposeInMainWorld('studioOperations', operations);
