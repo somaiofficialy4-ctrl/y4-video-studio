@@ -7,11 +7,12 @@ import type { Project } from '../contracts.ts';
 import { DesignComposition, type DesignCompositionProps } from '../design/composition.tsx';
 import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignSettings,
   type DesignState, type Format, type RemotionTemplateId } from '../design/contracts.ts';
+import { editorialDefaults } from '../design/editorial-visual.ts';
 import { remotionRecipe, hyperframesRecipe } from '../design/editorial-recipes.ts';
 import { needsEncodedPreview } from '../design/segments.ts';
 import { isHyperFramesTemplate } from '../design/hyperframes.ts';
 import type { GalleryPreferences } from '../design/catalog.ts';
-import { defaultStyle, styleRanges, type DesignStyle } from '../design/style.ts';
+import { styleRanges, type DesignStyle } from '../design/style.ts';
 import { TemplateGallery } from './template-gallery.tsx';
 
 declare global { interface Window { studioDesign: DesignApi } }
@@ -148,7 +149,7 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
     setProof(undefined);
   };
 
-  const style = settings.style ?? defaultStyle;
+  const style = settings.style ?? editorialDefaults(remotionRecipe(selected) ?? hyperframesRecipe(selected));
   const decorate = <K extends keyof DesignStyle>(key: K, value: DesignStyle[K]) =>
     set('style', { ...style, [key]: value });
 

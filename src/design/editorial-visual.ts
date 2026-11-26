@@ -17,6 +17,17 @@ const frameStyle = {
   inset: { radius: 2, bar: 0, border: '#8aabbd', shadow: '0 7px 0 #b5ccda' },
 } as const;
 
+const treatments = {
+  report: { font: 'system', weight: 820, spacing: '-.04em', lineHeight: 1.04 },
+  technical: { font: 'mono', weight: 700, spacing: '-.055em', lineHeight: 1.08 },
+  feature: { font: 'editorial', weight: 700, spacing: '-.045em', lineHeight: 1.04 },
+  quiet: { font: 'system', weight: 570, spacing: '-.025em', lineHeight: 1.10 },
+} as const;
+
+export function editorialDefaults(recipe?: EditorialRecipe) {
+  return recipe?.treatment ? { ...defaultStyle, font: treatments[recipe.treatment].font, background: 'white' as const } : defaultStyle;
+}
+
 export function editorialLayout(recipe: EditorialRecipe, format: Format, settings: DesignSettings, scale: number) {
   const [screen, title, graphic] = recipe[format];
   const custom = settings.style ?? defaultStyle;
@@ -24,8 +35,10 @@ export function editorialLayout(recipe: EditorialRecipe, format: Format, setting
   const { x, y, w, h } = sizedArea({ x: screen[0], y: screen[1], w: screen[2], h: screen[3] }, custom.frameSize);
   const portrait = format === 'portrait';
   const nominal = portrait ? 59 : title[2] < 26 ? 59 : 76;
+  const headlineSize = recipe.treatment && title[2] <= 34 ? Math.min(nominal, 57) : nominal;
   const footerTitle = title[3] <= 13;
-  const font = settings.style?.font ?? (recipe.motif === 'folio' || recipe.frame === 'film' ? 'editorial' :
+  const treatment = recipe.treatment && treatments[recipe.treatment];
+  const font = settings.style?.font ?? treatment?.font ?? (recipe.motif === 'folio' || recipe.frame === 'film' ? 'editorial' :
     recipe.motif === 'stack' ? 'mono' : 'system');
   return {
     screen: { x, y, w, h }, bar: frame.bar * scale,
@@ -35,8 +48,9 @@ export function editorialLayout(recipe: EditorialRecipe, format: Format, setting
     headline: { ...place(title), overflow: 'hidden', color: '#10283e' } satisfies CSSProperties,
     label: { fontSize: (footerTitle ? 19 : 24) * scale, color: '#16573f', fontWeight: 750, letterSpacing: '.07em' } satisfies CSSProperties,
     title: { margin: `${5 * scale}px 0 0`, fontFamily: fonts[font],
-      fontSize: Math.min(nominal, footerTitle ? 58 : nominal) * custom.textSize * scale / 100,
-      fontWeight: 850, letterSpacing: '-.038em', lineHeight: 1.03, overflowWrap: 'anywhere' } satisfies CSSProperties,
+      fontSize: Math.min(headlineSize, footerTitle ? 58 : headlineSize) * custom.textSize * scale / 100,
+      fontWeight: treatment?.weight ?? 850, letterSpacing: treatment?.spacing ?? '-.038em',
+      lineHeight: treatment?.lineHeight ?? 1.03, overflowWrap: 'anywhere' } satisfies CSSProperties,
     graphic: { ...place(graphic), overflow: 'hidden' } satisfies CSSProperties,
   };
 }
@@ -45,7 +59,7 @@ export function editorialGraphic(recipe: EditorialRecipe, scene: number, count: 
   const coordinate = (box: Box, rest: CSSProperties = {}) => ({ ...place(box), ...rest });
   const rule = (box: Box, background = accent) => coordinate(box, { background });
   const step = Math.min(scene, Math.max(0, count - 1));
-  switch (recipe.motif) {
+  switch ((step % 2 && recipe.chapterMotif) || recipe.motif) {
     case 'index':
       return Array.from({ length: 4 }, (_, i) => rule([3 + i * 24, 13, 18, 71], i === step % 4 ? accent : gradient));
     case 'compare':
@@ -65,6 +79,22 @@ export function editorialGraphic(recipe: EditorialRecipe, scene: number, count: 
     case 'sequence':
       return [rule([8, 17, 4, 70], '#10283e'), ...[6, 35, 64].map((y, i) =>
         rule([19, y, 75, 22], i === step % 3 ? accent : gradient))];
+    case 'aperture':
+      return [0, 1, 2, 3, 4].map((i) => coordinate([4 + i * 19, 12, 15, 76], {
+        background: i === step % 5 ? accent : gradient,
+        clipPath: 'polygon(18% 0, 100% 0, 82% 100%, 0 100%)',
+      }));
+    case 'timeline': {
+      const markers = Math.max(1, Math.min(count, 6));
+      const active = Math.floor(step * markers / Math.max(count, 1));
+      return [rule([4, 49, 92, 3], '#10283e'), ...Array.from({ length: markers }, (_, i) =>
+        coordinate([4 + i * 92 / markers, i % 2 ? 47 : 20, 7, 32], {
+          background: i === active ? accent : gradient, border: '1px solid #10283e', borderRadius: '35%',
+        }))];
+    }
+    case 'brackets':
+      return [coordinate([8, 12, 84, 76], { borderInline: `4px solid ${accent}` }),
+        rule([16, 32, 68, 3], '#10283e'), rule([16 + step % 4 * 13, 49, 26, 32], gradient)];
     case 'stack':
       return [coordinate([6, 15, 71, 49], { background: gradient, transform: 'skewY(-10deg)' }),
         coordinate([16, 29, 71, 49], { border: `2px solid ${accent}`, transform: 'skewY(-10deg)' }),
@@ -73,10 +103,13 @@ export function editorialGraphic(recipe: EditorialRecipe, scene: number, count: 
 }
 
 export function editorialEntrance(recipe: EditorialRecipe, remaining: number, scale = 1): CSSProperties {
+  if (remaining === 0 && recipe.treatment) return {};
   switch (recipe.reveal) {
     case 'rise': return { transform: `translateY(${24 * remaining * scale}px)`, opacity: 1 - .37 * remaining };
     case 'sweep': return { clipPath: `inset(0 ${28 * remaining}% 0 0)`, opacity: 1 - .18 * remaining };
     case 'depth': return { transform: `perspective(650px) rotateY(${-8 * remaining}deg) scale(${1 - .065 * remaining})` };
+    case 'lateral': return { transform: `translateX(${-38 * remaining * scale}px)`, opacity: 1 - .4 * remaining };
+    case 'shutter': return { clipPath: `inset(${20 * remaining}% 0 ${20 * remaining}% 0)`, opacity: 1 - .3 * remaining };
     case 'still': return {};
   }
 }

@@ -1,38 +1,46 @@
 # Phase 7B.3 progress
 
-Status is in progress. Start from commit `4a6665b` for the original dual-engine baseline. Phase 8 requires manual approval after this phase is complete.
+Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requires manual authorization.
 
-## Registered functional templates
+## Catalog checkpoint
+
+- **Implemented** · 261/1,000 (133/500 Remotion and 128/500 HyperFrames).
+- **Frame-verified in both orientations** · 71 from the baseline.
+- **Fully verified per template** · No catalog-wide count established. Opening frame evidence and full-master fixture coverage are recorded below.
+- **Remaining to implement** · 739 (367 Remotion, 372 HyperFrames).
+- **Remaining opening proof pairs** · 190 registered designs.
 
 | Category | Remotion | HyperFrames |
-| --- | --- | --- |
-| Technology News | 2 · `news`, `morning-brief` | 1 · `hf-tech-dispatch` |
-| AI News and Updates | 2 · `release-desk`, `implication-fold` | 3 · `hf-update-wire`, `hf-context-sheet`, `hf-research-update` |
-| AI Product Showcase | 2 · `showcase`, `product-isolation` | 1 · `hf-product-gallery` |
-| Website Demonstration | 2 · `demo`, `browser-dossier` | 2 · `hf-browser-story`, `hf-interface-walkthrough` |
-| Mobile App Showcase | 1 · `phone-vertical` | 2 · `hf-mobile-notebook`, `hf-phone-review` |
-| Software Comparison | 2 · `comparison`, `alternatives-bench` | 1 · `hf-counterpoint` |
-| Cybersecurity Alerts | 2 · `alert`, `incident-strip` | 1 · `hf-advisory` |
-| Technology Explainers | 2 · `explainer`, `principle-diagram` | 2 · `hf-inner-workings`, `hf-depth-explainer` |
-| Cinematic Technology | 1 · `wide-reveal` | 1 · `hf-film-matinee` |
-| Minimalist Professional | 1 · `quiet-focus` | 1 · `hf-paper-cut` |
-| Futuristic Technology | 1 · `orbit-deck` | 1 · `hf-signal-grid` |
-| Animated Infographics | 3 · `evidence-index`, `process-ribbon`, `data-storyboard` | 2 · `hf-linked-stages`, `hf-compare-sheet` |
-| 3D Motion Graphics | 1 · `depth-library` | 1 · `hf-parallax-matte` |
-| Gaming News | 1 · `match-report` | 1 · `hf-game-scan` |
-| Documentary Technology | 2 · `documentary`, `field-notebook` | 1 · `hf-documentary-margin` |
-| Breaking News | 1 · `live-dispatch` | 2 · `hf-breaking-board`, `hf-rapid-corrections` |
-| Product Reviews | 2 · `review-card`, `progressive-inspection` | 1 · `hf-review-folio` |
-| Step-by-Step Tutorials | 1 · `guided-columns` | 1 · `hf-tutorial-rail` |
-| Social Media Technology | 1 · `signal-for-social` | 1 · `hf-post-study` |
-| Data Visualization | 1 · `comparison-matrix` | 1 · `hf-metrics-pane` |
-| Digital Business | 1 · `business-workflow` | 1 · `hf-commerce-rail` |
-| Programming and Development | 2 · `terminal`, `engineering-board` | 1 · `hf-dev-inspector` |
-| Open Source Software | 1 · `open-changelog` | 1 · `hf-open-log` |
-| Technology History | 2 · `archive-ledger`, `artifact-shelf` | 2 · `hf-archival-fold`, `hf-history-rail` |
-| Experimental Motion Design | 1 · `experimental-mask` | 1 · `hf-motion-cutaway` |
+| --- | ---: | ---: |
+| Technology News | 2 | 1 |
+| AI News and Updates | 2 | 3 |
+| AI Product Showcase | 2 | 1 |
+| Website Demonstration | 2 | 2 |
+| Mobile App Showcase | 1 | 2 |
+| Software Comparison | 2 | 1 |
+| Cybersecurity Alerts | 2 | 1 |
+| Technology Explainers | 2 | 2 |
+| Cinematic Technology | 20 | 20 |
+| Minimalist Professional | 20 | 20 |
+| Futuristic Technology | 20 | 20 |
+| Animated Infographics | 3 | 2 |
+| 3D Motion Graphics | 20 | 20 |
+| Gaming News | 1 | 1 |
+| Documentary Technology | 2 | 1 |
+| Breaking News | 1 | 2 |
+| Product Reviews | 2 | 1 |
+| Step-by-Step Tutorials | 1 | 1 |
+| Social Media Technology | 1 | 1 |
+| Data Visualization | 1 | 1 |
+| Digital Business | 1 | 1 |
+| Programming and Development | 2 | 1 |
+| Open Source Software | 1 | 1 |
+| Technology History | 2 | 2 |
+| Experimental Motion Design | 20 | 20 |
 
-The catalog now registers 38 Remotion and 33 HyperFrames designs. All 25 categories have entries in both engines. The remaining target is 462 Remotion and 467 HyperFrames designs. This session authored 30 designs per engine and verified both orientations for all 60. The existing 11 retain the prior proof evidence below.
+- Batch 1 registered 190 designs. Structural catalog checks passed in both orientations.
+
+The expansion uses category briefs, 20 editorial directions, 14 independently arranged landscape and portrait compositions, and shared footage, typography, graphic and motion primitives. Edition IDs route through the existing engine selectors. The default edition treatment uses a white field. It preserves approved headlines and clip provenance, and scene graphics derive from actual timeline position. The gallery shows its preview prompt until a render-derived poster is installed.
 
 ## Implementation
 
@@ -52,10 +60,14 @@ The catalog now registers 38 Remotion and 33 HyperFrames designs. All 25 categor
 - The active catalog matrix rendered all 11 IDs in the table in both orientations. Each opening proof was 90 frames at 30 FPS, 768×432 or 432×768. The smoke suite also checked the original HyperFrames design’s outro in both orientations.
 - The 22 gallery posters are WebP frames extracted from those approved fixture renders. Together they occupy 69,070 bytes. Electron loaded all 11 lazy posters in each orientation and the HyperFrames filter returned exactly three designs. Reproduce them with `Y4_TEMPLATE_THUMBNAILS_DIR` set to an existing empty directory when running `npm run smoke`. Each registered ID needs a distinct landscape and portrait poster.
 
-## Remaining work and next step
+## Remaining work and continuation
 
-Author the next balanced batch in categories with one entry per engine, starting with **Cinematic Technology**, **Minimalist Professional**, **Futuristic Technology**, and **3D Motion Graphics**. Add one new structural primitive, such as a multi-panel reveal that preserves provenance, then author explicit portrait and landscape geometry in `src/design/editorial-recipes.ts`. Keep published metrics out of visual accents unless the script supplies approved data. Run the resumable renderer and install only successfully validated posters, then update this inventory.
+Render outstanding editions through the registered engines. This local batch command resumes from matching recipe and rendering fingerprints and installs successful posters and receipts.
 
-After the full catalog expansion, run the release registration gate `Y4_REQUIRE_COMPLETE_CATALOG=1 npm test`. Extend the native-master fixture in `src/main/design/smoke.ts` to select portrait and verify both the mixed-engine and HyperFrames-only master profiles at 1080×1920, exactly 1,800 frames, with a continuous narration track. The prior full-size landscape results remain the evidence for those master profiles.
+```sh
+Y4_CATALOG_EDITIONS_ONLY=1 Y4_CATALOG_BATCH_DIR=/tmp/y4-edition-verification Y4_CATALOG_INSTALL=1 npm run catalog:batch
+```
 
-Also open are catalog-scale device benchmarking and cross-engine transitions during the active outro. Phase 8 remains outside this phase.
+Use `Y4_CATALOG_LIMIT` to bound new orientation jobs per invocation and `Y4_CATALOG_ENGINE` to select an engine. The baseline evidence remains in the committed ledger and in the smoke records above. Use `Y4_REQUIRE_COMPLETE_CATALOG=1 npm test` for the registration gate and `Y4_REQUIRE_VERIFIED_CATALOG=1 npm test` to require every opening poster.
+
+Complete catalog-scale device benchmarking, representative native portrait mixed-engine and HyperFrames-only masters at 1080×1920 and 1,800 frames, and cross-engine transitions during the active outro. Prior full-size landscape results remain the evidence for the landscape profiles.

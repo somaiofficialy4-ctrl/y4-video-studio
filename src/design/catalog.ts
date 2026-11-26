@@ -1,3 +1,4 @@
+import { hyperframesEditions, remotionEditions } from './catalog-editions.ts';
 import { templates, type DesignSettings, type Template } from './contracts.ts';
 import { hyperframesEditorial, remotionEditorial, type HyperFramesEditorialId, type RemotionEditorialId } from './editorial-recipes.ts';
 import { hyperframesTemplates } from './hyperframes.ts';
@@ -51,6 +52,14 @@ export const catalog: readonly TemplateEntry[] = [
     description: `${design.label} · ${design.frame} footage frame`,
   })),
   ...hyperframesTemplates.map((entry): TemplateEntry => ({ ...entry, engine: 'HyperFrames' })),
+  ...remotionEditions.map(({ id, recipe }): TemplateEntry => ({
+    id, name: recipe.name, category: recipe.category, engine: 'Remotion',
+    description: `${recipe.frame} footage frame · ${recipe.motif} graphics · ${recipe.reveal} entrance`,
+  })),
+  ...hyperframesEditions.map(({ id, recipe }): TemplateEntry => ({
+    id, name: recipe.name, category: recipe.category, engine: 'HyperFrames',
+    description: `${recipe.frame} footage frame · ${recipe.motif} graphics · ${recipe.reveal} entrance`,
+  })),
 ];
 
 export function filterCatalog({ engine, category, search }: { engine?: Engine; category?: DesignCategory; search: string }) {

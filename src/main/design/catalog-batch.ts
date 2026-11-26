@@ -41,7 +41,9 @@ export async function verifyCatalogBatch({ design, project, revision, bundlePath
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Choose a positive batch job limit.');
   const engine = process.env.Y4_CATALOG_ENGINE;
   if (engine && engine !== 'Remotion' && engine !== 'HyperFrames') throw new Error('Choose Remotion or HyperFrames.');
+  const editionsOnly = process.env.Y4_CATALOG_EDITIONS_ONLY === '1';
   const entries = catalog.filter(({ id, engine: actual }) => (!engine || engine === actual) &&
+    (!editionsOnly || /^(rm|hf)-edition-/.test(id)) &&
     (!!remotionRecipe(id) || !!hyperframesRecipe(id) || process.env.Y4_CATALOG_INCLUDE_LEGACY === '1'));
   const posters = join(batchDir, 'posters');
   const receipts = join(batchDir, 'receipts');
@@ -108,7 +110,15 @@ export async function verifyCatalogBatch({ design, project, revision, bundlePath
     const destination = join(process.cwd(), 'src', 'renderer', 'template-thumbnails');
     for (const { id, format, status } of results) if (status === 'rendered' || status === 'reused') {
       const filename = `${id}-${format}.webp`;
-      await copyFile(join(posters, filename), join(destination, filename));
+      const target = join(destination, filename);
+      const source = join(posters, filename);
+      const data = await readFile(source);
+      const existing = await readFile(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (existing?.equals(data)) continue;
+      await copyFile(source, target + '.part');
+      await rename(target + '.part', target);
     }
   }
   const count = (status: string) => results.filter((result) => result.status === status).length;

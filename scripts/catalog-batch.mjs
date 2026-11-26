@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, readFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -39,17 +39,20 @@ for (const sample of stored) {
 function run(command, args, env = process.env) {
   const result = spawnSync(command, args, { env, stdio: 'inherit' });
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  return result.status ?? 1;
 }
 
-run(process.execPath, ['scripts/build.mjs']);
-run('node_modules/.bin/electron', ['.', '--y4-smoke'], {
+const buildStatus = run(process.execPath, ['scripts/build.mjs']);
+if (buildStatus) process.exit(buildStatus);
+const reportPath = join(destination, 'report.json');
+rmSync(reportPath, { force: true });
+const renderStatus = run('node_modules/.bin/electron', ['.', '--y4-smoke'], {
   ...process.env, Y4_CATALOG_BATCH_DIR: destination, Y4_CATALOG_CODE_HASH: codeHash.digest('hex'),
 });
 
-if (process.env.Y4_CATALOG_INSTALL === '1') {
+if (process.env.Y4_CATALOG_INSTALL === '1' && existsSync(reportPath)) {
   const merged = new Map(stored.map((sample) => [keyOf(sample), sample]));
-  const report = JSON.parse(readFileSync(join(destination, 'report.json'), 'utf8'));
+  const report = JSON.parse(readFileSync(reportPath, 'utf8'));
   for (const job of report.results) {
     if (job.status !== 'rendered' && job.status !== 'reused') continue;
     const key = keyOf(job);
@@ -59,3 +62,5 @@ if (process.env.Y4_CATALOG_INSTALL === '1') {
   writeFileSync(savedFile + '.part', JSON.stringify(content, null, 2) + '\n');
   renameSync(savedFile + '.part', savedFile);
 }
+
+if (renderStatus) process.exitCode = renderStatus;

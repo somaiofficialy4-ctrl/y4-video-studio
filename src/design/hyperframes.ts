@@ -1,7 +1,7 @@
 import { hyperframesRecipe, type HyperFramesEditorialId } from './editorial-recipes.ts';
-import { editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
+import { editorialDefaults, editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
-import { defaultStyle, fonts, sizedArea } from './style.ts';
+import { fonts, sizedArea } from './style.ts';
 import { dimensions, fps, type DesignSettings, type DesignManifest, type Format } from './contracts.ts';
 
 export const hyperframesTemplate = {
@@ -45,9 +45,9 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
 }) {
   const { width, height } = dimensions[format];
   const portrait = format === 'portrait';
-  const customization = settings.style ?? defaultStyle;
   const template = isHyperFramesTemplate(settings.template) ? settings.template : hyperframesTemplate.id;
   const recipe = hyperframesRecipe(template);
+  const customization = settings.style ?? editorialDefaults(recipe);
   const editorial = recipe ? editorialLayout(recipe, format, settings, scale) : undefined;
   const phone = template === 'hf-phone-review';
   const history = template === 'hf-history-rail';
@@ -184,6 +184,7 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       .closing{display:grid;place-items:center;text-align:center}.closing img{width:${240 * scale}px;height:${155 * scale}px;object-fit:contain}
       .editorial h1{font-family:inherit}.editorial-graphic i{display:block}
       ${recipe?.reveal !== 'still' && recipe ? `.editorial.animated .editorial-title,.editorial.animated .editorial-graphic{animation:editorial-enter .46s ease-out both}
+        ${recipe.treatment ? '.editorial.animated .editorial-graphic{animation-delay:.1s}' : ''}
         @keyframes editorial-enter{from{${css(editorialEntrance(recipe,motion,scale))}}to{opacity:1;transform:none;clip-path:none}}` : ''}
       .outro strong{display:block;font-size:${94 * scale}px;letter-spacing:-.055em;color:#101820}
       .outro strong::after{display:block;content:'';margin:.1em auto 0;width:55%;height:${8 * scale}px;background:${accent}}

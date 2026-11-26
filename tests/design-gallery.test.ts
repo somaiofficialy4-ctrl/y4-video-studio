@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -57,7 +57,7 @@ test('Gallery preferences persist and do not change project data or erase recent
 });
 
 
-test('Every registered gallery design ships with distinct lightweight WebP render posters', () => {
+test('Gallery posters are distinct lightweight WebP files backed by render evidence', () => {
   const evidence = JSON.parse(readFileSync('CATALOG_VERIFICATION.json', 'utf8')) as {
     id: string; engine: string; format: string; width: number; height: number; fps: number; frames: number; posterHash: string;
   }[];
@@ -65,7 +65,13 @@ test('Every registered gallery design ships with distinct lightweight WebP rende
   assert.equal(records.size, evidence.length, 'Duplicate catalog verification receipt');
   const hashes = new Set<string>();
   for (const { id, engine } of catalog) for (const format of ['landscape', 'portrait'] as const) {
-    const image = readFileSync(join('src/renderer/template-thumbnails', `${id}-${format}.webp`));
+    const file = join('src/renderer/template-thumbnails', `${id}-${format}.webp`);
+    const pending = id.includes('-edition-') && !records.has(`${id}/${format}`);
+    if (pending && process.env.Y4_REQUIRE_VERIFIED_CATALOG !== '1') {
+      assert.ok(!existsSync(file), `Unverified poster for ${id}/${format}`);
+      continue;
+    }
+    const image = readFileSync(file);
     assert.equal(image.toString('ascii', 8, 12), 'WEBP');
     assert.ok(image.length > 256 && image.length <= 32 * 1024, `${id} · ${format} must use a lightweight poster`);
     const hash = createHash('sha256').update(image).digest('hex');
@@ -93,11 +99,18 @@ test('Authored editorial layouts have distinct geometry and bounded, non-overlap
   assert.ok(editorials.length >= 40);
   for (const format of ['landscape', 'portrait'] as const) {
     const geometries = new Set<string>();
+    const editions = new Set<string>();
     for (const { id, recipe } of editorials) {
       const rects = recipe[format];
       const signature = JSON.stringify(rects);
-      assert.ok(!geometries.has(signature), `Duplicated visual geometry for ${id} · ${format}`);
-      geometries.add(signature);
+      if (recipe.treatment) {
+        const visual = JSON.stringify([rects, recipe.frame, recipe.motif, recipe.reveal, recipe.treatment]);
+        assert.ok(!editions.has(visual), `Duplicated edition structure for ${id} · ${format}`);
+        editions.add(visual);
+      } else {
+        assert.ok(!geometries.has(signature), `Duplicated visual geometry for ${id} · ${format}`);
+        geometries.add(signature);
+      }
       for (const [index, [x, y, w, h]] of rects.entries()) {
         assert.ok(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 100 && y + h <= 100, id);
         for (const [left, top, wide, tall] of rects.slice(index + 1)) {

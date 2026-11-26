@@ -1,5 +1,5 @@
 import { remotionRecipe } from './editorial-recipes.ts';
-import { editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
+import { editorialDefaults, editorialEntrance, editorialGraphic, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
 import { AbsoluteFill, Easing, Html5Audio, Html5Video, Img, OffthreadVideo, Sequence, interpolate,
   useCurrentFrame, useVideoConfig } from 'remotion';
@@ -142,8 +142,11 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
   const editorial = remotionRecipe(template);
   if (editorial) {
     const visual = editorialLayout(editorial, format, settings, 1);
-    const custom = settings.style ?? defaultStyle;
+    const custom = settings.style ?? editorialDefaults(editorial);
     const remaining = (1 - interpolate(frame + elapsed, [0, Math.round(fps * .45)], [0, 1], clamp)) * settings.motion / 100;
+    const graphicRemaining = editorial.treatment
+      ? (1 - interpolate(frame + elapsed, [3, Math.round(fps * .54)], [0, 1], clamp)) * settings.motion / 100
+      : remaining;
     const sceneCount = manifest.scenes.filter(({ branding }) => !branding).length;
     const cut = transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
     return <AbsoluteFill data-template={template} style={{ background: custom.background === 'white' ? 'white' :
@@ -164,7 +167,7 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
         {clip && <span data-provenance style={{ position: 'absolute', left: 14, top: visual.bar + 14, padding: '4px 8px',
           fontSize: 21, fontWeight: 700, background: 'white', color: ink, borderRadius: 5 }}>{clip.provenance}</span>}
       </div>
-      {custom.graphics && <div aria-hidden="true" style={{ ...visual.graphic, ...editorialEntrance(editorial, remaining) }}>
+      {custom.graphics && <div aria-hidden="true" style={{ ...visual.graphic, ...editorialEntrance(editorial, graphicRemaining) }}>
         {editorialGraphic(editorial, scene, sceneCount, settings.accent, settings.gradient).map((style, index) => <i key={index} style={style} />)}
       </div>}
     </AbsoluteFill>;

@@ -1,10 +1,12 @@
+import { hyperframesEditions, remotionEditions, type HyperFramesEditionId, type RemotionEditionId } from './catalog-editions.ts';
+
 type Rect = readonly [x: number, y: number, width: number, height: number];
 
 type Layout = readonly [footage: Rect, headline: Rect, graphic: Rect];
 
-type Motif = 'index' | 'compare' | 'route' | 'focus' | 'folio' | 'signal' | 'sequence' | 'stack';
+type Motif = 'index' | 'compare' | 'route' | 'focus' | 'folio' | 'signal' | 'sequence' | 'stack' | 'aperture' | 'timeline' | 'brackets';
 type Frame = 'flat' | 'browser' | 'device' | 'film' | 'glass' | 'inset';
-type Reveal = 'rise' | 'sweep' | 'depth' | 'still';
+type Reveal = 'rise' | 'sweep' | 'depth' | 'still' | 'lateral' | 'shutter';
 
 function recipe<C extends string>(name: string, category: C, label: string, motif: Motif, frame: Frame, reveal: Reveal,
   landscape: Layout, portrait: Layout) {
@@ -139,14 +141,17 @@ export const hyperframesEditorial = {
     [[37,13,57,68],[6,28,27,47],[37,85,57,9]], [[8,42,84,41],[8,11,84,16],[8,30,84,8]]),
 } as const;
 
-export type RemotionEditorialId = keyof typeof remotionEditorial;
-export type HyperFramesEditorialId = keyof typeof hyperframesEditorial;
-export type EditorialRecipe = ReturnType<typeof recipe>;
+export type RemotionEditorialId = keyof typeof remotionEditorial | RemotionEditionId;
+export type HyperFramesEditorialId = keyof typeof hyperframesEditorial | HyperFramesEditionId;
+export type EditorialRecipe = ReturnType<typeof recipe> & { treatment?: 'report' | 'technical' | 'feature' | 'quiet'; chapterMotif?: Motif };
+
+const remotionEditionRecipes = new Map<string, EditorialRecipe>(remotionEditions.map(({ id, recipe }) => [id, recipe]));
+const hyperframesEditionRecipes = new Map<string, EditorialRecipe>(hyperframesEditions.map(({ id, recipe }) => [id, recipe]));
 
 export function remotionRecipe(id: string): EditorialRecipe | undefined {
-  return Object.hasOwn(remotionEditorial, id) ? remotionEditorial[id as RemotionEditorialId] : undefined;
+  return Object.hasOwn(remotionEditorial, id) ? remotionEditorial[id as keyof typeof remotionEditorial] : remotionEditionRecipes.get(id);
 }
 
 export function hyperframesRecipe(id: string): EditorialRecipe | undefined {
-  return Object.hasOwn(hyperframesEditorial, id) ? hyperframesEditorial[id as HyperFramesEditorialId] : undefined;
+  return Object.hasOwn(hyperframesEditorial, id) ? hyperframesEditorial[id as keyof typeof hyperframesEditorial] : hyperframesEditionRecipes.get(id);
 }
