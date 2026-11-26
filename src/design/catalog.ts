@@ -5,9 +5,9 @@ export const categories = [
   'Technology News', 'AI News and Updates', 'AI Product Showcase', 'Website Demonstration', 'Mobile App Showcase',
   'Software Comparison', 'Cybersecurity Alerts', 'Technology Explainers', 'Cinematic Technology',
   'Minimalist Professional', 'Futuristic Technology', 'Animated Infographics', '3D Motion Graphics', 'Gaming News',
-  'Technology Documentaries', 'Product Launches', 'Breaking News', 'Programming and Coding', 'Digital Tutorials',
-  'Data Visualization', 'Social Media Technology', 'Split-Screen Comparisons', 'Animated UI Demonstrations',
-  'Professional Editorial', 'Creative Motion Design',
+  'Documentary Technology', 'Breaking News', 'Product Reviews', 'Step-by-Step Tutorials', 'Social Media Technology',
+  'Data Visualization', 'Digital Business', 'Programming and Development', 'Open Source Software', 'Technology History',
+  'Experimental Motion Design',
 ] as const;
 
 export type DesignCategory = typeof categories[number];

@@ -1,3 +1,7 @@
+import { rankTemplates } from '../../design/recommendations.ts';
+import { galleryPreferences } from '../design/gallery.ts';
+import { availableParallelism } from 'node:os';
+import { catalog } from '../../design/catalog.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
@@ -7,7 +11,7 @@ import { sceneKey } from '../media/plan.ts';
 import { ResearchData } from '../research/data.ts';
 import { canPreviewScript, workingVersion } from '../content/preview.ts';
 import type { VoiceService } from '../voice/service.ts';
-import { provenance, sequenceStoryboard } from '../../design/planning.ts';
+import { provenance, recommend, sequenceStoryboard } from '../../design/planning.ts';
 import { previewTiming } from '../../design/timing.ts';
 import { totalFrames } from '../../design/contracts.ts';
 import { isBrandingScene, projectTimeline, reviewTimeline, sourceFrames, toFrame } from '../../timeline/planning.ts';
@@ -131,7 +135,7 @@ export class TimelineService {
         else redo.pop();
         version = target;
       } else {
-        const content = edit === 'import' ? this.import(project) : this.edit(project, saved ? structuredClone(saved.content) : undefined, edit);
+        const content = edit === 'import' ? this.import(project, saved?.content) : this.edit(project, saved ? structuredClone(saved.content) : undefined, edit);
         if (saved && JSON.stringify(saved.content) === JSON.stringify(content)) {
           const state = this.state(project);
           db.exec('COMMIT');
@@ -151,17 +155,20 @@ export class TimelineService {
     return this.state(project);
   }
 
-  private import(project: string): TimelineContent {
+  private import(project: string, previous?: TimelineContent): TimelineContent {
     const script = workingVersion(this.studio, project);
     const media = this.media.state(project);
     const eligibility = this.storyboardImport(project, script?.revision, media);
     if ('blocker' in eligibility) throw new Error(eligibility.blocker);
     const { scenes } = sequenceStoryboard(media);
+    const overrides = new Map(previous?.source.script === eligibility.revision
+      ? previous.scenes.filter(({ template }) => template).map((scene) => [sceneKey(scene), scene.template]) : []);
     return {
       source: { script: eligibility.revision, voice: eligibility.voice, storyboard: storyboardDigest(media) },
       narrationFrames: toFrame(eligibility.duration),
       scenes: scenes.map((scene, index) => ({
         index: scene.index, from: scene.from, frames: scene.frames, narration: media.scenes[index].narration, motion: true,
+        ...(overrides.has(sceneKey(media.scenes[index])) ? { template: overrides.get(sceneKey(media.scenes[index])) } : {}),
         clips: scene.clips.map(({ id, from, frames, trim, framing }, slot) => ({
           id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing,
         })),
@@ -177,7 +184,20 @@ export class TimelineService {
     }
     const scene = content.scenes.find(({ index }) => index === edit.scene);
     if (!scene) throw new Error('Choose a saved timeline scene.');
-    if (edit.kind === 'scene') {
+    if (edit.kind === 'design') {
+      if (isBrandingScene(content, scene.index)) throw new Error('The branded outro follows the preceding scene design.');
+      if (edit.template === null) delete scene.template;
+      else if (edit.template === 'automatic') {
+        const ids = new Set(scene.clips.map(({ asset }) => asset));
+        const suggestion = recommend(this.studio.open(project), scene.narration, media.assets.filter(({ id }) => ids.has(id)));
+        const clips = projectTimeline(content, this.assets(media)).find(({ index }) => index === scene.index)?.clips ?? [];
+        scene.template = rankTemplates({ ...galleryPreferences(this.studio.db), primary: suggestion.template,
+          reason: suggestion.reason, clips, format: edit.format ?? 'landscape', compact: availableParallelism() <= 4 })[0].id;
+      } else {
+        if (!catalog.some(({ id }) => id === edit.template)) throw new Error('Choose a known template.');
+        scene.template = edit.template;
+      }
+    } else if (edit.kind === 'scene') {
       const delta = edit.frames - scene.frames;
       const last = content.scenes.at(-1)!;
       if (last.from + last.frames + delta > totalFrames) throw new Error('Scene timing must fit inside 1,800 frames.');

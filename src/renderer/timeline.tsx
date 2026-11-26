@@ -1,3 +1,4 @@
+import { catalog, type TemplateId } from '../design/catalog.ts';
 import { isBrandingScene } from '../timeline/planning.ts';
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -192,6 +193,16 @@ function Editor({ project }: { project: string }) {
             <label><input name="motion" type="checkbox" defaultChecked={scene.motion} /> Enable scene motion graphics</label>
             <button disabled={busy}>Save scene</button>
           </form>
+          {!isBrandingScene(content, scene.index) && <label>Scene design
+            <select disabled={busy} value={scene.template ?? ''} onChange={(event) => {
+              const selection = event.target.value;
+              void change({ kind: 'design', scene: scene.index, format, template: selection === 'automatic' ? selection : (selection || null) as TemplateId | null });
+            }}>
+              <option value="">Project default</option>
+              <option value="automatic">Recommend a design for this scene</option>
+              {catalog.map(({ id, name, engine }) => <option key={id} value={id}>{name} · {engine}</option>)}
+            </select>
+          </label>}
           {isBrandingScene(content, scene.index) ? <p>The branded Follow Me outro needs no external footage.</p> : <>
           <label>Clip <select value={clip?.id ?? ''} onChange={(event) => setClipId(event.target.value)}>
             <option value="">Add approved clip</option>

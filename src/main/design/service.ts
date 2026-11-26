@@ -1,3 +1,4 @@
+import { closingTemplateIssue } from '../../design/segments.ts';
 import type { TimelineService } from '../timeline/service.ts';
 import type { TemplateId } from '../../design/catalog.ts';
 import { galleryPreferences, noteTemplateUse, setGalleryFavorite } from './gallery.ts';
@@ -5,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { defaultDesign, type DesignState, type DesignSettings, type Format } from '../../design/contracts.ts';
+import { defaultDesign, outroStart, type DesignState, type DesignSettings, type Format } from '../../design/contracts.ts';
 import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../../design/timing.ts';
 import { recommend, sequenceStoryboard } from '../../design/planning.ts';
 import type { StudioDatabase } from '../database.ts';
@@ -90,11 +91,15 @@ export class DesignService {
     const assigned = new Set(scenes.flatMap(({ clips }) => clips.map(({ id }) => id)));
     const suggested = recommend(brief, script ? Object.values(script.narration).join(' ') : '', assets.filter(({ id }) => assigned.has(id)));
     const settings = row ? JSON.parse(row.settings) as DesignSettings : defaultDesign;
-    const manifest = { title: brief.title, scenes, narration, narrationFrames, logo };
+    const approvedHeadline = script?.state === 'approved' ? script.onScreen.split(/\r?\n/)
+      .map((line) => line.trim()).find((line) => line && line.length <= 100 && !/\bfollow me\b/i.test(line)) : undefined;
+    const manifest = { title: approvedHeadline ?? brief.title, scenes, narration, narrationFrames, logo };
+    const closingIssue = closingTemplateIssue({ settings, recommendation: suggested.template, manifest }, outroStart);
+    if (closingIssue) issues.push(closingIssue);
     const inputs = [settings, suggested.template, script?.revision, voiceId, manifest];
     const fingerprint = hash(timeline ? [...inputs, timeline.epoch] : inputs);
     const approval = row?.approval ? row.approval === fingerprint && !issues.length ? 'approved' : 'outdated' : 'draft';
-    const state: DesignState = { ...(draft ? { draftPreview: true } : {}), settings, recommendation: suggested.template, reason: suggested.reason,
+    const state: DesignState = { ...(draft ? { draftPreview: true } : {}), timelineEpoch: timeline?.epoch, settings, recommendation: suggested.template, reason: suggested.reason,
       revision: row?.revision ?? 0, approval, issues, manifest, narrationSeconds: storyboard.voiceDuration,
       preview: previewTiming(storyboard.voiceDuration, scenes) };
     return { state, files, fingerprint };

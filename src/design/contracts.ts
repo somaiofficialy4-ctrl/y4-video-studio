@@ -47,6 +47,7 @@ export interface DesignScene {
   clips: DesignClip[];
   motion?: boolean;
   branding?: boolean;
+  template?: import('./catalog.ts').TemplateId;
 }
 export interface DesignManifest {
   title: string;
@@ -57,6 +58,7 @@ export interface DesignManifest {
 }
 export interface DesignState {
   draftPreview?: boolean;
+  timelineEpoch?: number;
   preview: import('./timing.ts').PreviewTiming;
   narrationSeconds: number | null;
   settings: DesignSettings;

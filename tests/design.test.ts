@@ -174,6 +174,17 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
     const complete = another.change(project, edit.epoch, 'import');
     assert.deepEqual(complete.content, imported.content);
     assert.equal(timelineDesign.state(project).approval, 'outdated');
+    const styled = another.change(project, complete.epoch, { kind: 'design', scene: first.index, template: 'hf-interface-walkthrough' });
+    assert.deepEqual(styled.content!.scenes[0].clips, first.clips);
+    assert.equal(styled.previewScenes[0].template, 'hf-interface-walkthrough');
+    const afterRestart = new StudioDatabase(path);
+    try {
+      const reloaded = new TimelineService(afterRestart, anotherMedia, voice);
+      assert.equal(reloaded.state(project).content!.scenes[0].template, 'hf-interface-walkthrough');
+      const reset = reloaded.change(project, styled.epoch, { kind: 'design', scene: first.index, template: null });
+      assert.equal(reset.content!.scenes[0].template, undefined);
+      assert.equal(reloaded.change(project, reset.epoch, 'undo').content!.scenes[0].template, 'hf-interface-walkthrough');
+    } finally { afterRestart.close(); }
     media.review(project, list[1].id, false, '');
     assert.ok(another.state(project).issues.some(({ code }) => code === 'missing'));
     voice.review(project, take.id, 'rejected');

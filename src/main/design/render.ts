@@ -13,6 +13,7 @@ import type { CancelSignal, ChromiumOptions } from '@remotion/renderer';
 import type { DesignCompositionProps } from '../../design/composition.tsx';
 import { dimensions, fps, outroStart, totalFrames, type DesignState, type Format } from '../../design/contracts.ts';
 import { narrationTimingIssue, productionCoverageIssue } from '../../design/timing.ts';
+import { needsEncodedPreview, visualSegments } from '../../design/segments.ts';
 import { hyperframesTemplate } from '../../design/hyperframes.ts';
 import { renderHyperFrames } from './hyperframes.ts';
 import { mediaResponse, type LocalMedia } from './files.ts';
@@ -87,15 +88,14 @@ function renderProps(state: DesignState, format: Format, url: (id: string) => st
 
 type RenderRequest = {
   bundlePath: string; state: DesignState; files: ReadonlyMap<string, LocalMedia>;
-  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview';
+  format: Format; outputLocation: string; cancelSignal: CancelSignal; profile: 'proof' | 'outro-proof' | 'production' | 'preview'; proofStart?: number;
 };
 
 // Both engines share the render slot, approval gates and narration mux.
 let activeRender = false;
-export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile }: RenderRequest) {
+export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0 }: RenderRequest) {
   if (activeRender) throw new Error('Wait for the current local render to complete.');
-  const hyperframes = state.settings.template === hyperframesTemplate.id;
-  if (profile === 'preview' && !hyperframes) throw new Error('Choose the HyperFrames template before rendering its preview.');
+  if (profile === 'preview' && !needsEncodedPreview(state)) throw new Error('The current design uses the live Remotion preview.');
   if (profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
   if (profile !== 'preview' && (state.approval !== 'approved' || state.draftPreview)) throw new Error('Approve the current, complete design before rendering.');
   if (profile === 'production') {
@@ -106,13 +106,17 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
       throw new Error('Restore the missing approved footage before exporting.');
     }
   }
-  activeRender = true;
   const proof = profile !== 'production';
-  const from = profile === 'outro-proof' ? outroStart : 0;
-  const to = profile === 'preview' ? state.preview.frames - 1 : profile === 'proof' ? 3 * fps - 1 : totalFrames - 1;
+  const from = profile === 'outro-proof' ? outroStart : profile === 'proof' ? proofStart : 0;
+  if (!Number.isInteger(from) || from < 0 || (profile === 'proof' && from + 3 * fps > totalFrames)) {
+    throw new Error('The selected proof range is outside the production timeline.');
+  }
+  const to = profile === 'preview' ? state.preview.frames - 1 : profile === 'proof' ? from + 3 * fps - 1 : totalFrames - 1;
   const controller = new AbortController();
   cancelSignal(() => controller.abort());
   const frameCount = to - from + 1;
+  const runs = visualSegments(state, from, to + 1, profile === 'preview' ? state.preview.outroFrom : outroStart);
+  activeRender = true;
   let staging: string | undefined;
   let server: Awaited<ReturnType<typeof serveAssets>> | undefined;
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
@@ -125,34 +129,69 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
     const narration = files.get('narration');
     if (!narration || !files.has('logo')) throw new Error('The approved narration or logo is unavailable.');
     staging = await mkdtemp(join(tmpdir(), 'y4-motion-encode-'));
-    const silentVideo = join(staging, 'visuals.mp4');
-    if (hyperframes) {
-      await renderHyperFrames({ state, files, format, from, frames: frameCount,
-        outroFrom: profile === 'preview' ? state.preview.outroFrom : outroStart, scale: proof ? 0.4 : 1,
-        browser: browserExecutable, output: silentVideo, signal: controller.signal });
-    } else {
-      if (!(await stat(bundlePath)).isDirectory()) throw new Error('Build the Remotion bundle before rendering.');
-      const visuals = new Map(files);
-      visuals.delete('narration');
-      server = await serveAssets(visuals);
-      const inputProps = renderProps(state, format, server.url);
-      browser = await openBrowser('chrome', { chromeMode: 'chrome-for-testing', browserExecutable, chromiumOptions, logLevel: 'warn' });
-      const composition = await selectComposition({ id: format === 'landscape' ? 'Y4-Landscape' : 'Y4-Portrait',
-        serveUrl: bundlePath, inputProps, puppeteerInstance: browser, timeoutInMilliseconds: 20_000, logLevel: 'warn' });
-      if (composition.durationInFrames !== totalFrames || composition.fps !== fps ||
-          composition.width !== dimensions[format].width || composition.height !== dimensions[format].height) {
-        throw new Error('The registered production composition has invalid dimensions or timing.');
+    const outputs: string[] = [];
+    for (const run of runs) {
+      controller.signal.throwIfAborted();
+      const segmentState = { ...state, settings: { ...state.settings, template: run.template } };
+      const output = join(staging, `visuals-${outputs.length}.mp4`);
+      outputs.push(output);
+      if (run.template === hyperframesTemplate.id) {
+        if (browser) {
+          await browser.close({ silent: true });
+          browser = undefined;
+        }
+        await renderHyperFrames({ state: segmentState, files, format, from: run.from, frames: run.end - run.from,
+          outroFrom: profile === 'preview' ? state.preview.outroFrom : outroStart, scale: proof ? 0.4 : 1,
+          browser: browserExecutable, output, signal: controller.signal });
+      } else {
+        if (!(await stat(bundlePath)).isDirectory()) throw new Error('Build the Remotion bundle before rendering.');
+        if (!server) {
+          const visuals = new Map(files);
+          visuals.delete('narration');
+          server = await serveAssets(visuals);
+        }
+        const inputProps = renderProps(segmentState, format, server.url);
+        if (profile === 'preview') inputProps.preview = state.preview;
+        browser ??= await openBrowser('chrome', { chromeMode: 'chrome-for-testing', browserExecutable, chromiumOptions, logLevel: 'warn' });
+        const composition = await selectComposition({ id: format === 'landscape' ? 'Y4-Landscape' : 'Y4-Portrait',
+          serveUrl: bundlePath, inputProps, puppeteerInstance: browser, timeoutInMilliseconds: 20_000, logLevel: 'warn' });
+        if (composition.durationInFrames !== (profile === 'preview' ? state.preview.frames : totalFrames) || composition.fps !== fps ||
+            composition.width !== dimensions[format].width || composition.height !== dimensions[format].height) {
+          throw new Error('The registered composition has invalid dimensions or timing.');
+        }
+        await renderMedia({ composition, serveUrl: bundlePath, inputProps, outputLocation: output,
+          puppeteerInstance: browser, logLevel: 'warn', timeoutInMilliseconds: 20_000,
+          frameRange: [run.from, run.end - 1], scale: proof ? 0.4 : 1,
+          codec: 'h264', muted: true, pixelFormat: 'yuv420p', x264Preset: proof ? 'ultrafast' : 'veryfast',
+          concurrency: 1, offthreadVideoThreads: 1, offthreadVideoCacheSizeInBytes: 80 * 1024 * 1024,
+          disallowParallelEncoding: true, disableSharedMemoryCapture: true, hardwareAcceleration: 'disable',
+          ffmpegOverride: ({ type, args }) => type === 'stitcher' ?
+            [...args.slice(0, -1), '-threads', '2', args.at(-1)!] : args,
+          cancelSignal, overwrite: false,
+        });
       }
-      await renderMedia({ composition, serveUrl: bundlePath, inputProps, outputLocation: silentVideo,
-        puppeteerInstance: browser, logLevel: 'warn', timeoutInMilliseconds: 20_000,
-        frameRange: [from, to], scale: proof ? 0.4 : 1,
-        codec: 'h264', muted: true, pixelFormat: 'yuv420p', x264Preset: proof ? 'ultrafast' : 'veryfast',
-        concurrency: 1, offthreadVideoThreads: 1, offthreadVideoCacheSizeInBytes: 80 * 1024 * 1024,
-        disallowParallelEncoding: true, disableSharedMemoryCapture: true, hardwareAcceleration: 'disable',
-        ffmpegOverride: ({ type, args }) => type === 'stitcher' ?
-          [...args.slice(0, -1), '-threads', '2', args.at(-1)!] : args,
-        cancelSignal, overwrite: false,
-      });
+    }
+
+    let silentVideo = outputs[0];
+    if (outputs.length > 1) {
+      if (browser) {
+        await browser.close({ silent: true });
+        browser = undefined;
+      }
+      silentVideo = join(staging, 'joined.mp4');
+      // Rebase visual timestamps on the exact frame grid after concatenation. Audio is muxed once below.
+      const inputs = outputs.flatMap((path) => ['-threads', '1', '-protocol_whitelist', 'file,pipe', '-i', path]);
+      const streams = outputs.map((_, index) => `[${index}:v]`).join('');
+      await exec('ffmpeg', ['-nostdin', '-v', 'error', '-n', ...inputs, '-filter_complex_threads', '1',
+        '-filter_complex', `${streams}concat=n=${outputs.length}:v=1:a=0,settb=1/${fps},setpts=N[out]`,
+        '-map', '[out]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast',
+        '-threads', '2', '-r', String(fps), silentVideo], { signal: controller.signal, timeout: 240_000 });
+      const { stdout } = await exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+        '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', silentVideo], { signal: controller.signal, timeout: 10_000 });
+      const [video] = JSON.parse(stdout).streams;
+      if (Number(video?.nb_frames) !== frameCount || video?.avg_frame_rate !== `${fps}/1`) {
+        throw new Error('The combined video did not preserve every timeline frame.');
+      }
     }
     // Mux the approved narration WAV directly. This avoids AAC padding from Remotion's internal mix
     // extending the container beyond the frame-exact duration.

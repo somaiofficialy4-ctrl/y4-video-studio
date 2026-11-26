@@ -1,3 +1,4 @@
+import { rankTemplates } from '../design/recommendations.ts';
 import { draftPreviewWarning } from '../content-contracts.ts';
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -6,6 +7,7 @@ import type { Project } from '../contracts.ts';
 import { DesignComposition, type DesignCompositionProps } from '../design/composition.tsx';
 import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignSettings,
   type DesignState, type Format, type Template } from '../design/contracts.ts';
+import { needsEncodedPreview } from '../design/segments.ts';
 import { hyperframesTemplate } from '../design/hyperframes.ts';
 import type { GalleryPreferences } from '../design/catalog.ts';
 import { defaultStyle, styleRanges, type DesignStyle } from '../design/style.ts';
@@ -32,21 +34,24 @@ function GalleryTile({ template }: { template: Template }) {
 export function DesignPlayer({ project, state, settings, format }: {
   project: string; state: DesignState; settings: DesignSettings; format: Format;
 }) {
-  if (settings.template === hyperframesTemplate.id) {
-    return <HyperFramesPlayer key={`${project}/${state.revision}/${format}`} project={project} state={state} format={format}
+  if (needsEncodedPreview({ ...state, settings })) {
+    return <EncodedPreview key={`${project}/${state.revision}/${state.timelineEpoch}/${format}`} project={project} state={state} format={format}
       saved={JSON.stringify(state.settings) === JSON.stringify(settings)} />;
   }
   const template = settings.template === 'automatic' ? state.recommendation : settings.template;
+  if (template === hyperframesTemplate.id) return null;
   return <RemotionPlayer state={state} settings={settings} format={format} template={template} />;
 }
 
-function HyperFramesPlayer({ project, state, format, saved }: {
+function EncodedPreview({ project, state, format, saved }: {
   project: string; state: DesignState; format: Format; saved: boolean;
 }) {
   const [video, setVideo] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const reason = !saved ? 'Save the design before rendering its HyperFrames preview.' :
+  const mixed = state.manifest.scenes.some(({ template }) => template !== undefined);
+  const label = mixed ? 'Timeline design' : 'HyperFrames';
+  const reason = !saved ? 'Save the design before rendering its preview.' :
     !state.manifest.narration || !state.manifest.logo ? 'Add the current narration and original Y4 logo to render a preview.' : '';
   async function render() {
     setBusy(true);
@@ -60,11 +65,11 @@ function HyperFramesPlayer({ project, state, format, saved }: {
   }
   return <>
     {video && saved && <video className="media-preview" controls preload="metadata" src={video} />}
-    <p className="muted">HyperFrames · {(state.preview.frames / fps).toFixed(2)} s preview · Outro at {(state.preview.outroFrom / fps).toFixed(2)} s</p>
+    <p className="muted">{label} · {(state.preview.frames / fps).toFixed(2)} s preview · Outro at {(state.preview.outroFrom / fps).toFixed(2)} s</p>
     {reason && <p className="muted">{reason}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="actions">
-      <button disabled={busy || !!reason} onClick={() => void render()}>Render HyperFrames preview</button>
+      <button disabled={busy || !!reason} onClick={() => void render()}>Render {label} preview</button>
       {busy && <button className="secondary" onClick={() => void api.cancelRender().catch((problem) => setError(describe(problem)))}>Cancel render</button>}
     </div>
   </>;
@@ -158,7 +163,8 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
       </div>
       <p><strong>{templates[state.recommendation].name}</strong> · {state.reason}</p>
       <TemplateGallery selected={selected} favorite={preferences.favorites} recent={preferences.recent}
-        recommended={state.recommendation} disabled={busy} choose={(id) => set('template', id)}
+        recommended={rankTemplates({ ...preferences, primary: state.recommendation, reason: state.reason,
+          format, clips: state.manifest.scenes.flatMap(({ clips }) => clips) })} disabled={busy} choose={(id) => set('template', id)}
         toggleFavorite={(id, favorite) => void run(async () => setPreferences(await api.setFavorite({ id, favorite })))}
         thumbnail={(id) => id === hyperframesTemplate.id ? <div className="design-tile design-tile-walkthrough" aria-hidden="true">
           <span className="design-tile-heading" /><span className="design-tile-frame"><i /><i /><i /></span>

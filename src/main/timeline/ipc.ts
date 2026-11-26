@@ -1,3 +1,4 @@
+import { templateId } from '../design/gallery.ts';
 import { timelineChannels, type TimelineEdit } from '../../timeline/contracts.ts';
 import { totalFrames } from '../../design/contracts.ts';
 import { projectId, record } from '../validation.ts';
@@ -15,6 +16,12 @@ function operation(value: unknown): TimelineEdit | 'import' | 'undo' | 'redo' {
   const input = record(value);
   const scene = integer(input.scene, 'scene', 0, 99);
   const kind = input.kind;
+  if (kind === 'design') {
+    const template = input.template;
+    const format = input.format;
+    if (format !== undefined && format !== 'portrait' && format !== 'landscape') throw new Error('Choose a video orientation.');
+    return { kind, scene, template: template === null || template === 'automatic' ? template : templateId(template), format };
+  }
   if (kind === 'scene' && typeof input.motion === 'boolean') {
     return { kind, scene, frames: integer(input.frames, 'scene duration', 1, totalFrames), motion: input.motion };
   }

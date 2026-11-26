@@ -201,7 +201,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       }
       const frame = await waitFor(() => document.querySelector('[data-template=showcase] [data-stage]'), 'Landscape stage');
       if (!frame.style.width || document.querySelectorAll('.design-choice').length !== 7) throw new Error('Design gallery missing.');
-      button('HyperFrames').click();
+      document.querySelector('[aria-label="Template engine"] button:last-child').click();
       await waitFor(() => document.querySelectorAll('.design-choice').length === 1 &&
         document.querySelector('.design-choice').textContent.includes('Interface Walkthrough'), 'HyperFrames filter');
       document.querySelector('[aria-label="Add Interface Walkthrough to favorites"]').click();
@@ -210,7 +210,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       button('Favorites').click();
       await waitFor(() => document.querySelectorAll('.design-choice').length === 1, 'Favorites collection');
       button('Browse').click();
-      button('All Templates').click();
+      document.querySelector('[aria-label="Template engine"] button:first-child').click();
       await waitFor(() => document.querySelectorAll('.design-choice').length === 7, 'Full gallery');
       (await waitFor(() => button('Import original Y4 logo'), 'Logo picker')).click();
       await waitFor(() => document.querySelector('[data-y4-logo]')?.naturalWidth > 0, 'Imported logo');
@@ -379,8 +379,59 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   }
   console.log('HyperFrames Interface Walkthrough rendered moving footage and the branded outro locally in both orientations at 30 FPS.');
 
+  const timeline = await window.webContents.executeJavaScript(`window.studioTimeline.state('${motionProject.id}')`);
+  const assign = (epoch: number, template: string | null) => window.webContents.executeJavaScript(
+    `window.studioTimeline.change(${JSON.stringify({ project: motionProject.id, epoch, edit: { kind: 'design', scene: 1, template } })})`);
+  const mixed = await assign(timeline.epoch, 'demo');
+  assert.equal(mixed.content.scenes[1].template, 'demo');
+  const history = (epoch: number, edit: 'undo' | 'redo') => window.webContents.executeJavaScript(
+    `window.studioTimeline.change(${JSON.stringify({ project: motionProject.id, epoch, edit })})`);
+  const undone = await history(mixed.epoch, 'undo');
+  assert.equal(undone.content.scenes[1].template, undefined);
+  const redone = await history(undone.epoch, 'redo');
+  assert.equal(redone.content.scenes[1].template, 'demo');
+  assert.deepEqual(redone.content.scenes[1].clips, timeline.content.scenes[1].clips);
+  assert.equal(design.state(motionProject.id).approval, 'outdated');
+  const mixedDesign = design.approve(motionProject.id, hyperframes.revision);
+  const mixedInputs = design.productionInputs(motionProject.id, mixedDesign.revision);
+  for (const format of ['landscape', 'portrait'] as const) {
+    const outputLocation = join(directory, `mixed-${format}.mp4`);
+    const job = makeCancelSignal();
+    const timeout = setTimeout(job.cancel, 120_000);
+    try {
+      await renderMotion({ bundlePath: join(dirname(page), 'motion'), state: mixedInputs.state, files: mixedInputs.files,
+        format, outputLocation, cancelSignal: job.cancelSignal, profile: 'proof', proofStart: redone.content.scenes[1].from - 45 });
+      verifyMotion(outputLocation, format === 'landscape' ? 768 : 432, format === 'landscape' ? 432 : 768, 3);
+    } finally { clearTimeout(timeout); }
+  }
+  console.log('Mixed HyperFrames and Remotion proofs crossed an actual scene boundary in both orientations, with exactly 90 frames and one AAC track.');
+
+  if (process.env.Y4_VERIFY_DUAL_MASTERS === '1') {
+    for (const [name, inputs] of [['mixed', mixedInputs], ['hyperframes', hfInputs]] as const) {
+      const current = design.state(motionProject.id);
+      const approved = name === 'mixed' ? current : design.approve(motionProject.id, current.revision);
+      const checked = name === 'mixed' ? inputs : design.productionInputs(motionProject.id, approved.revision);
+      const outputLocation = join(directory, `native-${name}.mp4`);
+      const job = makeCancelSignal();
+      const timeout = setTimeout(job.cancel, 15 * 60_000);
+      try {
+        await renderMotion({ bundlePath: join(dirname(page), 'motion'), ...checked, format: 'landscape',
+          outputLocation, cancelSignal: job.cancelSignal, profile: 'production' });
+        checked.revalidate();
+        verifyMotion(outputLocation, 1920, 1080, 60);
+        verifyOutro(outputLocation, 59.8);
+        console.log(`Verified full-resolution ${name} landscape master at 60 seconds with 1,800 frames and a branded ending.`);
+      } finally { clearTimeout(timeout); }
+      if (name === 'mixed') {
+        await assign(redone.epoch, null);
+      }
+    }
+  } else {
+    await assign(redone.epoch, null);
+  }
+
   if (process.env.Y4_VERIFY_ACTIVE_CATALOG === '1') {
-    let revision = hyperframes.revision;
+    let revision = design.state(motionProject.id).revision;
     for (const entry of catalog.filter(({ engine, id }) => engine === 'Remotion' && id !== 'demo')) {
       const configured = design.save(motionProject.id, revision, { ...state.settings, template: entry.id });
       revision = design.approve(motionProject.id, configured.revision).revision;
@@ -401,7 +452,7 @@ function verifyMotion(path: string, width: number, height: number, seconds: numb
   const moving = streams.find((stream: { codec_name: string }) => stream.codec_name === 'h264');
   if (moving?.width !== width || moving.height !== height || moving.nb_frames !== String(seconds * 30) ||
       moving.avg_frame_rate !== '30/1' || Number(metadata.duration) !== seconds ||
-      !streams.some((stream: { codec_name: string }) => stream.codec_name === 'aac')) {
+      streams.filter((stream: { codec_name: string }) => stream.codec_name === 'aac').length !== 1) {
     throw new Error('Unexpected rendered motion metadata: ' + JSON.stringify({ streams, metadata }));
   }
 }

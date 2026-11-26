@@ -10,9 +10,9 @@ const sample: DesignCompositionProps = {
 function Root() {
   return <>
     <Composition id="Y4-Landscape" component={DesignComposition} {...dimensions.landscape} fps={fps}
-      durationInFrames={totalFrames} defaultProps={sample} />
+      durationInFrames={totalFrames} calculateMetadata={({ props }) => ({ durationInFrames: props.preview?.frames ?? totalFrames })} defaultProps={sample} />
     <Composition id="Y4-Portrait" component={DesignComposition} {...dimensions.portrait} fps={fps}
-      durationInFrames={totalFrames} defaultProps={{ ...sample, format: 'portrait' }} />
+      durationInFrames={totalFrames} calculateMetadata={({ props }) => ({ durationInFrames: props.preview?.frames ?? totalFrames })} defaultProps={{ ...sample, format: 'portrait' }} />
   </>;
 }
 

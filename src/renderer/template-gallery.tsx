@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { categories, filterCatalog, type DesignCategory, type Engine, type TemplateId } from '../design/catalog.ts';
+import { catalog, categories, filterCatalog, type DesignCategory, type Engine, type TemplateId } from '../design/catalog.ts';
 
 const engines = ['All Templates', 'Remotion', 'HyperFrames'] as const;
 const lists = ['Browse', 'Favorites', 'Recently used', 'Recommended'] as const;
@@ -9,7 +9,7 @@ export function TemplateGallery({ selected, favorite, recent, recommended, disab
   selected: TemplateId;
   favorite: TemplateId[];
   recent: TemplateId[];
-  recommended: TemplateId;
+  recommended: { id: TemplateId; reason: string }[];
   disabled: boolean;
   choose: (id: TemplateId) => void;
   toggleFavorite: (id: TemplateId, favorite: boolean) => void;
@@ -21,7 +21,7 @@ export function TemplateGallery({ selected, favorite, recent, recommended, disab
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const options = filterCatalog({ engine, category, search });
-  const results = list === 'Browse' ? options : (list === 'Favorites' ? favorite : list === 'Recently used' ? recent : [recommended])
+  const results = list === 'Browse' ? options : (list === 'Favorites' ? favorite : list === 'Recently used' ? recent : recommended.map(({ id }) => id))
     .flatMap((id) => options.filter((entry) => entry.id === id));
   const pageCount = Math.max(1, Math.ceil(results.length / pageSize));
   const index = Math.min(page, pageCount - 1);
@@ -32,7 +32,7 @@ export function TemplateGallery({ selected, favorite, recent, recommended, disab
       {engines.map((option) => <button type="button" key={option} className="secondary"
         aria-pressed={option === (engine ?? 'All Templates')} onClick={() => {
           setEngine(option === 'All Templates' ? undefined : option); setPage(0);
-        }}>{option}</button>)}
+        }}>{option} <span aria-hidden="true">({option === 'All Templates' ? catalog.length : catalog.filter(({ engine }) => engine === option).length})</span></button>)}
     </div>
     <div className="actions" role="group" aria-label="Template collection">
       {lists.map((option) => <button type="button" key={option} className="secondary"
@@ -54,7 +54,7 @@ export function TemplateGallery({ selected, favorite, recent, recommended, disab
             {thumbnail(id)}
             <strong>{name}</strong>
             <small>{engine} · {category}</small>
-            <small>{description}</small>
+            <small>{list === 'Recommended' ? recommended.find((item) => item.id === id)?.reason : description}</small>
           </button>
           <button type="button" className="secondary design-favorite" disabled={disabled} aria-pressed={saved}
             aria-label={`${saved ? 'Remove' : 'Add'} ${name} ${saved ? 'from' : 'to'} favorites`}
