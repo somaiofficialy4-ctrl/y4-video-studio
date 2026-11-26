@@ -158,10 +158,12 @@ export class MediaService {
     const { assets, assignable, scenes } = this.state(project);
     const current = new Map(scenes.map((scene) => [sceneKey(scene), scene]));
     const eligible = assets.filter(({ id }) => assignable.includes(id));
+    const used = new Set<string>();
     this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration).map((timing) => {
       const prior = current.get(sceneKey(timing));
-      return prior?.mode === 'manual' ? { ...timing, clips: prior.clips, mode: prior.mode } :
-        { ...timing, clips: suggestClips(timing, eligible), mode: 'automatic' };
+      const clips = prior?.mode === 'manual' ? prior.clips : suggestClips(timing, eligible, used);
+      for (const clip of clips) used.add(clip.assetId);
+      return { ...timing, clips, mode: prior?.mode ?? 'automatic' };
     }));
     return this.state(project);
   }

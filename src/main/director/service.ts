@@ -2,7 +2,7 @@ import { readImportReview } from '../content/review.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { catalog, type TemplateId } from '../../design/catalog.ts';
 import type { DirectorAction, DirectorChange, DirectorPlan, DirectorSource, DirectorStage, DirectorStatus } from '../../director-contracts.ts';
-import { fps, type Format } from '../../design/contracts.ts';
+import { fps, type Format, type QualityFinding } from '../../design/contracts.ts';
 import { narrationTimingIssue } from '../../design/timing.ts';
 import { AiData } from '../ai-data.ts';
 import { ResearchData } from '../research/data.ts';
@@ -17,6 +17,8 @@ interface Saved {
   source: DirectorSource;
   language: DirectorPlan['language'];
   focus?: DirectorStage;
+  focusScene?: number;
+  history?: { at: number; kind: Format | 'final'; fingerprint: string; findings?: QualityFinding[] }[];
   format: Format;
   status: DirectorStatus;
   reviewed: Partial<Record<Format, string>>;
@@ -87,7 +89,8 @@ export class DirectorService {
     const notes = this.memory.memories().filter((note) => note.enabled && note.approved && note.projectId === project && note.topic === 'Visuals');
     const rejected = notes.flatMap(({ text }) => text.startsWith('Rejected template ') ? [text.slice(18)] : []);
     const accepted = notes.flatMap(({ text }) => text.startsWith('Preferred template ') ? [text.slice(19)] : []);
-    const looks = timelineReady ? proposeLooks(timeline, design, saved.format, [...choices.favorites, ...accepted.filter((id): id is TemplateId => catalog.some((entry) => entry.id === id))], choices.recent, rejected) : [];
+    const proposedLooks = timelineReady ? proposeLooks(timeline, design, saved.format, [...choices.favorites, ...accepted.filter((id): id is TemplateId => catalog.some((entry) => entry.id === id))], choices.recent, rejected) : [];
+    const looks = saved.focusScene === undefined ? proposedLooks : proposedLooks.filter(({ scene }) => scene === saved.focusScene);
     const action: DirectorAction | undefined = !factsReady || durationIssue ? undefined :
       !media.scenes.length ? 'storyboard' : !footage ? undefined :
       !timeline.content ? 'timeline' : timelineReady && looks.length ? 'look' : undefined;
@@ -102,9 +105,10 @@ export class DirectorService {
     const ready = !!fingerprint;
     const finalCurrent = ready && saved.final === fingerprint;
     const plan: DirectorPlan = {
-      project, revision, source: saved.source, language: saved.language, focus: saved.focus, format: saved.format,
+      project, revision, source: saved.source, language: saved.language, focus: saved.focus, focusScene: saved.focusScene, format: saved.format,
       status: saved.status === 'approved' && !finalCurrent ? 'paused' : saved.status,
-      reviewed, finalCurrent, running: !!saved.pending, ...(voiceCandidate ? { voice: voiceCandidate } : {}), issues: [...new Set([...design.issues, ...timeline.issues.map(({ message }) => message),
+      reviewed, finalCurrent, history: (saved.history ?? []).map(({ at, kind, fingerprint: savedFingerprint, findings }) =>
+        ({ at, kind, findings, current: savedFingerprint === fingerprint })), running: !!saved.pending, ...(voiceCandidate ? { voice: voiceCandidate } : {}), issues: [...new Set([...design.issues, ...timeline.issues.map(({ message }) => message),
         ...(timeline.storyboardChanged ? ['Review the Storyboard changes in Timeline Editor before reimporting.'] : [])])],
       steps: [
         { stage: 'topic', ready: true, detail: this.studio.open(project).title },
@@ -137,7 +141,9 @@ export class DirectorService {
     if (previous?.saved.pending) throw new Error('Wait for or cancel the current Director operation.');
     const language = /\b(waxaan|mawduuc|qoraal|naqshad|beddel|muuqaal|fadlan|cod|samee|xaqiiq)\b/i.test(request) ? 'Somali' : 'English';
     const focus = topics.find(([, rule]) => rule.test(request))?.[0];
-    this.write(project, revision, { source, language, format, focus, status: 'proposed', reviewed: previous?.saved.reviewed ?? {},
+    const sceneMatch = /\b(?:scene|muuqaalka)\s+(\d{1,2})\b/i.exec(request);
+    const focusScene = sceneMatch && +sceneMatch[1] > 0 ? +sceneMatch[1] - 1 : undefined;
+    this.write(project, revision, { source, language, format, focus, focusScene, history: previous?.saved.history, status: 'proposed', reviewed: previous?.saved.reviewed ?? {},
       factual: previous?.saved.factual, voiceAttempt: previous?.saved.voiceAttempt });
     return this.state(project)!;
   }
@@ -161,8 +167,13 @@ export class DirectorService {
     else if (change === 'cancel' && ['proposed', 'active', 'paused', 'interrupted'].includes(saved.status)) saved.status = 'cancelled';
     else if (change === 'confirm-facts' && saved.status === 'active' && factKey && token && token === plan.factToken) saved.factual = factKey;
     else if (change === 'review' && renderFingerprint && saved.status === 'active' && fingerprint && format && token === plan.reviewToken &&
-      this.design.hasReviewRender(project, format, renderFingerprint)) saved.reviewed[format] = fingerprint;
+      this.design.hasReviewRender(project, format, renderFingerprint)) {
+      saved.reviewed[format] = fingerprint;
+      saved.history = [...(saved.history ?? []), { at: Date.now(), kind: format, fingerprint,
+        findings: this.design.reviewFindings?.(project, format, renderFingerprint) ?? [] }].slice(-100);
+    }
     else if (change === 'finalize' && saved.status === 'active' && fingerprint && plan.reviewed.length === 2 && token === plan.reviewToken) {
+      saved.history = [...(saved.history ?? []), { at: Date.now(), kind: 'final' as const, fingerprint }].slice(-100);
       saved.final = fingerprint;
       saved.status = 'approved';
     } else if (change === 'apply' && saved.status === 'active' && plan.next && token === plan.next.token) {

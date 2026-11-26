@@ -42,6 +42,7 @@ function App() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [active, setActive] = useState<Project | null>(null);
   const [productionProject, setProductionProject] = useState('');
+  const [directorCorrection, setDirectorCorrection] = useState<string>();
   const [contentResearch, setContentResearch] = useState<ContentResearch>();
   const [pendingOpen, setPendingOpen] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
@@ -59,7 +60,7 @@ function App() {
     setMobileNav(false);
   }
 
-  function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import' | 'AI Director' | 'Trending Topics' | 'Video Preview', projectId: string) {
+  function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import' | 'AI Director' | 'Trending Topics' | 'Video Preview' | 'Settings', projectId: string) {
     setProductionProject(projectId);
     go(next);
   }
@@ -159,10 +160,13 @@ function App() {
           production('Research Center', input.project);
           setContentResearch(input);
         }} /></div>}
-      {page === 'AI Director' && <DirectorPage projects={projects ?? []} initialProject={productionProject} openModule={production} />}
+      {page === 'AI Director' && <DirectorPage projects={projects ?? []} initialProject={productionProject} openModule={production} correction={directorCorrection} />}
       {page === 'Video Preview' && <PreviewPage projects={projects ?? []} initialProject={productionProject}
         openDesign={(id) => production('Design Studio', id)} openTimeline={(id) => production('Timeline Editor', id)}
-        openDirector={(id) => production('AI Director', id)} />}
+        openDirector={(id, scene) => {
+          setDirectorCorrection(scene === undefined ? 'Review production preview' : `Review preview correction for scene ${scene + 1}`);
+          production('AI Director', id);
+        }} />}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
       {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
         onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}

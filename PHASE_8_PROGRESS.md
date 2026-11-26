@@ -17,14 +17,28 @@ Phase 7C was manually approved at `c41a855`. Phase 8 is in progress. Phase 9 req
 - Director tests covered approval and stale-action rejection, interruption recovery, pause/resume, cancellation, scene look preservation, a mocked Gemini narration request with replay protection, and fingerprint invalidation after both orientation reviews.
 - Electron smoke with `Y4_VERIFY_DIRECTOR=1 npm run smoke` exercised an approved imported Somali script, both preview orientations, the Director page, local scene typography application, pause/resume and invalidation of the previously approved design. Provider calls were mocked. Verification used zero real Gemini requests and zero Flow credits.
 
-## Remaining Phase 8 work
+## Checkpoint · Conversation, evidence and quality review
 
-- The local request field recognizes production intents. Open-ended dialogue still uses the existing AI Assistant. The Director hands off trend selection, claim review, script generation and footage discovery/authorization to their existing modules. End-to-end coordination of provider discovery and generation beyond the explicit narration action remains open.
-- Advanced Deep Research ingestion, per-claim evidence mapping for non-imported scripts, and automated frame-level QC for black/frozen frames, audio continuity, safe areas, provenance and brand checks remain open. The current review combines existing project guardrails, file metadata and human inspection.
-- Automated tests cover the final review state machine with mock render evidence. End-to-end manual playback and review of both complete Phase 8 review proxies remain to be checked. Phase 12 retains native full-duration typography and target-device performance verification.
+Manual testing at `111b1bd` confirmed plan creation, approval, pause and resume, and both draft preview orientations.
+
+- The Director embeds the existing project-scoped Somali and English Assistant. Conversation history and explicit memory preferences remain in their existing SQLite stores. A user message can populate the proposed production plan. The Assistant's existing typed actions and free-tier approval boundaries carry through. The model sees bounded plan, script and timeline status along with existing approved memory and research context.
+- The active plan can request public-source research, claim evidence for imported scripts and scene-specific moving footage discovery. These user-approved operations reuse existing sources, searches, caches and licensing gates. The panel flags unconfirmed claims, missing or old dates, and similar claims with different years or percentages for human comparison. It shows title, attribution and reuse information on footage proposals. Automatic Storyboard planning penalizes source repetition after relevance and priority scoring.
+- Video Preview reports black intervals, frozen visuals and long silence based on FFmpeg thresholds. It reports weak scene relevance from footage metadata and estimates fitting, readability and footage overlap for editorial templates using shared title metrics. Frame size, aspect ratio, timing, AAC stream presence and 60-second output remain enforced by the production review. Findings link to playback intervals and remain with orientation-review history.
+- A selected preview scene can open a focused correction request. Review history retains older input fingerprints, and final approval requires both orientations on the current inputs. Draft preview stays available when the formal production review is gated.
+
+## Follow-up verification
+
+- The strict regression suite passed with 122 tests and three skips. It covered quality interval parsing, estimated title warnings, source triage, scene corrections, review history and stale approvals. The existing 1,000-template release gates passed.
+- `Y4_VERIFY_DIRECTOR=1 Y4_VERIFY_DIRECTOR_REVIEWS=1 npm run smoke` rendered and scanned two 60-second mixed Remotion/HyperFrames proxies at 30 FPS. The smoke recorded both orientation reviews and final approval. Quality history, evidence triage and editorial text estimates also have regression coverage.
+- Tests used mocked providers with zero real Gemini API requests and zero Flow credits.
+
+## Review boundaries
+
+- Human review covers actual speech-to-shot meaning, visual relevance, glyph rendering and overlays, branding and outro wording, and factual disputes. Metadata overlap and related numeric differences are signals. Legacy title layouts still require visual inspection. Deep Research ingestion and complete revision-bound claim mapping for non-imported scripts remain open in the original Phase 8 roadmap.
+- Publication remains manual. Native full-duration typography and target-device performance are Phase 12 checks.
 
 ## Manual verification
 
-1. Run `npm start` and open **AI Director** for an existing project. Choose a starting point, propose a plan and approve it. Check the next recommended action before applying it.
+1. Run `npm start` and open **AI Director** for an existing project. Choose a starting point, open the project conversation if needed, propose a plan and approve it. Check the next recommended action before applying it.
 2. For a complete supplied script, import it through **Content Import** and finish factual and reuse review. Use an approved take and licensed moving footage. Check scene look proposals and confirm that manual overrides still appear after applying and undoing the timeline revision.
-3. Approve the current design, open **Video Preview**, and generate a production review in each orientation. Inspect scene cuts and the original logo and ending before marking each orientation reviewed. Approve production, then change a timeline or design setting and confirm that approval becomes outdated.
+3. Approve the current design, open **Video Preview**, and generate a production review in each orientation. Inspect the technical findings, scene cuts, text, original logo and ending before marking each orientation reviewed. Approve production, then change a timeline or design setting and confirm that approval becomes outdated.

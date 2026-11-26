@@ -79,6 +79,12 @@ export interface DesignState {
   issues: string[];
   manifest: DesignManifest;
 }
+export interface QualityFinding {
+  check: 'black' | 'frozen' | 'silent' | 'relevance' | 'text';
+  from: number;
+  to: number;
+  detail: string;
+}
 export interface DesignApi {
   importedFonts(): Promise<ImportedFont[]>;
   importFont(input: { authorized: boolean }): Promise<ImportedFont | null>;
@@ -88,7 +94,7 @@ export interface DesignApi {
   save(input: { project: string; revision: number; settings: DesignSettings }): Promise<DesignState>;
   approve(input: { project: string; revision: number }): Promise<DesignState>;
   importLogo(input: { project: string; revision: number }): Promise<DesignState | null>;
-  renderProductionReview(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
+  renderProductionReview(input: { project: string; revision: number; format: Format }): Promise<{ url: string; findings?: QualityFinding[] }>;
   renderHyperFramesPreview(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
   cancelRender(): Promise<void>;
   renderProof(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;

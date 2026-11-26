@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { evidenceSignals } from '../src/director-evidence.ts';
+import { titleWarnings } from '../src/main/design/text-quality.ts';
+import { inspectQualityLog } from '../src/main/design/quality.ts';
+
+test('timestamped QC finds blank, frozen and silent intervals and excludes the branded hold', () => {
+  const samples = inspectQualityLog(`[blackdetect] black_start:2 black_end:2.7 black_duration:0.7
+[freezedetect] freeze_start: 5.5
+[freezedetect] freeze_end: 8
+[silencedetect] silence_start: 14
+[silencedetect] silence_end: 15.4
+[freezedetect] freeze_start: 59
+[silencedetect] silence_start: 59`, 59);
+  assert.deepEqual(samples.map(({ check, from, to }) => [check, from, to]), [
+    ['black', 2, 2.7], ['frozen', 5.5, 8], ['silent', 14, 15.4],
+  ]);
+});
+
+test('QC reports interrupted observations at the end of applicable footage and narration', () => {
+  const rows = inspectQualityLog('freeze_start: 56\nsilence_start: 57', 59);
+  assert.deepEqual(rows.map(({ check, from, to }) => [check, from, to]), [['frozen', 56, 58], ['silent', 57, 59]]);
+});
+
+test('evidence triage flags dated sources and conflicting figures without treating them as a verdict', () => {
+  const example = evidenceSignals({ id: 'fixture', query: 'test', created: 0, notes: [], sources: [
+    { url: 'https://a.example', title: 'A', publisher: 'A', excerpt: '', kind: 'official', published: '2020-01-01' },
+    { url: 'https://b.example', title: 'B', publisher: 'B', excerpt: '', kind: 'publication', published: '2021-01-01' },
+  ], claims: [
+    { text: 'Desktop market adoption increased to 10%', sourceUrl: 'https://a.example', status: 'source-reported' },
+    { text: 'Desktop market adoption increased to 20%', sourceUrl: 'https://b.example', status: 'source-reported' },
+  ] }, Date.UTC(2025, 0, 1));
+  assert.equal(example.length, 3);
+  assert.match(example.join(' '), /different years or percentages/);
+});
+
+test('headline layout advisories distinguish fitted size, overflow and footage overlap', () => {
+  const box = { x: 5, y: 10, w: 50, h: 20 };
+  const fitted = { safe: box, textSize: 45, fit: { width: 300, availableWidth: 500, height: 80, availableHeight: 120 } };
+  assert.deepEqual(titleWarnings(fitted, { ...box, x: 55 }), []);
+  assert.equal(titleWarnings({ ...fitted, textSize: 30, fit: { ...fitted.fit, width: 510 } }, { ...box, x: 50 }).length, 3);
+});

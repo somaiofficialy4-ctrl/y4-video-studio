@@ -57,7 +57,7 @@ export function sceneMatchScore(narration: string, evidenceText: string): number
     sum + (phrase === 'artificial intelligence' ? 2 : 5), 0) + overlap;
 }
 
-export function suggestClips(scene: SceneTiming, assets: MediaAsset[]): SceneClip[] {
+export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: ReadonlySet<string> = new Set()): SceneClip[] {
   if (scene.branding) return [];
   const candidates = assets.flatMap((asset) => {
     if (!eligibleClip(asset)) return [];
@@ -66,7 +66,7 @@ export function suggestClips(scene: SceneTiming, assets: MediaAsset[]): SceneCli
     if (!relevance) return [];
     const priority = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' ? 60 :
       asset.footageKind === 'product-demo' ? 40 : asset.footageKind === 'product-related' ? 15 : 0;
-    const score = relevance + priority + (asset.sceneTargets?.includes(sceneKey(scene)) ? 3 : 0);
+    const score = relevance + priority - (used.has(asset.id) ? 18 : 0) + (asset.sceneTargets?.includes(sceneKey(scene)) ? 3 : 0);
     return [{ asset, score }];
   }).sort((a, b) => b.score - a.score || b.asset.duration - a.asset.duration || a.asset.id.localeCompare(b.asset.id));
   let remaining = scene.end - scene.start;

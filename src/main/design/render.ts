@@ -1,3 +1,4 @@
+import { inspectQualityLog } from './quality.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { makeCancelSignal, openBrowser, renderMedia, selectComposition } from '@remotion/renderer';
 import type { CancelSignal, ChromiumOptions } from '@remotion/renderer';
 import type { DesignCompositionProps } from '../../design/composition.tsx';
-import { dimensions, fps, outroStart, totalFrames, type DesignState, type Format } from '../../design/contracts.ts';
+import { dimensions, fps, outroStart, totalFrames, type DesignState, type Format, type QualityFinding } from '../../design/contracts.ts';
 import { narrationTimingIssue, productionCoverageIssue } from '../../design/timing.ts';
 import { needsEncodedPreview, visualSegments } from '../../design/segments.ts';
 import { isHyperFramesTemplate } from '../../design/hyperframes.ts';
@@ -220,7 +221,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
 
 export class ProofEngine {
   private running?: ReturnType<typeof makeCancelSignal>;
-  private current?: { id: string; folder: string; path: string; cacheKey?: string };
+  private current?: { id: string; folder: string; path: string; cacheKey?: string; findings?: QualityFinding[] };
   private closed = false;
 
   constructor(private readonly bundlePath: string) {}
@@ -243,7 +244,7 @@ export class ProofEngine {
     if (this.running || this.closed) throw new Error('A motion proof is already running or the application is closing.');
     if (cacheKey && this.current?.cacheKey === cacheKey) {
       revalidate();
-      return { url: `y4-media://design/proof/${this.current.id}` };
+      return { url: `y4-media://design/proof/${this.current.id}`, findings: this.current.findings };
     }
     const job = makeCancelSignal();
     this.running = job;
@@ -254,6 +255,7 @@ export class ProofEngine {
       const path = join(folder, 'proof.mp4');
       await renderMotion({ bundlePath: this.bundlePath, state, files, format, outputLocation: path,
         cancelSignal: job.cancelSignal, profile });
+      let findings: QualityFinding[] | undefined;
       if (profile === 'review') {
         const { stdout } = await exec('ffprobe', ['-v', 'error', '-show_entries',
           'stream=codec_name,width,height,avg_frame_rate,nb_frames:format=duration', '-of', 'json', path], { timeout: 10_000 });
@@ -265,14 +267,21 @@ export class ProofEngine {
           streams.filter((stream: { codec_name: string }) => stream.codec_name === 'aac').length !== 1) {
           throw new Error('Production review video failed its frame, size or audio checks.');
         }
+        const analysis = new AbortController();
+        job.cancelSignal(() => analysis.abort());
+        const { stderr } = await exec('ffmpeg', ['-nostdin', '-hide_banner', '-nostats', '-threads', '1', '-i', path,
+          '-filter_threads', '1', '-vf', 'blackdetect=d=0.15:pix_th=0.10,freezedetect=n=-55dB:d=1',
+          '-af', 'silencedetect=n=-48dB:d=0.75', '-f', 'null', '-'],
+        { signal: analysis.signal, timeout: 60_000, maxBuffer: 512 * 1024 });
+        findings = inspectQualityLog(stderr, state.narrationSeconds ?? 0);
       }
       if (this.closed) throw new Error('The application is closing.');
       revalidate();
       if (this.current) await rm(this.current.folder, { recursive: true, force: true });
       const id = randomUUID();
-      this.current = { id, folder, path, cacheKey };
+      this.current = { id, folder, path, cacheKey, findings };
       folder = undefined;
-      return { url: `y4-media://design/proof/${id}` };
+      return { url: `y4-media://design/proof/${id}`, findings };
     } finally {
       clearTimeout(timeout);
       if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});

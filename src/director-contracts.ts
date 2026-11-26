@@ -1,5 +1,5 @@
 import type { VoiceProvider } from './voice-contracts.ts';
-import type { Format } from './design/contracts.ts';
+import type { Format, QualityFinding } from './design/contracts.ts';
 import type { TemplateId } from './design/catalog.ts';
 import type { TypographySettings } from './typography/settings.ts';
 
@@ -21,6 +21,8 @@ export interface DirectorPlan {
   language: 'English' | 'Somali';
   status: DirectorStatus;
   focus?: DirectorStage;
+  focusScene?: number;
+  history?: { at: number; kind: Format | 'final'; current: boolean; findings?: QualityFinding[] }[];
   format: Format;
   reviewed: Format[];
   finalCurrent: boolean;

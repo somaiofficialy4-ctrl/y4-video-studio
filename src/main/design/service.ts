@@ -1,3 +1,5 @@
+import { editorialTextFindings } from './text-quality.ts';
+import { sceneMatchScore } from '../media/plan.ts';
 import type { TypographyFonts } from './typography-fonts.ts';
 import { publicationHeadline } from '../../design/headline.ts';
 import { closingTemplateIssue } from '../../design/segments.ts';
@@ -8,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { defaultDesign, outroStart, type DesignState, type DesignSettings, type Format } from '../../design/contracts.ts';
+import { defaultDesign, outroStart, type DesignState, type DesignSettings, type Format, type QualityFinding } from '../../design/contracts.ts';
 import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../../design/timing.ts';
 import { recommend, sequenceStoryboard } from '../../design/planning.ts';
 import type { StudioDatabase } from '../database.ts';
@@ -26,7 +28,7 @@ const knownId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 
 export class DesignService {
   private logoBusy = false;
-  private readonly reviewedRenders = new Map<string, string>();
+  private readonly reviewedRenders = new Map<string, { fingerprint: string; findings: QualityFinding[] }>();
 
   constructor(private readonly studio: StudioDatabase, private readonly media: MediaService,
     private readonly voice: VoiceService, private readonly folder: string, private readonly engine?: ProofEngine, private readonly timeline?: TimelineService, readonly typographyFonts?: TypographyFonts) {}
@@ -222,7 +224,12 @@ export class DesignService {
   }
 
   hasReviewRender(project: string, format: Format, fingerprint: string) {
-    return this.reviewedRenders.get(`${project}/${format}`) === fingerprint;
+    return this.reviewedRenders.get(`${project}/${format}`)?.fingerprint === fingerprint;
+  }
+
+  reviewFindings(project: string, format: Format, fingerprint: string) {
+    const review = this.reviewedRenders.get(`${project}/${format}`);
+    return review?.fingerprint === fingerprint ? review.findings : [];
   }
 
   async renderProductionReview(project: string, revision: number, format: Format) {
@@ -230,9 +237,20 @@ export class DesignService {
     const { state, files, revalidate, fingerprint } = this.productionReviewInputs(project, revision);
     const result = await this.engine.proof(state, files, format, revalidate, 'review', hash(['review', project, format, fingerprint]));
     const key = `${project}/${format}`;
-    this.reviewedRenders.set(key, fingerprint);
+    const storyboard = this.media.state(project);
+    const assets = new Map(storyboard.assets.map((asset) => [asset.id, asset]));
+    const narration = new Map(storyboard.scenes.map((scene) => [scene.index, scene.narration]));
+    const relevance = state.manifest.scenes.flatMap((scene) => scene.clips.flatMap((clip): QualityFinding[] => {
+      const asset = assets.get(clip.id);
+      const words = narration.get(scene.index);
+      if (!asset || !words || asset.flow || sceneMatchScore(words, [asset.title, asset.description].filter(Boolean).join(' '))) return [];
+      return [{ check: 'relevance', from: clip.from / 30, to: (clip.from + clip.frames) / 30,
+        detail: `Scene ${scene.index + 1}: footage metadata has weak overlap with the narration. Verify visual relevance and source rights.` }];
+    }));
+    const findings = [...(result.findings ?? []), ...relevance, ...editorialTextFindings(state, format)].sort((a, b) => a.from - b.from).slice(0, 60);
+    this.reviewedRenders.set(key, { fingerprint, findings });
     if (this.reviewedRenders.size > 32) this.reviewedRenders.delete(this.reviewedRenders.keys().next().value!);
-    return result;
+    return { ...result, findings };
   }
 
   async renderProof(project: string, revision: number, format: Format) {

@@ -4,11 +4,11 @@ import { draftPreviewWarning } from '../content-contracts.ts';
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import type { DesignState, Format } from '../design/contracts.ts';
+import type { DesignState, Format, QualityFinding } from '../design/contracts.ts';
 import { DesignPlayer } from './design.tsx';
 
 export function PreviewPage({ projects, initialProject, openDesign, openTimeline, openDirector }: {
-  projects: Project[]; initialProject: string; openDesign: (id: string) => void; openTimeline: (id: string) => void; openDirector: (id: string) => void;
+  projects: Project[]; initialProject: string; openDesign: (id: string) => void; openTimeline: (id: string) => void; openDirector: (id: string, scene?: number) => void;
 }) {
   const [selected, select] = useState<string>();
   const project = selected ?? (initialProject || projects[0]?.id || '');
@@ -25,11 +25,11 @@ export function PreviewPage({ projects, initialProject, openDesign, openTimeline
         <button className="secondary" onClick={() => openDirector(project)}>Request a correction in AI Director</button>
       </div>}
     </section>
-    {project && <Playback project={project} key={project} />}
+    {project && <Playback project={project} key={project} openCorrection={(scene) => openDirector(project, scene)} />}
   </div>;
 }
 
-function Playback({ project }: { project: string }) {
+function Playback({ project, openCorrection }: { project: string; openCorrection: (scene?: number) => void }) {
   const [state, setState] = useState<DesignState>();
   const [error, setError] = useState('');
   const [format, setFormat] = useState<Format>('landscape');
@@ -37,7 +37,7 @@ function Playback({ project }: { project: string }) {
   const [plan, setPlan] = useState<DirectorPlan | null>(null);
   const [reviewError, setReviewError] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
-  const [rendered, setRendered] = useState<{ format: Format; url: string }>();
+  const [rendered, setRendered] = useState<{ format: Format; url: string; findings?: QualityFinding[] }>();
   const [renderBusy, setRenderBusy] = useState(false);
   const player = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -50,8 +50,8 @@ function Playback({ project }: { project: string }) {
     setReviewError('');
     setRendered(undefined);
     try {
-      const { url } = await window.studioDesign.renderProductionReview({ project, revision: state.revision, format });
-      setRendered({ format, url });
+      const { url, findings } = await window.studioDesign.renderProductionReview({ project, revision: state.revision, format });
+      setRendered({ format, url, findings });
     } catch (error) {
       setReviewError(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'Could not render the review.');
     } finally { setRenderBusy(false); }
@@ -95,9 +95,18 @@ function Playback({ project }: { project: string }) {
         setSeekFrame(event.target.value ? Number(event.target.value) : undefined)}>
         <option value="">Select a scene</option>{state.manifest.scenes.map(({ index, from, branding }) =>
           <option value={from} key={index}>{branding ? 'Follow Me' : `Scene ${index + 1}`}</option>)}</select></label>}
+      {seekFrame !== undefined && <button type="button" className="secondary" onClick={() =>
+        openCorrection(state.manifest.scenes.find(({ from }) => from === seekFrame)?.index)}>Request scene correction</button>}
       {rendered?.format === format
         ? <video ref={player} controls preload="metadata" src={rendered.url} className="media-preview" />
         : <DesignPlayer project={project} state={state} settings={state.settings} format={format} seekFrame={seekFrame} />}
+      {!!plan?.history?.length && <details>
+        <summary>Production review history</summary>
+        <ul>{[...plan.history].reverse().map(({ at, kind, current, findings }, index) => <li key={index}>
+          {new Date(at).toLocaleString()} · {kind === 'final' ? 'Final production approval' : `${kind} reviewed`} · {current ? 'Current inputs' : 'Earlier inputs'}
+          {!!findings?.length && <ul>{findings.map((finding, item) => <li key={item}>{finding.from.toFixed(2)} s · {finding.detail}</li>)}</ul>}
+        </li>)}</ul>
+      </details>}
       {plan && <div className="actions">
         <span>{plan.finalCurrent ? 'Production approved' : `${plan.reviewed.length}/2 orientations reviewed`}</span>
         {plan.status === 'active' && plan.reviewToken && <>
@@ -109,7 +118,15 @@ function Playback({ project }: { project: string }) {
           <button disabled={renderBusy || reviewBusy || plan.reviewed.length !== 2} onClick={() => void review('finalize')}>Approve production</button>
         </>}
       </div>}
-      {reviewError && <p role="alert">{reviewError}</p>}
+      {rendered?.format === format && rendered.findings && <section aria-label="Automated quality checks">
+      <h3>Technical review findings</h3>
+      {rendered.findings.length ? <ul>{rendered.findings.map((finding, index) => <li key={index}>
+        {finding.from.toFixed(2)}–{finding.to.toFixed(2)} s · {finding.detail}{' '}
+        <button type="button" className="secondary" onClick={() => { if (player.current) player.current.currentTime = finding.from; }}>Inspect interval</button>
+      </li>)}</ul> : <p>No black, frozen or silent intervals crossed the detection thresholds.</p>}
+      <p>Review narration sync, footage relevance, text readability, framing, original branding, the Follow Me ending and factual support before signing off.</p>
+    </section>}
+    {reviewError && <p role="alert">{reviewError}</p>}
     </> : <>
       <p>Approve the current composition in Design Studio to play it here.</p>
       {!!state.issues.length && <ul>{state.issues.map((item) => <li key={item}>{item}</li>)}</ul>}

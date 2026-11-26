@@ -163,7 +163,11 @@ export function titleLayout({ settings, title, label, category, box, width, heig
       display: 'block',
     } satisfies CSSProperties };
   });
-  return { surface, typography, title, labelStyle, label: showLabel ? label : '', lines: displayLines,
+  return { surface, typography, title, labelStyle, safe,
+    fit: { availableWidth: usableWidth, availableHeight: usableHeight,
+      width: Math.max(0, ...lines.map(units)) * Math.max(8, textSize),
+      height: lines.length * Math.max(8, textSize) * leading + labelHeight },
+ label: showLabel ? label : '', lines: displayLines,
     faces: [...new Map([selected, pair].flatMap((entry) => entry ? [[entry.id, entry] as const] : [])).values()],
     animation: intensity ? animation : undefined, intensity, speed, textSize };
 }

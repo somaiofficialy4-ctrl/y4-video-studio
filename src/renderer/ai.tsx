@@ -107,13 +107,14 @@ export function GeminiSettings() {
   </section>;
 }
 
-export function Assistant({ projects, openSettings, onProject, openResearch, openScript, openVoice, openMedia }: {
+export function Assistant({ projects, openSettings, onProject, openResearch, openScript, openVoice, openMedia, scopedProject, onPlan }: {
+  scopedProject?: string; onPlan?: (request: string) => void;
   projects: Project[]; openSettings: () => void; onProject: (project: Project) => void;
   openResearch: (id: string) => void; openScript: (id: string) => void; openVoice: (id: string) => void; openMedia: (id: string) => void;
 }) {
   const [list, setList] = useState<Conversation[] | null>(null);
   const [selected, setSelected] = useState('');
-  const [scope, setScope] = useState('');
+  const [scope, setScope] = useState(scopedProject ?? '');
   const [title, setTitle] = useState('');
   const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
@@ -128,11 +129,12 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
 
   useEffect(() => {
     void Promise.all([api.conversations(), api.geminiStatus()]).then(([conversations, next]) => {
-      setList(conversations);
+      const visible = scopedProject ? conversations.filter(({ projectId }) => projectId === scopedProject) : conversations;
+      setList(visible);
       setStatus(next);
-      setSelected(conversations[0]?.id ?? '');
+      setSelected(visible[0]?.id ?? '');
     }).catch((failure: unknown) => setError(message(failure)));
-  }, [setError]);
+  }, [setError, scopedProject]);
 
   const generating = snapshot?.generating ?? false;
   useEffect(() => {
@@ -186,7 +188,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
         });
       }}>
         <label>Conversation title<input maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="New conversation" /></label>
-        <label>Project<select value={scope} onChange={(event) => setScope(event.target.value)}>
+        <label>Project<select disabled={!!scopedProject} value={scope} onChange={(event) => setScope(event.target.value)}>
           <option value="">No project</option>
           {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
         </select></label>
@@ -228,6 +230,8 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
         {[...older, ...(snapshot?.messages ?? [])].map((entry) => <article className={`chat-message ${entry.role}`} key={entry.id}>
           <h3>{entry.role === 'user' ? 'You' : entry.action?.research || entry.action?.proposal.name === 'generate_voice' ? 'Studio Assistant' : 'Gemini'}</h3>
           {entry.role === 'user' ? <p className="user-text">{entry.text}</p> : <ChatMarkdown text={entry.text} />}
+          {entry.role === 'user' && onPlan && <button className="secondary" type="button"
+            onClick={() => onPlan(entry.text.slice(0, 500))}>Use request in production plan</button>}
           {entry.state === 'pending' && <p className="muted" role="status">Generating…</p>}
           {entry.error && <p className={entry.state === 'stopped' ? 'muted' : 'error'}>{entry.error}</p>}
           {entry.action && <div className="assistant-action">
@@ -275,7 +279,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
                 if (result.project) onProject(result.project);
               } finally {
                 setVoiceRunning('');
-                setList(await api.conversations());
+                setList((await api.conversations()).filter(({ projectId }) => !scopedProject || projectId === scopedProject));
                 const next = await api.chat(selected);
                 const projectId = next.messages.find((message) => message.id === entry.id)?.action?.targetProject;
                 if (projectId) onProject(await window.studio.open(projectId));
@@ -315,7 +319,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
         <div className="actions">
           {generating ? <button type="button" className="secondary" disabled={busy}
             onClick={() => void run(() => api.stop(selected))}>Stop generation</button>
-            : <button type="submit" className="primary" disabled={busy || !draft.trim()}>Send</button>}
+            : <button type="submit" className="primary" disabled={busy || !draft.trim()}>{scopedProject ? connected ? 'Approve and send to Gemini' : 'Send to local Assistant' : 'Send'}</button>}
           {!generating && last?.role === 'assistant' && ['failed', 'stopped'].includes(last.state) &&
             <button type="button" className="secondary" disabled={busy || !connected}
               onClick={() => void run(async () => {
@@ -323,7 +327,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
                 setOlder([]);
                 setHasOlder(null);
                 setSnapshot(await api.chat(selected));
-              })}>Retry</button>}
+              })}>{scopedProject ? 'Approve Gemini retry' : 'Retry'}</button>}
         </div>
       </form>}
       <p className="muted assistant-note">Ask for research, a Somali script, a voiceover, or a footage plan. Review and run each proposed action.</p>

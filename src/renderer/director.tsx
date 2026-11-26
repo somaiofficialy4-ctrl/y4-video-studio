@@ -1,3 +1,5 @@
+import { Assistant } from './ai.tsx';
+import { DirectorEvidence } from './director-evidence.tsx';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Project } from '../contracts.ts';
 import { directorSources, type DirectorApi, type DirectorChange, type DirectorPlan, type DirectorSource, type DirectorStage } from '../director-contracts.ts';
@@ -10,7 +12,7 @@ export const stagePages = {
   topic: 'Trending Topics', script: 'Research Center', narration: 'Voice Studio', storyboard: 'Storyboard',
   footage: 'Storyboard', timeline: 'Timeline Editor', look: 'Design Studio', design: 'Design Studio', preview: 'Video Preview',
 } as const;
-type Module = typeof stagePages[DirectorStage] | 'Content Import' | 'Script Editor';
+type Module = typeof stagePages[DirectorStage] | 'Content Import' | 'Script Editor' | 'Media Library' | 'Settings';
 const names: Record<DirectorStage, string> = {
   topic: 'Topic', script: 'Script and factual review', narration: 'Narration', storyboard: 'Storyboard',
   footage: 'Moving footage and rights', timeline: 'Timeline', look: 'Scene looks', design: 'Design approval', preview: 'Production preview',
@@ -20,8 +22,8 @@ const sources: Record<DirectorSource, string> = {
 };
 const actionNames = { storyboard: 'Build Storyboard locally', timeline: 'Import Storyboard into Timeline', look: 'Apply proposed scene looks' };
 
-export function DirectorPage({ projects, initialProject, openModule }: {
-  projects: Project[]; initialProject: string; openModule: (page: Module, id: string) => void;
+export function DirectorPage({ projects, initialProject, openModule, correction }: {
+  projects: Project[]; initialProject: string; correction?: string; openModule: (page: Module, id: string) => void;
 }) {
   const [selected, setSelected] = useState('');
   const project = selected || initialProject || projects[0]?.id;
@@ -32,15 +34,16 @@ export function DirectorPage({ projects, initialProject, openModule }: {
         {projects.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
       </select></label>
     </section>
-    {project && <DirectorWorkspace key={project} project={project} openModule={openModule} />}
+    {project && <DirectorWorkspace key={project} project={project} projects={projects} openModule={openModule} correction={correction} />}
   </div>;
 }
 
-function DirectorWorkspace({ project, openModule }: { project: string; openModule: (page: Module, id: string) => void }) {
+function DirectorWorkspace({ project, projects, openModule, correction }: { project: string; projects: Project[]; correction?: string; openModule: (page: Module, id: string) => void }) {
   const [plan, setPlan] = useState<DirectorPlan | null>();
   const [source, setSource] = useState<DirectorSource>('custom');
   const [format, setFormat] = useState<Format>('landscape');
-  const [request, setRequest] = useState('');
+  const [request, setRequest] = useState(correction ?? '');
+  const [conversation, setConversation] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -88,6 +91,13 @@ function DirectorWorkspace({ project, openModule }: { project: string; openModul
   }
 
   return <>
+    <details className="card panel" onToggle={(event) => setConversation(event.currentTarget.open)}>
+      <summary>Director conversation</summary>
+      {conversation && <Assistant projects={projects} scopedProject={project} onPlan={setRequest}
+        openSettings={() => openModule('Settings', project)} onProject={() => {}} openResearch={(id) => openModule('Research Center', id)}
+        openScript={(id) => openModule('Script Editor', id)} openVoice={(id) => openModule('Voice Studio', id)}
+        openMedia={(id) => openModule('Media Library', id)} />}
+    </details>
     <form className="card panel" onSubmit={propose}>
       <h2>Plan production</h2>
       <div className="actions">
@@ -103,10 +113,12 @@ function DirectorWorkspace({ project, openModule }: { project: string; openModul
       {(source === 'imported-content' || source === 'provided-script') && <button type="button" className="secondary"
         onClick={() => openModule('Content Import', project)}>Open Content Import</button>}
     </form>
+    {plan?.status === 'active' && <DirectorEvidence project={project} topic={projects.find(({ id }) => id === project)?.title ?? ''}
+      category={projects.find(({ id }) => id === project)?.category ?? null} />}
     {error && <p role="alert">{error}</p>}
     {plan && <section className="card panel">
       <div className="panel-heading"><h2>Production plan</h2><span role="status">{plan.status} · Revision {plan.revision}</span></div>
-      {plan.focus && <p>{plan.language === 'Somali' ? 'Qorshaha dib u eeg' : 'Review this part of the plan'} · {names[plan.focus]}</p>}
+      {plan.focus && <p>{plan.language === 'Somali' ? 'Qorshaha dib u eeg' : 'Review this part of the plan'} · {names[plan.focus]}{plan.focusScene === undefined ? '' : ` · Scene ${plan.focusScene + 1}`}</p>}
       {plan.status === 'interrupted' && <p>The previous operation was interrupted. Review the current project state before resuming.</p>}
       <ol>{plan.steps.map(({ stage, detail, ready }) => <li key={stage}>
         <strong>{names[stage]}</strong> — {ready ? 'Ready' : 'Needs review'} · {detail}{' '}

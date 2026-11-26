@@ -379,6 +379,29 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     `);
     assert.deepEqual(results, { halted: 'paused', status: 'active', language: 'Somali', typography: true, approval: 'outdated' });
     console.log('Phase 8 Electron smoke verified the imported script, Director navigation, approval, scene typography, pause/resume, and design invalidation.');
+    if (process.env.Y4_VERIFY_DIRECTOR_REVIEWS === '1') {
+      const result = await window.webContents.executeJavaScript(`
+        (async () => {
+          const project = '${project}';
+          const timeline = await window.studioTimeline.state(project);
+          await window.studioTimeline.change({ project, epoch: timeline.epoch, edit: {
+            kind: 'design', scene: 1, template: 'hf-interface-walkthrough'
+          } });
+          const design = await window.studioDesign.state(project);
+          const approved = await window.studioDesign.approve({ project, revision: design.revision });
+          let plan = await window.studioDirector.state(project);
+          for (const format of ['landscape', 'portrait']) {
+            const result = await window.studioDesign.renderProductionReview({ project, revision: approved.revision, format });
+            if (!result.url || !Array.isArray(result.findings)) throw new Error('Missing review or QC result for ' + format);
+            plan = await window.studioDirector.change({ project, revision: plan.revision, change: 'review', token: plan.reviewToken, format });
+          }
+          plan = await window.studioDirector.change({ project, revision: plan.revision, change: 'finalize', token: plan.reviewToken });
+          return { approved: plan.finalCurrent, reviewed: plan.reviewed, history: plan.history?.length };
+        })()
+      `);
+      assert.deepEqual(result, { approved: true, reviewed: ['landscape', 'portrait'], history: 3 });
+      console.log('Phase 8 rendered, scanned and reviewed both 60-second mixed-engine proxies, then recorded final approval.');
+    }
     return;
   }
   if (process.env.Y4_VERIFY_TYPOGRAPHY === '1') {

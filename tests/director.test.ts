@@ -26,6 +26,7 @@ function fixture() {
   const reopen = (voice?: VoiceService) => new DirectorService(db, {
     state: () => design, gallery: () => ({ favorites: [], recent: [] }), productionReviewInputs: () => ({ fingerprint }),
     hasReviewRender: (_project: string, format: Format) => renders.has(format),
+    reviewFindings: () => [{ check: 'black', from: 3, to: 4, detail: 'Inspect interval' }],
   } as unknown as DesignService, {
     state: () => media, plan: () => {
       runs++;
@@ -48,6 +49,9 @@ test('Director gates local work, rejects replay, and recovers an interrupted ope
   let plan = director.propose(f.project, 0, 'custom', 'Fadlan dib u eeg qoraalka', 'landscape');
   assert.equal(plan.language, 'Somali');
   assert.equal(plan.focus, 'script');
+  const correction = director.propose(f.project, plan.revision, 'custom', 'Review preview correction for scene 2', 'portrait');
+  assert.equal(correction.focusScene, 1);
+  plan = correction;
   assert.equal(plan.next, undefined);
   script(f);
   plan = director.change(f.project, plan.revision, 'approve');
@@ -88,9 +92,12 @@ test('final approval requires actual review evidence for both orientations and b
   plan = director.change(f.project, plan.revision, 'review', plan.reviewToken, 'landscape');
   plan = director.change(f.project, plan.revision, 'finalize', plan.reviewToken);
   assert.equal(plan.finalCurrent, true);
+  assert.deepEqual(plan.history?.map(({ kind }) => kind), ['portrait', 'landscape', 'final']);
+  assert.equal(plan.history?.[0].findings?.[0].check, 'black');
   f.revise();
   assert.equal(director.state(f.project)?.finalCurrent, false);
   assert.deepEqual(director.state(f.project)?.reviewed, []);
+  assert.ok(f.reopen().state(f.project)?.history?.every(({ current }) => !current));
 });
 
 test('scene proposals use catalog typography and preserve project and scene overrides', (t) => {
