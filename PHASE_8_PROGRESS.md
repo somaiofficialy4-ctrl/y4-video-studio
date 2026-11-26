@@ -41,6 +41,13 @@ Manual testing at `111b1bd` confirmed plan creation, approval, pause and resume,
 - The live client retrieved Gemini Apps Help and a publisher fallback. The Help page decoded to 1,653,111 characters, beyond the earlier 1.5 MB decoded limit. The isolated claim run returned candidates for all seven queries from the copied script and left all seven verdicts unverified. [Gemini Apps Help](https://support.google.com/gemini/answer/13275745)
 - Typecheck, lint, build, focused Electron smoke and strict regressions passed. The suite recorded 126 passed and three skipped tests. Verification used zero real Gemini API requests and zero Flow credits.
 
+## Checkpoint · Somali and mixed-language status routing
+
+- The reported request fell into saved-research lookup because the drafting pattern matched the noun `qoraalka` and the report reference pattern treated `kaydsan` as a research reference on its own. Report lookup now requires a research reference, and script drafting distinguishes the Somali writing verb and English draft instructions from nouns.
+- Read-only project-status requests in Somali, English and mixed language now use the linked SQLite production snapshot before research and action routing. Replies report the saved script, accepted narration, storyboard and footage, timeline, design and production blockers in the detected language. Known timing blockers are localized. Other diagnostics retain their recorded text. Unlinked conversations ask for a project.
+- Replayed the reported wording against the isolated **Content Import Test** snapshot. The Somali response included the accepted 38.60-second narration, four scenes, revision 8 and the production duration blocker. The reply saved chat history and created no research report, proposed action or Gemini request. The original project was untouched.
+- Typecheck, lint, build and the strict regression suite passed. The suite recorded 128 tests passed and three skipped. Focused tests cover alternate Somali and mixed phrasings, English status, real research references and production-change routing. Verification used zero real Gemini requests and zero Flow credits.
+
 ## Review boundaries
 
 - Human review covers actual speech-to-shot meaning, visual relevance, glyph rendering and overlays, branding and outro wording, and factual disputes. Metadata overlap and related numeric differences are signals. Legacy title layouts still require visual inspection. Deep Research ingestion and complete revision-bound claim mapping for non-imported scripts remain open in the original Phase 8 roadmap.

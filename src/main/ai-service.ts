@@ -1,3 +1,4 @@
+import { describeProjectStatus, projectStatusLanguage, unavailableStatus, type ProductionSnapshot } from './director/status.ts';
 import { geminiTtsModel, type GeminiVoice } from '../voice-contracts.ts';
 import { requestGeminiSpeech, SpeechFailure } from './voice/gemini.ts';
 import { createHash } from 'node:crypto';
@@ -27,9 +28,9 @@ export class AiService {
   private readonly research: ResearchData;
   private active?: { conversation: string; controller: AbortController };
   private checking = false;
-  private productionSnapshot?: (project: string) => unknown;
+  private productionSnapshot?: (project: string) => ProductionSnapshot;
 
-  setProductionSnapshot(snapshot: (project: string) => unknown) { this.productionSnapshot = snapshot; }
+  setProductionSnapshot(snapshot: (project: string) => ProductionSnapshot) { this.productionSnapshot = snapshot; }
   private speechController?: AbortController;
   private closed = false;
 
@@ -125,6 +126,15 @@ export class AiService {
     }
     const prompt = text ?? history.findLast(({ role }) => role === 'user')?.text;
     if (!prompt) throw new Error('Enter a message.');
+    const statusLanguage = projectStatusLanguage(prompt);
+    if (statusLanguage) {
+      const project = conversation.projectId;
+      const snapshot = project && this.productionSnapshot?.(project);
+      this.localReply(id, text, prompt, snapshot && project
+        ? describeProjectStatus(this.database.open(project).title, snapshot, statusLanguage)
+        : unavailableStatus(statusLanguage, !!project));
+      return;
+    }
     if (/\b(?:footage|scene plan|storyboard|muuqaal(?:lo|ka|lada)?)\b/i.test(prompt) &&
       /\b(?:plan|find|match|prepare|qorshee|raadi|diyaari)\b/i.test(prompt)) {
       const project = conversation.projectId;
@@ -149,9 +159,9 @@ export class AiService {
       return;
     }
     const scopedReports = conversation.projectId ? new Set(this.research.reports(conversation.projectId).map(({ id }) => id)) : undefined;
-    const match = lookupReport(this.research, prompt, conversation.projectId, history, id);
-    const selected = match && (!scopedReports || scopedReports.has(match.id)) ? match : undefined;
     const intent = localIntent(prompt);
+    const match = intent ? lookupReport(this.research, prompt, conversation.projectId, history, id) : undefined;
+    const selected = match && (!scopedReports || scopedReports.has(match.id)) ? match : undefined;
     if (selected && intent) {
       const somali = /\b(?:qor\w*|ii|isticmaal\w*|diyaari\w*|samee\w*|baaritaan\w*|hore|maxaa|soo hel)\b/i.test(prompt);
       const context = researchContext(selected);

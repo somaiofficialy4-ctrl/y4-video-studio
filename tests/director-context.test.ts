@@ -40,7 +40,7 @@ test('a scoped chat sends current saved production facts and excludes unrelated 
   ai.configure({ model: 'fixture', confirmedFree: true, minuteLimit: 5, dailyLimit: 10 });
   ai.setProductionSnapshot((id) => productionContext(db, services, id));
   const conversation = ai.data.create(project, 'Fixture');
-  ai.send(conversation.id, 'Summarize project readiness.');
+  ai.send(conversation.id, 'Suggest a visual motif for the opening.');
   const system = await sent;
   assert.equal(queried, 5);
   for (const expected of ['"seconds":38.6', '"sceneCount":4', '"revision":8',

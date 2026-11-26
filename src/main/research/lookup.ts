@@ -13,19 +13,21 @@ const filler = new Set(('use using write generate create make draft turn into ba
   'adigoo isticmaalaya adeegsanaaya adeegsanaayo noo aan aniga eega soo hel tus ugu dambeeyay keliya kooban').split(' '));
 
 const terms = (text: string): string[] => topicTerms(text.replace(idPattern, '')).filter((term) => !filler.has(term));
-const reference = /\b(?:saved|previous|earlier|last|latest|prior|report|research|study|analysis|baaritaan\w*|baadhitaan\w*|cilmi[- ]?baar\w*|hore|kaydsan|keydsan)\b/i;
+const reference = /\b(?:reports?|research|study|analysis|baaritaan\w*|baadhitaan\w*|cilmi[- ]?baar\w*)\b/i;
 const script = /\b(?:scripts?|narration|screenplay|qoraal\w*|narration-ka|sheeko[- ]?qoraal)\b/i;
-const draft = /\b(?:write|draft|generate|create|make|turn|prepare|qor\w*|samee\w*|diyaari\w*|u beddel|noqdo)\b/i;
+const draft = /(?:^draft\b|\bdraft (?:a|an|the|me)\b|\b(?:write|generate|create|make|turn|prepare|qor|qoro|samee\w*|diyaari\w*|u beddel|noqdo)\b)/i;
 const lookup = /\b(?:find|show|open|retrieve|findings|analysis|see|read|use|using|soo hel|i tus|i sii|maxaa|halkee|isticmaal\w*)\b/i;
 
 export function localIntent(prompt: string): 'script' | 'view' | null {
-  if (script.test(prompt) && (draft.test(prompt) || (reference.test(prompt) && /\b(?:use|using|isticmaal\w*|adeegso)\b/i.test(prompt)))) return 'script';
+  const refersToReport = reference.test(prompt) || idPattern.test(prompt);
+  if (script.test(prompt) && refersToReport &&
+      (draft.test(prompt) && explicitSavedReference(prompt) || /\b(?:use|using|isticmaal\w*|adeegso)\b/i.test(prompt))) return 'script';
   if ((reference.test(prompt) || idPattern.test(prompt)) && lookup.test(prompt)) return 'view';
   return null;
 }
 
 export function explicitSavedReference(prompt: string): boolean {
-  return idPattern.test(prompt) || /\b(?:saved|previous|earlier|prior|latest|that research|this research|baaritaankii|baaritaankan|cilmi[- ]?baaristii|hore|kaydsan|keydsan)\b/i.test(prompt);
+  return idPattern.test(prompt) || (reference.test(prompt) && /\b(?:saved|previous|earlier|prior|latest|that research|this research|baaritaankii|baaritaankan|cilmi[- ]?baaristii|hore|kaydsan|keydsan)\b/i.test(prompt));
 }
 
 export function lookupReport(data: ResearchData, prompt: string, project: string | null, history: ChatMessage[],
