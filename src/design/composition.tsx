@@ -4,6 +4,7 @@ import { AbsoluteFill, Easing, Html5Audio, Html5Video, Img, OffthreadVideo, Sequ
 import { outroStart, totalFrames, type DesignClip, type DesignManifest, type DesignScene,
   type DesignSettings, type Format, type Template } from './contracts.ts';
 import type { PreviewTiming } from './timing.ts';
+import { defaultStyle, fonts, sizedArea, type DesignStyle } from './style.ts';
 import { layouts, transitionAt } from './visuals.ts';
 
 export type DesignCompositionProps = {
@@ -100,16 +101,18 @@ function Motif({ template, format, color, gradient, progress, alternate, index }
   }
 }
 
-function ClipImage({ clip, format, frameAspect, strength, renderSources, zoom }: {
-  clip: DesignClip; format: Format; frameAspect: number; strength: number; renderSources: boolean; zoom: number;
+function ClipImage({ clip, format, frameAspect, strength, renderSources, zoom, customization }: {
+  clip: DesignClip; format: Format; frameAspect: number; strength: number; renderSources: boolean; zoom: number; customization: DesignStyle;
 }) {
   if (!clip.url) return null;
   const aspect = clip.width / clip.height;
   const cover = clip.framing[format] === 'cover' && Math.min(aspect / frameAspect, frameAspect / aspect) >= 0.78;
   const style: CSSProperties = {
     position: 'absolute', inset: 0, width: '100%', height: '100%',
-    objectFit: cover ? 'cover' : 'contain', objectPosition: cover ? `${50 + (zoom - 0.5) * strength * 9}% 50%` : 'center',
-    scale: cover ? 1 + zoom * strength * 0.045 : 1,
+    objectFit: cover ? 'cover' : 'contain', objectPosition: cover
+      ? `${Math.max(0, Math.min(100, customization.focusX + (zoom - 0.5) * strength * 9))}% ${customization.focusY}%`
+      : `${customization.focusX}% ${customization.focusY}%`,
+    scale: cover ? 1 + zoom * (strength * 0.045 + customization.cameraZoom / 100) : 1,
   };
   // The player uses light, muted H.264 proxies. Frame extraction uses approved originals.
   return renderSources ?
@@ -124,6 +127,7 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
   const { fps, width, height } = useVideoConfig();
   const layout = layouts[template][format];
   const strength = settings.motion / 100;
+  const customization = settings.style ?? defaultStyle;
   const entrance = interpolate(frame + elapsed, [0, Math.max(1, (0.18 + strength * 0.22) * fps)], [0, 1], clamp);
   const emphasis = strength ? entrance : 1;
   const zoom = interpolate(frame, [0, Math.max(2, (clip?.frames ?? fps * 3) - 1)], [0.05, 1], clamp);
@@ -133,9 +137,11 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
   const alternate = template === 'comparison' && (scene + slot) % 2 === 1;
   const verticalDemo = template === 'demo' && !portrait && clip && clip.width / clip.height < 0.9;
   const wideInPortrait = portrait && clip && clip.width / clip.height > 1.45 && template !== 'comparison';
-  const stage = verticalDemo ? { x: 63, y: 15, w: 28, h: 74 } :
+  const baseStage = verticalDemo ? { x: 63, y: 15, w: 28, h: 74 } :
     alternate && !portrait ? { ...layout.stage, x: 28 } :
       wideInPortrait ? { ...layout.stage, y: layout.stage.y + (layout.stage.h - 32) / 3, h: 32 } : layout.stage;
+  const stage = sizedArea(baseStage, customization.frameSize);
+  const radius = customization.radius ?? layout.radius;
   const headline = verticalDemo ? { x: 8, y: 30, w: 44, h: 37 } : layout.headline;
   const frameAspect = width * stage.w / (height * stage.h * (template === 'demo' ? 0.92 : 1));
   const frameColor = template === 'demo' ? '#CDE5F3' : accent;
@@ -146,21 +152,21 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
   const float = template === 'showcase' ? Math.sin(zoom * Math.PI * 2) * 7 * strength : 0;
 
   return <AbsoluteFill data-template={template} style={{ background: 'white', color: ink,
-    backgroundImage: `radial-gradient(ellipse at ${portrait ? '50% 65%' : '78% 55%'}, ${settings.gradient}, white 66%)` }}>
-    <Motif template={template} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} />
+    backgroundImage: customization.background === 'white' ? undefined : `radial-gradient(ellipse at ${portrait ? '50% 65%' : '78% 55%'}, ${settings.gradient}, white 66%)` }}>
+    {customization.graphics && <Motif template={template} format={format} color={accent} gradient={settings.gradient} progress={emphasis} alternate={alternate} index={scene} />}
     <div style={{ ...location(headline), overflow: 'hidden', translate: `0 ${(1 - emphasis) * 32 * strength}px`,
       opacity: 0.55 + emphasis * 0.45 }}>
       <div style={{ fontSize: portrait ? 30 : 26, letterSpacing: '0.06em', fontWeight: 780, color: template === 'alert' ? warning : '#164963' }}>
         {labels[template]}
       </div>
-      <div style={{ fontSize: size, lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
+      <div style={{ fontSize: size * customization.textSize / 100, fontFamily: fonts[customization.font], lineHeight: 0.99, fontWeight: 850, letterSpacing: '-0.05em',
         marginTop: 12, overflowWrap: 'anywhere', display: '-webkit-box', WebkitBoxOrient: 'vertical',
         WebkitLineClamp: headline.h >= 29 ? 4 : 2, overflow: 'hidden' }}>{manifest.title}</div>
     </div>
-    <div data-stage style={{ ...location(stage), borderRadius: layout.radius, overflow: 'hidden',
+    <div data-stage style={{ ...location(stage), borderRadius: radius, overflow: 'hidden',
       background: template === 'demo' ? '#F9FCFF' : `linear-gradient(135deg, white, ${settings.gradient})`,
       boxShadow: template === 'showcase' ? '0 27px 65px #0c426b38' : '0 14px 35px #15395026',
-      border: `3px solid ${frameColor}`, opacity: cut.opacity, clipPath: `inset(0 ${cut.inset}% 0 0 round ${layout.radius}px)`,
+      border: `3px solid ${frameColor}`, opacity: cut.opacity, clipPath: `inset(0 ${cut.inset}% 0 0 round ${radius}px)`,
       translate: `${cut.shift * direction}px ${float}px` }}>
       {template === 'demo' && <div aria-hidden="true" style={{ height: '8%', minHeight: 26, display: 'flex', gap: 11,
         alignItems: 'center', paddingLeft: 20, borderBottom: '2px solid #CDE5F3' }}>
@@ -169,17 +175,17 @@ function Shot({ clip, scene, slot, elapsed = 0, manifest, settings, template, fo
       </div>}
       <div style={{ position: 'absolute', inset: template === 'demo' ? '8% 0 0' : 0, overflow: 'hidden' }}>
         {clip?.url ? <ClipImage clip={clip} format={format} frameAspect={frameAspect} strength={template === 'demo' ? 0 : strength}
-          renderSources={!!renderSources} zoom={zoom} /> :
+          renderSources={!!renderSources} zoom={zoom} customization={customization} /> :
           <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontWeight: 730, fontSize: 46,
             color: warning }}>Missing approved footage</div>}
-        {template === 'alert' && <div aria-hidden="true" style={{ position: 'absolute', top: `${zoom * 90}%`,
+        {template === 'alert' && customization.graphics && <div aria-hidden="true" style={{ position: 'absolute', top: `${zoom * 90}%`,
           height: 5, width: '100%', background: warning, opacity: 0.55 * strength }} />}
       </div>
       {clip && <div data-provenance style={{ position: 'absolute', top: template === 'demo' ? '12%' : '5%', left: '3%',
         borderRadius: 8, padding: '8px 14px', color: clip.provenance === 'AI illustration' ? '#202721' : ink, background: '#FFFFFFF2',
         fontSize: 23, fontWeight: 750 }}>{clip.provenance}</div>}
     </div>
-    <Gesture x={x} y={y} angle={angle} strength={strength} color={accent} progress={emphasis} />
+    {customization.graphics && <Gesture x={x} y={y} angle={angle} strength={strength} color={accent} progress={emphasis} />}
   </AbsoluteFill>;
 }
 

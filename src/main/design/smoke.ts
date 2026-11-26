@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { StudioDatabase } from '../database.ts';
 import type { MediaService } from '../media/service.ts';
+import { catalog } from '../../design/catalog.ts';
 import { hyperframesTemplate } from '../../design/hyperframes.ts';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
@@ -216,6 +217,9 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       const template = [...document.querySelectorAll('.design-choice')].find(node => node.textContent.includes('Website and App Demonstration'));
       template.click();
       await waitFor(() => document.querySelector('[data-template=demo]'), 'Manual design change');
+      change(select('editorial'), 'editorial');
+      await waitFor(() => [...document.querySelectorAll('[data-template=demo] div')].some(node => node.style.fontFamily.includes('Georgia')),
+        'Live typography customization');
       button('Save design').click();
       (await waitFor(() => button('Approve design')?.disabled === false && button('Approve design'), 'Design approval')).click();
       await waitFor(() => document.querySelectorAll('[role=status]').length &&
@@ -240,7 +244,11 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       if (!video.muted) throw new Error('Source footage must remain muted.');
       document.querySelector('.design-screen button[aria-label="Pause video"]')?.click();
       const approved = await api.state(project);
-      if (approved.approval !== 'approved' || approved.settings.template !== 'demo') throw new Error('Design was not persisted.');
+      if (approved.approval !== 'approved' || approved.settings.template !== 'demo' || approved.settings.style?.font !== 'editorial') throw new Error('Design was not persisted.');
+      const badStyle = { ...approved.settings, style: { ...approved.settings.style, font: 'invalid' } };
+      let malformedStyleDenied = false;
+      try { await api.save({ project, revision: approved.revision, settings: badStyle }); } catch { malformedStyleDenied = true; }
+      if (!malformedStyleDenied) throw new Error('Invalid custom style escaped the IPC allowlist.');
       const usage = await api.gallery();
       if (usage.recent[0] !== 'demo' || !usage.favorites.includes('hf-interface-walkthrough')) {
         throw new Error('Template usage or favorites were not saved.');
@@ -370,6 +378,20 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     } finally { clearTimeout(hfTimeout); }
   }
   console.log('HyperFrames Interface Walkthrough rendered moving footage and the branded outro locally in both orientations at 30 FPS.');
+
+  if (process.env.Y4_VERIFY_ACTIVE_CATALOG === '1') {
+    let revision = hyperframes.revision;
+    for (const entry of catalog.filter(({ engine, id }) => engine === 'Remotion' && id !== 'demo')) {
+      const configured = design.save(motionProject.id, revision, { ...state.settings, template: entry.id });
+      revision = design.approve(motionProject.id, configured.revision).revision;
+      for (const format of ['landscape', 'portrait'] as const) {
+        const result = await design.renderProof(motionProject.id, revision, format);
+        const { path } = proofEngine.file(result.url.split('/').at(-1)!);
+        verifyMotion(path, format === 'landscape' ? 768 : 432, format === 'landscape' ? 432 : 768, 3);
+      }
+      console.log(`Verified local ${entry.engine} opening proofs in both orientations for ${entry.id} · ${entry.category}`);
+    }
+  }
 }
 
 function verifyMotion(path: string, width: number, height: number, seconds: number) {

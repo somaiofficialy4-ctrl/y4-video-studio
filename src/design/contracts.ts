@@ -23,6 +23,7 @@ export interface DesignSettings {
   accent: string;
   gradient: string;
   logoPosition: 'left' | 'right';
+  style?: import('./style.ts').DesignStyle;
 }
 export const defaultDesign: DesignSettings = {
   template: 'automatic', motion: 55, transition: 'slide',

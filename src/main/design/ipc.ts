@@ -1,6 +1,7 @@
 import { templateId } from './gallery.ts';
 import { dialog } from 'electron';
 import { designChannels, type DesignSettings } from '../../design/contracts.ts';
+import { fonts, styleRanges, type DesignStyle } from '../../design/style.ts';
 import { projectId, record } from '../validation.ts';
 import type { DesignService } from './service.ts';
 
@@ -14,13 +15,35 @@ function color(value: unknown) {
   return value.toUpperCase();
 }
 
+function style(input: unknown): DesignStyle {
+  const value = record(input);
+  function number(key: keyof typeof styleRanges) {
+    const { min, max } = styleRanges[key];
+    const amount = value[key];
+    if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < min || amount > max) {
+      throw new Error(`Enter a valid value for ${styleRanges[key].label.toLowerCase()}.`);
+    }
+    return amount;
+  }
+  const font = value.font;
+  const { radius, graphics, background } = value;
+  if (typeof font !== 'string' || !Object.hasOwn(fonts, font) ||
+    (radius !== null && (typeof radius !== 'number' || !Number.isInteger(radius) || radius < 0 || radius > 80)) ||
+    typeof graphics !== 'boolean' || (background !== 'white' && background !== 'gradient')) throw new Error('Choose valid template styling.');
+  return {
+    font: font as DesignStyle['font'], radius, graphics, background,
+    textSize: number('textSize'), frameSize: number('frameSize'), focusX: number('focusX'), focusY: number('focusY'),
+    cameraZoom: number('cameraZoom'),
+  };
+}
+
 function settings(input: unknown): DesignSettings {
-  const { template, transition, motion, logoPosition, accent, gradient } = record(input);
+  const { template, transition, motion, logoPosition, accent, gradient, style: custom } = record(input);
   if ((transition !== 'slide' && transition !== 'wipe' && transition !== 'fade') ||
     (typeof motion !== 'number' || !Number.isInteger(motion) || motion < 0 || motion > 100) ||
     (logoPosition !== 'left' && logoPosition !== 'right')) throw new Error('Choose valid design settings.');
   return { template: template === 'automatic' ? template : templateId(template), motion, transition, accent: color(accent),
-    gradient: color(gradient), logoPosition };
+    gradient: color(gradient), logoPosition, ...(custom === undefined ? {} : { style: style(custom) }) };
 }
 
 export function registerDesign(design: DesignService, handle: (channel: string, action: (value: unknown) => unknown) => void,

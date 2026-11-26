@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { dimensions, defaultDesign, fps, outroStart, templates, totalFrames } from '../src/design/contracts.ts';
 import { recommend, sequenceStoryboard } from '../src/design/planning.ts';
+import { defaultStyle, sizedArea } from '../src/design/style.ts';
 import { walkthroughHtml } from '../src/design/hyperframes.ts';
 import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../src/design/timing.ts';
 import { layouts, transitionAt } from '../src/design/visuals.ts';
@@ -256,4 +257,20 @@ test('HyperFrames walkthrough uses local timed footage, escaped headlines and an
     assert.match(html, /&lt;script&gt;alert/);
     assert.doesNotMatch(html, /<script>/);
   }
+});
+
+
+test('Custom frame sizing stays in bounds and HyperFrames renders the requested controls', () => {
+  const base = { x: 3, y: 3, w: 94, h: 94 };
+  assert.deepEqual(sizedArea(base, 105), base);
+  const html = walkthroughHtml({
+    manifest: { title: 'Fixture', scenes: [], narrationFrames: 30 }, format: 'landscape', from: 0, frames: 90,
+    outroFrom: 30, scale: 1, asset: () => undefined,
+    settings: { ...defaultDesign, style: { ...defaultStyle, font: 'editorial', textSize: 120, radius: 42,
+      background: 'white', graphics: false } },
+  });
+  assert.match(html, /--radius:42px/);
+  assert.match(html, /font-family:Georgia, serif;font-size:86\.4px/);
+  assert.match(html, /\.shot\{background:white\}/);
+  assert.doesNotMatch(html, /header::after/);
 });

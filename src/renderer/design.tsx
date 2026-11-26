@@ -8,6 +8,7 @@ import { defaultDesign, dimensions, fps, templates, type DesignApi, type DesignS
   type DesignState, type Format, type Template } from '../design/contracts.ts';
 import { hyperframesTemplate } from '../design/hyperframes.ts';
 import type { GalleryPreferences } from '../design/catalog.ts';
+import { defaultStyle, styleRanges, type DesignStyle } from '../design/style.ts';
 import { TemplateGallery } from './template-gallery.tsx';
 import { layouts } from '../design/visuals.ts';
 
@@ -144,6 +145,10 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
     setProof(undefined);
   };
 
+  const style = settings.style ?? defaultStyle;
+  const decorate = <K extends keyof DesignStyle>(key: K, value: DesignStyle[K]) =>
+    set('style', { ...style, [key]: value });
+
   return <>
     <section className="card panel">
       <div className="panel-heading"><h2>Design templates</h2>
@@ -192,6 +197,26 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
             <label>Accent<input type="color" value={settings.accent} onChange={(event) => set('accent', event.target.value.toUpperCase())} /></label>
             <label>Gradient<input type="color" value={settings.gradient} onChange={(event) => set('gradient', event.target.value.toUpperCase())} /></label>
           </div>
+          <details>
+            <summary>Typography, framing and background</summary>
+            <label>Headline font <select value={style.font} onChange={(event) => decorate('font', event.target.value as DesignStyle['font'])}>
+              <option value="system">System sans</option><option value="editorial">Editorial serif</option><option value="mono">Monospace</option>
+            </select></label>
+            {(Object.keys(styleRanges) as (keyof typeof styleRanges)[]).map((key) => {
+              const { label, min, max } = styleRanges[key];
+              return <label key={key}>{label} · {style[key]}%<input type="range" min={min} max={max}
+                value={style[key]} onChange={(event) => decorate(key, event.target.valueAsNumber)} /></label>;
+            })}
+            <label>Frame corner radius <input type="number" min="0" max="80" placeholder="Template default"
+              value={style.radius ?? ''} onChange={(event) => decorate('radius',
+                event.target.value === '' ? null : Math.max(0, Math.min(80, Math.round(event.target.valueAsNumber))))} /></label>
+            <label>Background <select value={style.background}
+              onChange={(event) => decorate('background', event.target.value === 'white' ? 'white' : 'gradient')}>
+              <option value="gradient">White with gradient</option><option value="white">Solid white</option>
+            </select></label>
+            <label><input type="checkbox" checked={style.graphics}
+              onChange={(event) => decorate('graphics', event.target.checked)} /> Show motion graphics</label>
+          </details>
           <label>Logo placement<select value={settings.logoPosition}
             onChange={(event) => set('logoPosition', event.target.value === 'right' ? 'right' : 'left')}>
             <option value="left">Upper left</option><option value="right">Upper right</option>

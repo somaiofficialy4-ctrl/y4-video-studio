@@ -1,3 +1,4 @@
+import { defaultStyle, fonts, sizedArea } from './style.ts';
 import { dimensions, fps, type DesignSettings, type DesignManifest, type Format } from './contracts.ts';
 
 export const hyperframesTemplate = {
@@ -17,6 +18,8 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
 }) {
   const { width, height } = dimensions[format];
   const portrait = format === 'portrait';
+  const customization = settings.style ?? defaultStyle;
+  const area = sizedArea(portrait ? { x: 7, y: 37, w: 86, h: 49 } : { x: 36, y: 19, w: 58, h: 68 }, customization.frameSize);
   const end = from + frames;
   const logo = asset('logo');
   const accent = color(settings.accent, '#38BDF8');
@@ -37,8 +40,14 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       <div class="browser"><div class="toolbar"><i></i><i></i><i></i><span></span></div>
       ${video ? '' : '<div class="missing">Missing approved footage</div>'}</div>
     </section>`);
-    if (video) sections.push(`<video ${timing(`video-${id}`, start, stop, 1)} class="clip footage${animate && motion ? ` animated ${transition}` : ''}"
-      src="${escape(video)}" muted playsinline data-volume="0" data-media-start="${trim / fps}" style="object-fit:${contain ? 'contain' : 'cover'}"></video>`);
+    if (video) {
+      const zoom = contain ? 1 : 1 + customization.cameraZoom / 100;
+      const inset = 50 * (1 - 1 / zoom);
+      sections.push(`<video ${timing(`video-${id}`, start, stop, 1)} class="clip footage${animate && motion ? ` animated ${transition}` : ''}"
+        src="${escape(video)}" muted playsinline data-volume="0" data-media-start="${trim / fps}"
+        style="object-fit:${contain ? 'contain' : 'cover'};object-position:${customization.focusX}% ${customization.focusY}%;
+        scale:${zoom};--zoom-inset:${inset}%"></video>`);
+    }
   }
   let cursor = from;
   for (const scene of manifest.scenes) {
@@ -86,12 +95,14 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
     <style>
       *{box-sizing:border-box}body{margin:0;color:#10283e;font-family:system-ui,sans-serif}
       #y4{position:relative;overflow:hidden;width:${width * scale}px;height:${height * scale}px;background:white;
-        --left:${portrait ? 7 : 36}%;--top:${portrait ? 37 : 19}%;--width:${portrait ? 86 : 58}%;--height:${portrait ? 49 : 68}%;
-        --border:${4 * scale}px;--bar:${54 * scale}px;--radius:${24 * scale}px}
+        --left:${area.x}%;--top:${area.y}%;--width:${area.w}%;--height:${area.h}%;
+        --border:${4 * scale}px;--bar:${54 * scale}px;--radius:${(customization.radius ?? 24) * scale}px}
       .shot,.closing{position:absolute;inset:0;background:linear-gradient(150deg,white 45%,${gradient})}
+      .shot{background:${customization.background === 'white' ? 'white' : `linear-gradient(150deg,white 45%,${gradient})`}}
       header{position:absolute;left:7%;top:${portrait ? 13 : 29}%;width:${portrait ? 86 : 24}%;height:${portrait ? 23 : 52}%;overflow:hidden}
       header p{font-weight:800;text-transform:uppercase;letter-spacing:.08em;font-size:${23 * scale}px;color:#17533d;margin:0}
-      h1{margin:.24em 0;font-size:${(portrait ? 69 : 72) * scale}px;line-height:1.02;letter-spacing:-.055em;overflow-wrap:anywhere}
+      h1{margin:.24em 0;font-family:${fonts[customization.font]};font-size:${(portrait ? 69 : 72) * customization.textSize / 100 * scale}px;line-height:1.02;letter-spacing:-.055em;overflow-wrap:anywhere}
+      ${customization.graphics ? `header::after{content:'';display:block;width:28%;height:${5 * scale}px;background:${accent}}` : ''}
       .browser,.footage{position:absolute;left:var(--left);top:var(--top);width:var(--width);height:var(--height)}
       .browser{overflow:hidden;background:#f4faff;border:var(--border) solid ${accent};border-radius:var(--radius);
         box-shadow:0 ${18 * scale}px ${42 * scale}px #10283e33}
@@ -101,7 +112,7 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       .toolbar span{width:62%;height:42%;background:white;border-radius:1rem;margin-left:4%}
       .footage{left:calc(var(--left) + var(--border));top:calc(var(--top) + var(--bar) + var(--border));
         width:calc(var(--width) - 2 * var(--border));height:calc(var(--height) - var(--bar) - 2 * var(--border));
-        border-radius:0 0 var(--radius) var(--radius);background:#101c2b}
+        border-radius:0 0 var(--radius) var(--radius);background:#101c2b;clip-path:inset(var(--zoom-inset))}
       .missing{display:grid;place-items:center;height:80%;color:#891d26;font-weight:700;font-size:${36 * scale}px}
       .logo{position:absolute;${settings.logoPosition === 'right' ? 'right' : 'left'}:7%;top:5%;width:12%;height:5%;object-fit:contain}
       .closing{display:grid;place-items:center;text-align:center}.closing img{width:${240 * scale}px;height:${155 * scale}px;object-fit:contain}
@@ -114,7 +125,8 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       .footage.slide{animation-name:slide}.footage.fade{animation-name:fade}.footage.wipe{animation-name:wipe}
       @keyframes slide{from{transform:translateX(${25 * scale * motion}px)}to{transform:none}}
       @keyframes fade{from{opacity:${1 - .6 * motion}}to{opacity:1}}
-      @keyframes wipe{from{clip-path:inset(0 ${40 * motion}% 0 0)}to{clip-path:inset(0)}}
+      @keyframes wipe{from{clip-path:inset(var(--zoom-inset) calc(var(--zoom-inset) + ${40 * motion}%) var(--zoom-inset) var(--zoom-inset))}
+        to{clip-path:inset(var(--zoom-inset))}}
       @keyframes reveal{from{transform:translateY(${32 * scale * motion}px);opacity:${1 - .45 * motion}}to{transform:none;opacity:1}}
     </style></head><body><main id="y4" data-composition-id="y4" data-no-timeline data-start="0"
       data-duration="${frames / fps}" data-width="${width * scale}" data-height="${height * scale}">${sections.join('\n')}</main></body></html>`;
