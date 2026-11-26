@@ -5,10 +5,10 @@ Status is in progress. The preserved baseline is commit `c3b0eef`. Phase 8 requi
 ## Catalog checkpoint
 
 - **Implemented** · 1,000/1,000 (500/500 Remotion and 500/500 HyperFrames).
-- **Frame-verified in both orientations** · 133 at this checkpoint (94 Remotion and 39 HyperFrames).
+- **Frame-verified in both orientations** · 283 at proof commit `77df047` (244 Remotion and 39 HyperFrames).
 - **Fully verified per template** · No catalog-wide count established. Opening frame evidence and full-master fixture coverage are recorded below.
 - **Remaining to implement** · 0 (0 Remotion, 0 HyperFrames).
-- **Remaining opening proof pairs** · 867 at this checkpoint (406 Remotion and 461 HyperFrames).
+- **Remaining opening proof pairs** · 717 at proof commit `77df047` (256 Remotion and 461 HyperFrames).
 
 | Category | Remotion | HyperFrames |
 | --- | ---: | ---: |
@@ -55,7 +55,7 @@ The expansion uses category briefs, 20 editorial directions, 14 independently ar
 
 ## Verification ledger
 
-- The first full-verification chunk rendered 100 more orientation proofs, reused all 24 representative receipts, and reported zero failures. It installed both posters for 50 more Remotion editions. The gallery evidence test passed with 266 posters at this checkpoint.
+- The first four full-verification chunks rendered 400 orientation proofs and reused the representative receipts with zero reported failures. Proof commit `77df047` holds the four chunks and 566 posters. The ongoing batch writes newer evidence to the ledger after each completed chunk.
 
 - Both native portrait fixture masters passed at 1080×1920, H.264, 30 FPS, 1,800 frames and 60.000 seconds. The mixed-engine and HyperFrames-only profiles each passed the branded ending check and preserved the 59-second narration track with no detected silence of 40 ms or longer at −45 dB. Reproduce both with `Y4_VERIFY_PORTRAIT_MASTERS=1 npm run smoke`.
 
