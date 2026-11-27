@@ -4,14 +4,16 @@ export type LivePlatform = Exclude<SocialPlatform, 'TikTok'>;
 export type LiveAccount = { id: string; label: string; expires?: number };
 export type MetricRow = { metric: string; value: number | null; day: string; basis: 'day' | 'interval'; from?: string; observed?: number };
 export type LivePost = { id: string; label?: string; day?: string; views?: number | null; likes?: number | null;
-  reactions?: number | null; comments?: number | null; shares?: number | null };
-export type OwnerSnapshot = { audience: number | null; rows: MetricRow[]; posts: LivePost[]; postBasis: 'period views' | 'recent post totals'; from: string; to: string };
+  thumbnail?: boolean; reactions?: number | null; comments?: number | null; shares?: number | null };
+export type AnalyticsIssue = { stage: string; message: string; retryAt?: number };
+export type OwnerSnapshot = { audience: number | null; rows: MetricRow[]; posts: LivePost[]; postBasis: 'period views' | 'recent post totals'; from: string; to: string; issues?: AnalyticsIssue[]; rankingAvailable?: boolean; rankingObserved?: number };
 export type AnalyticsSnapshot = OwnerSnapshot & { observed: number };
 export type AudiencePoint = { observed: number; value: number | null };
 export type UnifiedAccount = LiveAccount & {
   platform: LivePlatform; snapshot?: AnalyticsSnapshot; audience: AudiencePoint[];
   status: 'connected' | 'refreshing' | 'throttled' | 'reauthorize' | 'unavailable';
   retryAt?: number;
+  problem?: string;
 };
 export type UnifiedView = {
   enabled: boolean; automatic: boolean; minutes: number; accounts: UnifiedAccount[];

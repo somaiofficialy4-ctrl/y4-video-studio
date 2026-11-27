@@ -97,8 +97,8 @@ export class OwnerSocial {
 
   private async recentPosts(platform: 'Facebook' | 'Instagram', id: string, token: string): Promise<LivePost[]> {
     const facebook = platform === 'Facebook';
-    const fields = facebook ? 'id,created_time,reactions.limit(0).summary(true),comments.limit(0).summary(true),shares' :
-      'id,timestamp,like_count,comments_count';
+    const fields = facebook ? 'id,message,created_time,reactions.limit(0).summary(true),comments.limit(0).summary(true),shares' :
+      'id,caption,timestamp,like_count,comments_count';
     const result = await this.request(platform, id + (facebook ? '/published_posts?' : '/media?') +
       new URLSearchParams({ fields, limit: '15' }), token);
     if (!Array.isArray(result.data)) return [];
@@ -107,7 +107,8 @@ export class OwnerSocial {
       if (typeof row.id !== 'string' || !/^\d{1,32}(?:_\d{1,32})?$/.test(row.id)) return [];
       const published = facebook ? row.created_time : row.timestamp;
       const day = typeof published === 'string' && Number.isFinite(Date.parse(published)) ? new Date(published).toISOString().slice(0, 10) : undefined;
-      return [{ id: row.id, day, reactions: facebook ? count(object(object(row.reactions).summary).total_count) : undefined,
+      const title = facebook ? row.message : row.caption;
+      return [{ id: row.id, day, label: typeof title === 'string' ? title.trim().slice(0, 180) || undefined : undefined, reactions: facebook ? count(object(object(row.reactions).summary).total_count) : undefined,
         likes: facebook ? undefined : count(row.like_count), comments: count(facebook ? object(object(row.comments).summary).total_count : row.comments_count),
         shares: facebook ? count(object(row.shares).count) : undefined }];
     });

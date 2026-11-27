@@ -1,3 +1,5 @@
+import { AnalyticsThumbnails } from './growth/thumbnail-preview.ts';
+import type { UnifiedView } from '../unified-analytics.ts';
 import { liveAdapters, UnifiedAnalytics } from './growth/unified.ts';
 import { TikTokAnalytics } from './growth/tiktok/service.ts';
 import { OwnerSocial } from './growth/social.ts';
@@ -88,6 +90,9 @@ let proofEngine: ProofEngine | undefined;
 const page = join(__dirname, 'index.html');
 const pageUrl = pathToFileURL(page).href;
 
+let layoutFixture: UnifiedView | undefined;
+let analyticsThumbnails: AnalyticsThumbnails | undefined;
+
 function registerHandlers(db: StudioDatabase, dataPath: string): void {
   let pendingHealth: ReturnType<typeof inspectSystem> | undefined;
   function handle(channel: string, action: (input: unknown) => unknown): void {
@@ -156,9 +161,11 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
     console.error('The local owner analytics cache could not be opened.');
     unified = new UnifiedAnalytics(':memory:', adapters, false);
   }
+  if (!smoke) analyticsThumbnails = new AnalyticsThumbnails((id) => unified.hasYouTubeThumbnail(id));
   app.once('will-quit', () => unified.close());
   registerGrowth(new GrowthService(db), youtube, owners, tiktok, unified, !smoke, handle,
-    smokeDirectory ? (format) => join(smokeDirectory, 'growth.' + format) : undefined);
+    smokeDirectory ? (format) => join(smokeDirectory, 'growth.' + format) : undefined,
+    smoke ? () => layoutFixture : undefined);
   registerPublishing(thumbnails, publishing, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
   const services = { voice, media, timeline, design, director };
   ai.setProductionSnapshot((project) => productionContext(db, services, project));
@@ -241,6 +248,9 @@ async function launch(): Promise<void> {
         const response = mediaResponse(design.file(parts), request);
         if (parts[0] === 'font') response.headers.set('Access-Control-Allow-Origin', 'null');
         return response;
+      }
+      if (analyticsThumbnails && url.hostname === 'analytics' && !url.search && !url.hash) {
+        return analyticsThumbnails.response(url.pathname.slice(1));
       }
       if (thumbnails && url.hostname === 'publication' && !url.search && !url.hash) {
         return mediaResponse(thumbnails.file(url.pathname.slice(1).split('/')), request);
@@ -578,7 +588,7 @@ async function launch(): Promise<void> {
           if (!document.body.textContent.includes('Publishing calendar')) throw new Error('Growth page did not render.');
           const unified = await api.run('unifiedView', {});
           if (unified.enabled || unified.accounts.length) throw new Error('Unified analytics accessed a live account in smoke.');
-          const unifiedReady = () => document.querySelector('[aria-label="Unified social analytics"]')?.textContent.includes('Production approval pending');
+          const unifiedReady = () => document.querySelector('[aria-label="Unified social analytics"]')?.textContent.includes('Pending Approval');
           for (let attempt = 0; attempt < 100 && !unifiedReady(); attempt++) await new Promise((resolve) => setTimeout(resolve, 40));
           if (!unifiedReady()) throw new Error('Unified analytics status did not render.');
           if (await api.run('unifiedRefresh', { confirmed: true }).then(() => true, () => false)) throw new Error('Live unified refresh enabled in smoke.');
@@ -589,6 +599,9 @@ async function launch(): Promise<void> {
             Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, value);
             select.dispatchEvent(new Event('change', { bubbles: true }));
           };
+          document.querySelector('[data-ga-local]').open = true;
+          document.querySelector('[data-ga-connections]').open = true;
+          choose(lookup('Provider connection'), 'TikTok');
           choose(lookup('Platform'), 'TikTok');
           const authorization = await api.run('tiktokConnect', { confirmed: true }).then(() => true, () => false);
           if (authorization) throw new Error('Live TikTok authorization enabled in smoke.');
@@ -613,6 +626,26 @@ async function launch(): Promise<void> {
         throw new Error('Growth report exports did not produce valid files.');
       }
       console.log('Phase 11 Electron smoke verified Growth navigation, offline CSV preview/import, provider isolation, the TikTok Login Kit panel, unified analytics opt-in and pending TikTok status, CSV/PDF exports and the local Growth Advisor handoff.');
+    }
+
+    const layoutDirectory = process.env.Y4_ANALYTICS_PREVIEWS;
+    if (layoutDirectory) {
+      const { analyticsLayoutFixture, verifyAnalyticsLayout } = await import('./growth/layout-smoke.ts');
+      layoutFixture = analyticsLayoutFixture();
+      await verifyAnalyticsLayout(window, layoutDirectory);
+      await window.webContents.executeJavaScript(`
+        (async () => {
+          const date = new Date().toISOString().slice(0, 10);
+          const report = { from: date, to: date, platform: 'YouTube', id: 'layout-0' };
+          await window.studioGrowth.run('unifiedExport', { ...report, format: 'csv' });
+          await window.studioGrowth.run('unifiedExport', { ...report, format: 'pdf' });
+        })()
+      `);
+      if (!readFileSync(join(smokeDirectory, 'growth.csv'), 'utf8').includes('"YouTube","Layout fixture channel"') ||
+          !readFileSync(join(smokeDirectory, 'growth.pdf')).subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+        throw new Error('Unified owner analytics report export failed.');
+      }
+      console.log('Unified owner analytics CSV and PDF exports verified with isolated fixtures.');
     }
 
     app.quit();

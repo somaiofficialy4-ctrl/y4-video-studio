@@ -1,8 +1,9 @@
+import type { AnalyticsIssue } from '../unified-analytics.ts';
 import { useEffect, useState } from 'react';
 import type { GrowthAction, GrowthApi, SocialPlatform } from '../growth-contracts.ts';
 
 type Connection = { secure: boolean; channels: { id: string; label: string }[]; retryAt: number };
-type Report = { channel: { label: string; subscribers: number | null }; columns: string[]; rows: (string | number)[][]; observed: string };
+type Report = { channel: { label: string; subscribers: number | null }; columns: string[]; rows: (string | number | null)[][]; observed: string; issues?: AnalyticsIssue[] };
 
 type OwnerReport = { channel: { label: string; followers: number | null }; observed: string;
   observations: { scope: string; metric: string; value: number | null; periodEnd?: string }[] };
@@ -31,7 +32,7 @@ export default function ProviderAnalytics({ api, from, to, platform }: { api: Gr
     if (!window.confirm(message)) return;
     setBusy(true);
     setError('');
-    setReport(undefined);
+    if (action !== 'youtubeSync' && action !== 'ownerSync') setReport(undefined);
     try {
       const result = await api.run(action, { id: channel, from, to, platform, confirmed: true });
       if (action === 'youtubeSync' || action === 'ownerSync') setReport(result as Report | OwnerReport);
@@ -65,9 +66,10 @@ export default function ProviderAnalytics({ api, from, to, platform }: { api: Gr
     {report && 'rows' in report && <>
       <p>{report.channel.label} · Subscribers {report.channel.subscribers?.toLocaleString() ?? 'unavailable'} · Observed {report.observed}</p>
       <p>Provider-reported YouTube series. Rows may lag or be suppressed. YouTube report days use Pacific Time. This data stays in the current view.</p>
+      {report.issues?.map((issue) => <p role="status" key={issue.stage}>{issue.message}</p>)}
       {report.rows.length ? <div style={{ overflow: 'auto', maxHeight: 340 }}><table><thead><tr>
         {report.columns.map((name) => <th key={name}>{name}</th>)}</tr></thead><tbody>
-        {report.rows.map(([day, ...values]) => <tr key={day}><th scope="row">{day}</th>{values.map((value, index) => <td key={report.columns[index + 1]}>{value}</td>)}</tr>)}
+        {report.rows.map(([day, ...values]) => <tr key={day}><th scope="row">{day}</th>{values.map((value, index) => <td key={report.columns[index + 1]}>{value ?? 'Unavailable'}</td>)}</tr>)}
       </tbody></table></div> : <p>YouTube returned no observed rows for this report.</p>}
     </>}
     {report && 'observations' in report && <>

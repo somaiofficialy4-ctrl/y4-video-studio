@@ -102,3 +102,33 @@ test('audience comparisons distinguish unavailable measurements, zero baseline a
   assert.equal(audiencePeriods(points, 'yearly')[0].key, '2026');
   assert.equal(metricInRange({ metric: 'reach', value: 0, basis: 'interval', from: '2026-11-01', day: '2026-11-08' }, '2026-11-02', '2026-11-09'), false);
 });
+
+test('partial YouTube refresh preserves earlier report and ranking while replacing the subscriber total', async (t) => {
+  let now = start;
+  let partial = false;
+  const rank = { id: 'abcdefghijk', label: 'Authorized fixture', views: 17, thumbnail: true };
+  const youtube = { state: () => ({ secure: true, channels: [{ id: 'youtube-fixture', label: 'Owner' }] }),
+    async load(): Promise<OwnerSnapshot> {
+      if (!partial) return { ...report(11), posts: [rank], postBasis: 'period views', rankingAvailable: true };
+      return { ...report(12), rows: [], issues: [{ stage: 'top videos', message: 'Provider unavailable' }],
+        rankingAvailable: false, from: '2026-11-02', to: '2026-11-03', postBasis: 'period views' };
+    } };
+  const inactive = { state: () => ({ secure: true, channels: [] }), load: async () => report(null) };
+  const service = new UnifiedAnalytics(':memory:', { YouTube: youtube, Facebook: inactive, Instagram: inactive }, true, () => now);
+  t.after(() => service.close());
+  service.configure({ enabled: true, automatic: true, minutes: 30 });
+  await service.refresh('open', 'YouTube');
+  assert.equal(service.hasYouTubeThumbnail(rank.id), true);
+  partial = true;
+  now += millisecondsPerDay;
+  await service.refresh('scheduled', 'YouTube');
+  const snapshot = service.view().accounts[0].snapshot;
+  assert.equal(snapshot?.audience, 12);
+  assert.deepEqual(snapshot?.posts, [rank]);
+  assert.equal(snapshot?.from, '2026-11-01');
+  assert.equal(snapshot?.rows.length, 1);
+  assert.equal(snapshot?.rankingObserved, start);
+  now = start + analyticsRetentionDays * millisecondsPerDay;
+  assert.deepEqual(service.view().accounts[0].snapshot?.posts, []);
+  assert.equal(service.hasYouTubeThumbnail(rank.id), false);
+});

@@ -108,7 +108,7 @@ function App() {
     ))}</ul>;
   }
 
-  return <div className="shell">
+  return <div className={page === 'Growth & Analytics' ? 'shell growth-shell' : 'shell'}>
     <aside className={mobileNav ? 'sidebar expanded' : 'sidebar'}>
       <div className="brand"><span className="brand-mark" aria-hidden="true">Y4</span><span>Y4 Video Studio</span></div>
       <button className="menu secondary" aria-expanded={mobileNav} aria-controls="studio-nav" onClick={() => setMobileNav(!mobileNav)}>Menu</button>
@@ -121,9 +121,9 @@ function App() {
       </nav>
     </aside>
     <main className="workspace">
-      <div className="topline"><span>Studio workspace</span><span className="local"><i /> Local storage</span></div>
-      <header className="page-header"><h1>{page}</h1>{(page === 'Dashboard' || (page === 'Projects' && !active)) &&
-        <button className="primary" onClick={() => go('Create Video')}><span aria-hidden="true">＋ </span>Create Video</button>}</header>
+      {page !== 'Growth & Analytics' && <div className="topline"><span>Studio workspace</span><span className="local"><i /> Local storage</span></div>}
+      {page !== 'Growth & Analytics' && <header className="page-header"><h1>{page}</h1>{(page === 'Dashboard' || (page === 'Projects' && !active)) &&
+        <button className="primary" onClick={() => go('Create Video')}><span aria-hidden="true">＋ </span>Create Video</button>}</header>}
       {error && <p className="error" role="alert">{error}</p>}
       {page === 'Dashboard' && <>
         <section className="hero">

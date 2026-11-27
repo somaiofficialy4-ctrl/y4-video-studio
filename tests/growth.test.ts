@@ -117,10 +117,12 @@ test('YouTube uses least-privilege desktop grants, checks account identity, and 
   await assert.rejects(connector.sync(account, window.from, window.to), /different YouTube channel/);
   different = false;
   throttled = true;
-  await assert.rejects(connector.sync(account, window.from, window.to), /HTTP 429/);
+  const limited = await connector.sync(account, window.from, window.to);
+  assert.match(limited.issues[0].message, /daily analytics.*HTTP 429/);
   const before = calls;
-  await assert.rejects(connector.sync(account, window.from, window.to), /temporarily paused/);
-  assert.equal(calls, before);
+  const paused = await connector.sync(account, window.from, window.to);
+  assert.match(paused.issues[0].message, /temporarily paused/);
+  assert.equal(calls, before + 2); // Unknown access expiry means renew, then read channel; skip the cooled-down report.
   assert.equal(connector.disconnect(account).channels.length, 0);
 });
 

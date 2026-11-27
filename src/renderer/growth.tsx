@@ -1,7 +1,7 @@
 import UnifiedAnalyticsPanel from './unified-analytics.tsx';
 import TikTokAnalyticsPanel from './tiktok-analytics.tsx';
 import ProviderAnalytics from './provider-analytics.tsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../contracts.ts';
 import { growthKinds, growthMetrics, socialPlatforms, type GrowthAction, type GrowthApi, type GrowthFact, type GrowthMetric, type GrowthView, type SocialPlatform } from '../growth-contracts.ts';
 import { growthSeries, engagement, comparablePosts, monthlyChange, observedKeywords, postingHypotheses } from '../growth-math.ts';
@@ -39,6 +39,8 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);
+  const connectionPanel = useRef<HTMLDetailsElement>(null);
+  const [connectionPlatform, setConnectionPlatform] = useState<SocialPlatform>('YouTube');
   const api = window.studioGrowth;
   const query = { account, from, to };
   const run = async (action: GrowthAction, input: unknown) => {
@@ -89,10 +91,33 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
   };
 
   return <div className="ai-stack">
-    <UnifiedAnalyticsPanel api={api} from={from} to={to} setFrom={setFrom} setTo={setTo} />
+    <UnifiedAnalyticsPanel api={api} from={from} to={to} setFrom={setFrom} setTo={setTo} onManage={(choice) => {
+      setConnectionPlatform(choice);
+      if (connectionPanel.current) {
+        connectionPanel.current.open = true;
+        connectionPanel.current.scrollIntoView({ block: 'start' });
+      }
+    }} />
+    <details className="ga-panel ga-settings" ref={connectionPanel} data-ga-connections>
+      <summary>Connections and credentials</summary>
+      <div className="ga-advanced-stack">
+        <label>Provider connection <select value={connectionPlatform} onChange={(event) => setConnectionPlatform(event.target.value as SocialPlatform)}>
+          {socialPlatforms.map((item) => <option key={item}>{item}</option>)}
+        </select></label>
+    {connectionPlatform === 'TikTok' ? <>
+      <TikTokAnalyticsPanel api={api} />
+      <details><summary>Existing TikTok access-token connections</summary>
+        <ProviderAnalytics api={api} from={from} to={to} platform={connectionPlatform} />
+      </details>
+    </> : <ProviderAnalytics key={connectionPlatform + from + to} api={api} from={from} to={to} platform={connectionPlatform} />}
+      </div>
+    </details>
+    <details className="ga-panel ga-settings" data-ga-local>
+      <summary>Manual analytics, CSV imports, and growth planning</summary>
+      <div className="ai-stack ga-advanced-stack">
     {error && <p role="alert">{error}</p>}
     <section className="card panel">
-      <h2>Growth &amp; Analytics</h2>
+      <h2>Local analytics and planning</h2>
       <p>Review owner-supplied performance records. Dates use UTC and snapshots reflect the day observed.</p>
       <div className="actions">
         <button onClick={() => open('Trending Topics')}>Find tech and AI topics</button>
@@ -174,12 +199,6 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
         'Hashtags from saved topic and competitor evidence will appear here.'}</p>
       <button disabled={!series.length} onClick={() => onAdvisor(prompt())}>Review Gemini growth prompt</button>
     </section>
-    {platform === 'TikTok' ? <>
-      <TikTokAnalyticsPanel api={api} />
-      <details><summary>Existing TikTok access-token connections</summary>
-        <ProviderAnalytics api={api} from={from} to={to} platform={platform} />
-      </details>
-    </> : <ProviderAnalytics key={platform + from + to} api={api} from={from} to={to} platform={platform} />}
     {account && <section className="card panel form">
       <h2>Record analytics</h2>
       <div className="actions">
@@ -276,5 +295,7 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
         }}>Create project</button>}
       </article>)}
     </section>
+      </div>
+    </details>
   </div>;
 }

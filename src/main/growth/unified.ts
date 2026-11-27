@@ -7,9 +7,9 @@ import type { OwnerSocial } from './social.ts';
 import type { YouTubeAnalytics } from './youtube.ts';
 
 export const livePlatforms = ['YouTube', 'Facebook', 'Instagram'] as const;
-type Adapter = { state: () => { secure: boolean; channels: LiveAccount[] }; load: (id: string) => Promise<OwnerSnapshot> };
+type Adapter = { state: () => { secure: boolean; channels: LiveAccount[] }; load: (id: string, previous?: AnalyticsSnapshot) => Promise<OwnerSnapshot> };
 type Settings = Pick<UnifiedView, 'enabled' | 'automatic' | 'minutes'>;
-type Attempt = { status: UnifiedAccount['status']; next: number; failures: number };
+type Attempt = { status: UnifiedAccount['status']; next: number; failures: number; problem?: string };
 const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 const cacheFloor = 5 * 60_000;
 
@@ -26,13 +26,13 @@ export function liveAdapters(youtube: YouTubeAnalytics, owners: OwnerSocial): Re
     },
   });
   return {
-    YouTube: { state: () => youtube.state(), async load(id) {
+    YouTube: { state: () => youtube.state(), async load(id, previous) {
       const to = utcDay(Date.now());
       const from = utcDay(Date.now() - 89 * millisecondsPerDay);
-      const result = await youtube.sync(id, from, to, true);
-      return { audience: result.channel.subscribers, posts: result.top, from, to, postBasis: 'period views',
+      const result = await youtube.sync(id, from, to, true, previous?.issues);
+      return { audience: result.channel.subscribers, posts: result.top, from, to, postBasis: 'period views', issues: result.issues, rankingAvailable: result.rankingAvailable,
         rows: result.rows.flatMap(([day, ...values]) => values.flatMap((value, index) =>
-          typeof day === 'string' && typeof value === 'number' && value >= 0
+          typeof day === 'string' && (value === null || typeof value === 'number' && value >= 0)
             ? [{ day, value, metric: result.columns[index + 1], basis: 'day' as const }] : [])) };
     } },
     Facebook: meta('Facebook'), Instagram: meta('Instagram'),
@@ -64,7 +64,7 @@ export class UnifiedAnalytics {
         platform TEXT, owner TEXT, observed INTEGER, payload TEXT, PRIMARY KEY(platform,owner)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS attempts (
-        platform TEXT, owner TEXT, status TEXT, next INTEGER, failures INTEGER, PRIMARY KEY(platform,owner)
+        platform TEXT, owner TEXT, status TEXT, next INTEGER, failures INTEGER, problem TEXT, PRIMARY KEY(platform,owner)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS facts (
         platform TEXT, owner TEXT, metric TEXT, basis TEXT, day TEXT, start TEXT, observed INTEGER, value REAL,
@@ -74,6 +74,9 @@ export class UnifiedAnalytics {
         platform TEXT, owner TEXT, day TEXT, observed INTEGER, value INTEGER, PRIMARY KEY(platform,owner,day)
       ) STRICT;
     `);
+    if (!this.db.prepare('PRAGMA table_info(attempts)').all().some((column) => column.name === 'problem')) {
+      this.db.exec('ALTER TABLE attempts ADD COLUMN problem TEXT');
+    }
     this.prune();
     if (live) this.timer = setInterval(() => { void this.refresh('scheduled').catch(() => {}); }, 60_000).unref();
   }
@@ -118,13 +121,13 @@ export class UnifiedAnalytics {
   }
 
   private attempt(platform: LivePlatform, id: string) {
-    return this.db.prepare('SELECT status,next,failures FROM attempts WHERE platform=? AND owner=?').get(platform, id) as Attempt | undefined;
+    return this.db.prepare('SELECT status,next,failures,problem FROM attempts WHERE platform=? AND owner=?').get(platform, id) as Attempt | undefined;
   }
 
   private recordFailure(platform: LivePlatform, id: string, attempt: Attempt) {
-    this.db.prepare(`INSERT INTO attempts VALUES (?,?,?,?,?)
-      ON CONFLICT(platform,owner) DO UPDATE SET status=excluded.status,next=excluded.next,failures=excluded.failures`)
-      .run(platform, id, attempt.status, attempt.next, attempt.failures);
+    this.db.prepare(`INSERT INTO attempts VALUES (?,?,?,?,?,?)
+      ON CONFLICT(platform,owner) DO UPDATE SET status=excluded.status,next=excluded.next,failures=excluded.failures,problem=excluded.problem`)
+      .run(platform, id, attempt.status, attempt.next, attempt.failures, attempt.problem ?? null);
   }
 
   remove(platform: LivePlatform, id: string) {
@@ -168,14 +171,28 @@ export class UnifiedAnalytics {
         this.db.prepare('SELECT observed,value FROM audience WHERE platform=? AND owner=? AND observed>? ORDER BY day').all(platform, id, cutoff) : [];
       const snapshot = saved ? JSON.parse(String(saved.payload)) as AnalyticsSnapshot : undefined;
       if (snapshot) {
+        if (snapshot.rankingObserved !== undefined && snapshot.rankingObserved <= cutoff) snapshot.posts = [];
         snapshot.rows = this.db.prepare(`SELECT metric,basis,day,NULLIF(start,'') AS "from",value,observed
           FROM facts WHERE platform=? AND owner=? AND observed>? ORDER BY day DESC,metric LIMIT 1200`)
           .all(platform, id, cutoff).reverse() as AnalyticsSnapshot['rows'];
       }
       return { ...entry, status, retryAt: attempt && attempt.next > this.now() ? attempt.next : undefined,
-        snapshot,
+        snapshot, problem: attempt?.problem ?? undefined,
         audience: audience as UnifiedAccount['audience'] };
     }) };
+  }
+
+  hasYouTubeThumbnail(id: string) {
+    if (this.closed || !this.settings().enabled || !/^[\w-]{11}$/.test(id)) return false;
+    const threshold = this.now() - analyticsRetentionDays * millisecondsPerDay;
+    return this.list().accounts.some((account) => {
+      if (account.platform !== 'YouTube' || this.attempt('YouTube', account.id)?.status === 'reauthorize' ||
+          (account.expires !== undefined && account.expires <= this.now())) return false;
+      const row = this.db.prepare('SELECT observed,payload FROM snapshots WHERE platform=? AND owner=? AND observed>?').get('YouTube', account.id, threshold);
+      if (typeof row?.payload !== 'string') return false;
+      const snapshot = JSON.parse(row.payload) as AnalyticsSnapshot;
+      return (snapshot.rankingObserved ?? snapshot.observed) > threshold && snapshot.posts.some((post) => post.id === id && post.thumbnail);
+    });
   }
 
   private save(platform: LivePlatform, id: string, payload: OwnerSnapshot) {
@@ -218,11 +235,19 @@ export class UnifiedAnalytics {
       const key = provider + ':' + id;
       const previous = this.attempt(provider, id);
       if (previous && (previous.status === 'reauthorize' || previous.next > this.now())) continue;
-      const saved = this.db.prepare('SELECT observed FROM snapshots WHERE platform=? AND owner=?').get(provider, id);
+      const saved = this.db.prepare('SELECT observed,payload FROM snapshots WHERE platform=? AND owner=?').get(provider, id);
       if (typeof saved?.observed === 'number' && this.now() - saved.observed < wait) continue;
       this.active = key;
       try {
-        const snapshot = await this.adapters[provider].load(id);
+        const prior = typeof saved?.payload === 'string' ? JSON.parse(saved.payload) as AnalyticsSnapshot : undefined;
+        const snapshot = await this.adapters[provider].load(id, prior);
+        if (snapshot.rankingAvailable === true) snapshot.rankingObserved = this.now();
+        if (snapshot.rankingAvailable === false && prior && prior.posts.length) {
+          const rankedAt = prior.rankingObserved ?? prior.observed;
+          if (rankedAt > this.now() - analyticsRetentionDays * millisecondsPerDay) {
+            Object.assign(snapshot, { posts: prior.posts, from: prior.from, to: prior.to, rankingObserved: rankedAt });
+          }
+        }
         if (!this.closed && this.generation === generation && this.settings().enabled &&
           this.list().accounts.some((account) => account.id === id && account.platform === provider)) {
           this.save(provider, id, snapshot);
@@ -234,7 +259,7 @@ export class UnifiedAnalytics {
         const failures = (previous?.failures ?? 0) + 1;
         const status = failure?.kind === 'authorization' ? 'reauthorize' : failure?.kind === 'throttled' ? 'throttled' : 'unavailable';
         if (status === 'reauthorize') this.authorizationLost(provider, id);
-        else this.recordFailure(provider, id, { status, failures, next: Math.max(failure?.retryAt ?? 0,
+        else this.recordFailure(provider, id, { status, failures, problem: failure?.message, next: Math.max(failure?.retryAt ?? 0,
           this.now() + Math.min(120, 5 * 2 ** Math.min(failures - 1, 5)) * 60_000) });
       } finally { this.active = undefined; }
     }

@@ -1,3 +1,4 @@
+import type { UnifiedView } from '../../unified-analytics.ts';
 import { AnalyticsReadError } from './live-error.ts';
 import { metricInRange } from '../../unified-analytics.ts';
 import { saveAnalyticsReport } from './report.ts';
@@ -13,11 +14,12 @@ import type { GrowthService } from './service.ts';
 import { record } from '../validation.ts';
 
 export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics, owners: OwnerSocial, tiktok: TikTokAnalytics, unified: UnifiedAnalytics, live: boolean, handle: (channel: string, action: (input: unknown) => unknown) => void,
-  exportFixture?: (format: 'csv' | 'pdf') => string) {
-  handle('growth:unifiedView', () => unified.view());
+  exportFixture?: (format: 'csv' | 'pdf') => string, layoutFixture?: () => UnifiedView | undefined) {
+  const unifiedView = () => layoutFixture?.() ?? unified.view();
+  handle('growth:unifiedView', unifiedView);
   handle('growth:unifiedOpen', async () => {
     await unified.refresh('open');
-    return unified.view();
+    return unifiedView();
   });
   handle('growth:unifiedConfigure', (raw) => {
     const input = record(raw);
@@ -39,7 +41,7 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
     const format = input.format;
     if (format !== 'csv' && format !== 'pdf') throw new Error('Choose CSV or PDF.');
     if (start > end) throw new Error('Choose an ordered analytics date range.');
-    const account = unified.view().accounts.find((row) => row.platform === input.platform && row.id === input.id);
+    const account = unifiedView().accounts.find((row) => row.platform === input.platform && row.id === input.id);
     const snapshot = account?.snapshot;
     if (!account || !snapshot) throw new Error('Refresh this account before exporting.');
     const match = (day: string) => day.slice(0, 10) >= start && day.slice(0, 10) <= end;
@@ -54,7 +56,7 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
     const headers = ['Provider', 'Account', 'Date or period end', 'Metric', 'Value', 'Basis', 'Observed at'];
     const csv = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
     return saveAnalyticsReport(format, account.platform + ' owner analytics', start + ' through ' + end,
-      headers, rows.map((row) => row.map((value) => value ?? 'Unavailable')), csv);
+      headers, rows.map((row) => row.map((value) => value ?? 'Unavailable')), csv, exportFixture);
   });
   handle('growth:tiktokState', () => tiktok.state(live));
   handle('growth:tiktokConnect', (raw) => {
