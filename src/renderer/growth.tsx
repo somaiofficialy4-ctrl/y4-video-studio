@@ -14,10 +14,11 @@ const header = 'day,post,metric,value,unit,status,basis';
 const pretty = (value: string) => value.replaceAll('_', ' ');
 const empty = { day: today, post: '', metric: 'views', unit: '', value: '', status: 'observed', basis: 'daily' };
 
-export default function GrowthPage({ open, onProject, onAdvisor }: {
+export default function GrowthPage({ open, onProject, onAdvisor, openProject }: {
   open: (page: 'Trending Topics' | 'AI Director' | 'Publishing Studio' | 'Drive & Backups') => void;
   onProject: (project: Project) => void;
   onAdvisor: (draft: string) => void;
+  openProject: (id: string) => void;
 }) {
   const [from, setFrom] = useState(month);
   const [to, setTo] = useState(today);
@@ -92,7 +93,7 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
   };
 
   return <div className="ai-stack">
-    <UnifiedAnalyticsPanel api={api} from={from} to={to} setFrom={setFrom} setTo={setTo} connectionRevision={connectionRevision} onManage={(choice) => {
+    <UnifiedAnalyticsPanel api={api} openProject={openProject} from={from} to={to} setFrom={setFrom} setTo={setTo} connectionRevision={connectionRevision} onManage={(choice) => {
       setConnectionPlatform(choice);
       if (connectionPanel.current) {
         connectionPanel.current.open = true;

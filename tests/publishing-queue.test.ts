@@ -129,3 +129,40 @@ test('queue holds missed schedules for approval and preserves another project re
     assert.throws(() => queue.change(second.id, 'retry', true), /cannot be resumed/);
   } finally { await queue.close(); studio.close(); }
 });
+
+test('scheduled private uploads wait for the approved time and cancel locally without clearing other jobs', async () => {
+  const studio = new StudioDatabase(':memory:');
+  let now = 100_000_000;
+  const project = studio.create({ title: 'Scheduled fixture', category: 'Technology', notes: '' });
+  const approved = { master: 'exported-pair', title: 'Fixture upload', file: 'not-read', thumbnail: 'not-read', description: '', keywords: [] };
+  let attempts = 0;
+  const adapter = {
+    state: () => ({ secure: true, channel: { id: channel, label: 'Fixture channel' } }),
+    async upload({ signal }: Parameters<YouTubeUpload['upload']>[0]) {
+      if (++attempts === 1) await new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      return { id: video, visibility: 'private' as const, thumbnail: async () => true };
+    },
+    clearSession() {},
+  };
+  const queue = new PublishingQueue(studio, { uploadInput: () => approved, plans: () => [] }, adapter, true, () => now);
+  try {
+    const job = queue.enqueue({ project: project.id, channel, version: 1, visibility: 'private', scheduledAt: now + 60_000,
+      madeForKids: false, synthetic: false, confirmed: true });
+    queue.pump();
+    assert.equal(attempts, 0);
+    now += 60_000;
+    queue.pump();
+    assert.equal(attempts, 1);
+    assert.equal(queue.get(job.id).status, 'uploading');
+    assert.throws(() => queue.change(job.id, 'cancel', false), /Confirm/);
+    queue.change(job.id, 'cancel', true);
+    await tick();
+    assert.equal(queue.get(job.id).status, 'cancelled');
+    assert.equal(queue.get(job.id).result, null);
+    queue.change(job.id, 'retry', true);
+    await tick();
+    assert.equal(queue.get(job.id).status, 'uploaded');
+    assert.equal(attempts, 2);
+  } finally { await queue.close(); studio.close(); }
+});

@@ -1,3 +1,4 @@
+import { usePublishingQueue, youtubeVideoId } from './publishing-queue.tsx';
 import { useEffect, useState } from 'react';
 import type { GrowthAction, GrowthApi, SocialPlatform } from '../growth-contracts.ts';
 import { analyticsRetentionDays, audiencePeriods, intervals, metricInRange, netAudience, type GrowthPeriod,
@@ -92,7 +93,9 @@ function PlatformKpi({ platform, entries, account, dates, locked, refresh, disab
   </article>;
 }
 
-function ContentPerformance({ accounts, dates }: { accounts: UnifiedAccount[]; dates: Period }) {
+function ContentPerformance({ accounts, dates, projects, openProject }: {
+  accounts: UnifiedAccount[]; dates: Period; projects: ReadonlyMap<string, string>; openProject: (id: string) => void;
+}) {
   const rows = accounts.flatMap((account) => {
     const snapshot = account.snapshot;
     if (!snapshot) return [];
@@ -103,7 +106,7 @@ function ContentPerformance({ accounts, dates }: { accounts: UnifiedAccount[]; d
       : snapshot.posts.filter((row) => row.day && row.day >= dates.from && row.day <= dates.to);
     return matches.filter((row) => row[key] != null)
       .sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0)).slice(0, accounts.length > 1 ? 3 : 10)
-      .map((row) => ({ platform, row, key, note: snapshot.postBasis === 'period views' ? snapshot.from + ' – ' + snapshot.to : row.day,
+      .map((row) => ({ platform, row, key, project: platform === 'YouTube' ? projects.get(account.id + ':' + row.id) : undefined, note: snapshot.postBasis === 'period views' ? snapshot.from + ' – ' + snapshot.to : row.day,
         rankedAt: snapshot.rankingObserved === undefined ? undefined : stamp(snapshot.rankingObserved) }));
   });
   return <section className="ga-panel ga-section">
@@ -111,12 +114,13 @@ function ContentPerformance({ accounts, dates }: { accounts: UnifiedAccount[]; d
     {!rows.length ? <div className="ga-empty">No ranked content available.<span>Publishable posts and videos appear after an eligible provider report returns data.</span></div> :
       <div className="ga-table-region"><table className="ga-content-table">
         <thead><tr><th scope="col">Content</th><th scope="col">Views</th><th scope="col">Likes / reactions</th><th scope="col">Comments</th><th scope="col">Shares</th></tr></thead>
-        <tbody>{rows.map(({ platform, row, note, rankedAt }) => <tr key={platform + row.id}>
+        <tbody>{rows.map(({ platform, row, note, rankedAt, project }) => <tr key={platform + row.id}>
           <th scope="row"><span className="ga-post-name">
             {platform === 'YouTube' && row.thumbnail && /^[\w-]{11}$/.test(row.id) ? <img
               className="ga-thumbnail" loading="lazy" src={'y4-media://analytics/' + row.id} alt=""
               onError={(event) => { event.currentTarget.hidden = true; }} /> : <PlatformIcon platform={platform} />}<span>
             <strong title={row.label}>{row.label ?? row.id}</strong><small title={rankedAt ? 'Ranking refreshed ' + rankedAt : undefined}>{platform} · {note}</small>
+            {project && <button className="secondary" onClick={() => openProject(project)}>Open Y4 project</button>}
           </span></span></th>
           <td>{amount(row.views)}</td><td>{amount(row.likes ?? row.reactions)}</td><td>{amount(row.comments)}</td><td>{amount(row.shares)}</td>
         </tr>)}</tbody>
@@ -207,11 +211,16 @@ function PlatformDetail({ account, dates, exporting }: {
 
 type Props = {
   api: GrowthApi; from: string; to: string; setFrom: (value: string) => void; setTo: (value: string) => void;
-  onManage: (platform: SocialPlatform) => void; connectionRevision: number;
+  onManage: (platform: SocialPlatform) => void; connectionRevision: number; openProject: (id: string) => void;
 };
 
-export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, onManage, connectionRevision }: Props) {
+export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, onManage, connectionRevision, openProject }: Props) {
   const [state, setState] = useState<UnifiedView>();
+  const { state: publishing } = usePublishingQueue();
+  const projects = new Map(publishing?.jobs.flatMap((job) => {
+    const video = youtubeVideoId(job.result);
+    return video ? [[job.channel + ':' + video, job.project] as const] : [];
+  }));
   const [tab, setTab] = useState<Tab>('Overview');
   const [period, setPeriod] = useState<GrowthPeriod>('daily');
   const [selection, setSelection] = useState<Partial<Record<SocialPlatform, string>>>({});
@@ -320,7 +329,7 @@ export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, o
           }))} />
         </section>
       </div>
-      <div className="ga-split ga-content-split"><ContentPerformance accounts={visibleAccounts} dates={dates} />
+      <div className="ga-split ga-content-split"><ContentPerformance accounts={visibleAccounts} dates={dates} projects={projects} openProject={openProject} />
         <Notifications accounts={visibleAccounts} locked={state?.locked ?? []} /></div>
       <section className="ga-panel ga-section">
         <div className="ga-section-heading"><div><h2>Platform analytics</h2><p>Explore account metrics, history, and reports.</p></div></div>
@@ -334,7 +343,7 @@ export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, o
     </section> : <>
       {visibleAccounts.map((account) => <PlatformDetail key={account.id} account={account} dates={dates}
         exporting={(format) => void run('unifiedExport', { platform: account.platform, id: account.id, from, to, format })} />)}
-      {visibleAccounts.length ? <div className="ga-split ga-content-split"><ContentPerformance accounts={visibleAccounts} dates={dates} />
+      {visibleAccounts.length ? <div className="ga-split ga-content-split"><ContentPerformance accounts={visibleAccounts} dates={dates} projects={projects} openProject={openProject} />
         <Notifications accounts={visibleAccounts} locked={[]} /></div> :
         <section className="ga-panel ga-section"><h2>{tab} analytics</h2><div className="ga-empty">Connect an eligible {tab} account to see analytics.</div></section>}
       <div className="ga-actions"><button onClick={() => onManage(tab)}>Manage {tab} connection</button></div>

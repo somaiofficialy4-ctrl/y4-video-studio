@@ -26,10 +26,14 @@ test('SQLite backup and staged restore retain project assets and exclude credent
   await mkdir(join(active, 'media', 'fixture'), { recursive: true });
   await writeFile(join(active, 'gemini.credential'), 'secret fixture excluded');
   await writeFile(join(active, 'drive.credential'), 'secret fixture excluded');
+  await writeFile(join(active, 'youtube-publishing.credential'), 'secret fixture excluded');
   await writeFile(join(active, 'media', 'fixture', 'source.video'), 'approved original bytes');
   const db = new StudioDatabase(join(active, 'studio.sqlite'));
   const project = db.create({ title: 'Known project', category: 'AI', notes: 'Saved' });
   db.db.prepare("INSERT INTO ops_settings VALUES ('schedule','{}')").run();
+  db.db.prepare(`INSERT INTO publishing_queue (id,project,version,channel,master,title,status,scheduledAt,visibility,
+    madeForKids,synthetic,created,updated,detail) VALUES ('fixture',?,1,'channel','master','Test upload',
+    'scheduled',?,'private',0,0,1,1,'Scheduled fixture')`).run(project.id, Date.now() + 3_600_000);
   const file = join(root, 'fixture.y4archive');
   try {
     await backUp(db, active, file, true, alive(), noProgress);
@@ -52,6 +56,8 @@ test('SQLite backup and staged restore retain project assets and exclude credent
   try {
     assert.deepEqual(restoredDb.open(project.id), project);
     assert.equal(restoredDb.db.prepare('SELECT count(*) AS count FROM ops_settings').get()?.count, 0);
+    assert.equal(restoredDb.db.prepare('SELECT status FROM publishing_queue').get()?.status, 'needs review');
+    await assert.rejects(access(join(restored, 'youtube-publishing.credential')));
   } finally { restoredDb.close(); }
   assert.equal(await readFile(join(restored, 'media', 'fixture', 'source.video'), 'utf8'), 'approved original bytes');
   assert.equal(await readFile(join(active, 'media', 'fixture', 'source.video'), 'utf8'), 'approved original bytes');

@@ -332,7 +332,7 @@ function App() {
         <OperationsPage key={page} view={page === 'Drive & Backups' ? 'drive' : 'providers'} projects={active ? [active] : projects ?? []} />
       </Suspense>}
       {page === "Growth & Analytics" && <Suspense fallback={<p>Loading analytics…</p>}>
-        <GrowthPage open={go} onAdvisor={(draft) => { setGrowthDraft(draft); go('AI Assistant'); }} onProject={(project) => { remember(project); enter(project, { ...newWorkflow, stage: 1 }); }} />
+        <GrowthPage open={go} openProject={(id) => void open(id)} onAdvisor={(draft) => { setGrowthDraft(draft); go('AI Assistant'); }} onProject={(project) => { remember(project); enter(project, { ...newWorkflow, stage: 1 }); }} />
       </Suspense>}
       {page === 'System Health' && <SystemHealth />}
       {page === 'Thumbnail Studio' && <Suspense fallback={<p>Loading Thumbnail Studio…</p>}>
