@@ -1,11 +1,13 @@
-import type { LivePost } from '../../unified-analytics.ts';
+import { createHash } from 'node:crypto';
+import type { AnalyticsIssue, LivePost } from '../../unified-analytics.ts';
 import { AnalyticsReadError } from './live-error.ts';
 import type { SocialPlatform } from '../../growth-contracts.ts';
 import type { CredentialStore } from '../credentials.ts';
 import { boundedJson, googleFetch } from '../operations/oauth.ts';
 
 export type OwnerPlatform = Exclude<SocialPlatform, 'YouTube'>;
-type Identity = { id: string; label: string; followers: number | null };
+type Identity = { id: string; label: string; followers: number | null; observed: number };
+type Stage = 'account verification' | 'insights' | 'posts' | 'video list';
 type Connection = { platform: OwnerPlatform; id: string; label: string; token: string };
 type Observation = { scope: string; metric: string; value: number | null; periodEnd?: string; periodStart?: string };
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -19,8 +21,8 @@ export function ownerPlatform(input: unknown): OwnerPlatform {
 
 export class OwnerSocial {
   private busy = false;
-  private readonly retryAt = new Map<OwnerPlatform, number>();
-  constructor(private readonly store: CredentialStore, private readonly fetcher: typeof fetch = fetch) {}
+  private readonly retryAt = new Map<string, number>();
+  constructor(private readonly store: CredentialStore, private readonly fetcher: typeof fetch = fetch, private readonly now = Date.now) {}
 
   private rows(): Connection[] { return this.store.exists() ? JSON.parse(this.store.read()) as Connection[] : []; }
 
@@ -37,40 +39,72 @@ export class OwnerSocial {
     finally { this.busy = false; }
   }
 
-  private async request(platform: OwnerPlatform, path: string, token: string, body?: object) {
-    if (Date.now() < (this.retryAt.get(platform) ?? 0)) throw new AnalyticsReadError(platform + ' reads are paused after throttling. Try later.', 'throttled', this.retryAt.get(platform));
+  private cooldownKey(platform: OwnerPlatform, token: string, optional: boolean) {
+    return [platform, optional ? 'optional' : 'identity', createHash('sha256').update(token).digest('hex')].join(':');
+  }
+
+  private async request(platform: OwnerPlatform, stage: Stage, path: string, token: string, body?: object) {
+    const key = this.cooldownKey(platform, token, stage !== 'account verification');
+    const now = this.now();
+    for (const [stored, until] of this.retryAt) if (until <= now) this.retryAt.delete(stored);
+    const paused = this.retryAt.get(key);
+    const description = platform + ' ' + stage;
+    if (paused) throw new AnalyticsReadError(description + ' is paused by provider cooldown.', 'throttled', paused);
     const origin = platform === 'TikTok' ? 'https://open.tiktokapis.com/v2/' : graph;
-    const response = await googleFetch(this.fetcher, origin + path, AbortSignal.timeout(30_000), {
-      method: body ? 'POST' : 'GET',
-      headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const payload = response.ok ? await boundedJson(response) : object(await boundedJson(response).catch(() => null));
+    let response: Response;
+    try {
+      response = await googleFetch(this.fetcher, origin + path, AbortSignal.timeout(30_000), {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch { throw new AnalyticsReadError(description + ' could not reach the provider. Try again when online.', 'unavailable'); }
+    const raw = await boundedJson(response, 512 * 1024, !response.ok).catch(() => null);
+    const payload = object(raw);
     const error = object(payload.error);
     const code = error.code;
-    if (response.status === 429 || code === 'rate_limit_exceeded' || code === 4 || code === 17 || code === 32 || code === 613 || code === 80001 || code === 80002) {
+    const sub = error.error_subcode;
+    const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 1_000_000;
+    const details = description + ' (HTTP ' + response.status + (numeric(code) ? ', code ' + code : '') +
+      (numeric(sub) ? '/' + sub : '') + ').';
+    if (response.status === 429 || code === 'rate_limit_exceeded' ||
+        (typeof code === 'number' && [4, 17, 32, 341, 613, 80001, 80002].includes(code))) {
       const retry = response.headers.get('retry-after') ?? '';
-      const interval = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
-      const retryAt = Date.now() + Math.max(60_000, interval || 0);
-      this.retryAt.set(platform, retryAt);
-      throw new AnalyticsReadError(platform + ' rate-limited the request. Try later.', 'throttled', retryAt);
+      const interval = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - now;
+      const retryAt = now + Math.max(60_000, Number.isFinite(interval) ? Math.min(interval, 8.64e15 - now) : 0);
+      this.retryAt.set(key, retryAt);
+      throw new AnalyticsReadError(details + ' Rate limited. Wait for the provider cooldown.', 'throttled', retryAt);
     }
-    if (response.status === 401 || code === 190 || code === 'access_token_invalid') throw new AnalyticsReadError(platform + ' authorization expired or was revoked. Reconnect with a current approved grant.', 'authorization');
-    if (!response.ok || (code && code !== 'ok')) throw new Error(platform + ' did not grant this read. Check app permissions, account eligibility, and API availability.');
+    if (response.status >= 500 || response.status === 408 || error.is_transient === true || code === 1 || code === 2 || code === 368) {
+      throw new AnalyticsReadError(details + ' Temporary provider failure. Cached observations remain available.', 'unavailable');
+    }
+    const tokenInvalid = platform === 'TikTok' ? response.status === 401 || code === 'access_token_invalid' :
+      (code === 190 || code === 102) && (sub == null || typeof sub === 'number' && [458, 460, 463, 467].includes(sub));
+    if (stage === 'account verification' && tokenInvalid) {
+      throw new AnalyticsReadError(details + ' The saved grant is expired, revoked, or invalid. Connect this account with a current token.', 'authorization');
+    }
+    if (!response.ok || raw === null || (code && code !== 'ok')) {
+      const hint = stage !== 'account verification'
+        ? ' This report is unavailable. Verify that the token has the required insights or content permissions.'
+        : sub === 492 ? ' Check that the token owner still has the required Page role.'
+          : sub === 459 || sub === 464 ? ' Check the account status on Meta.'
+            : ' Check account eligibility, permissions, and provider availability.';
+      throw new AnalyticsReadError(details + hint, 'unavailable');
+    }
     return payload;
   }
 
   private async identity(platform: OwnerPlatform, token: string): Promise<Identity> {
-    const payload = platform === 'TikTok' ? object(object((await this.request(platform,
+    const payload = platform === 'TikTok' ? object(object((await this.request(platform, 'account verification',
       'user/info/?fields=open_id,display_name,follower_count', token)).data).user) :
-      await this.request(platform, 'me?fields=' + (platform === 'Facebook' ? 'id,name,followers_count' :
+      await this.request(platform, 'account verification', 'me?fields=' + (platform === 'Facebook' ? 'id,name,followers_count' :
         'id,instagram_business_account%7Bid,username,followers_count%7D'), token);
     const row = platform === 'Instagram' ? object(payload.instagram_business_account) : payload;
     const id = platform === 'TikTok' ? row.open_id : row.id;
     const label = platform === 'TikTok' ? row.display_name : platform === 'Facebook' ? row.name : row.username;
     if (typeof id !== 'string' || !(platform === 'TikTok' ? /^[\w-]{1,128}$/ : /^\d{1,32}$/).test(id) ||
         typeof label !== 'string' || !label.trim()) throw new Error('No eligible identity was returned. Check the token type and granted permissions.');
-    return { id, label: label.slice(0, 180), followers: count(platform === 'TikTok' ? row.follower_count : row.followers_count) };
+    return { id, label: label.slice(0, 180), followers: count(platform === 'TikTok' ? row.follower_count : row.followers_count), observed: this.now() };
   }
 
   connect(platform: OwnerPlatform, token: string) {
@@ -80,7 +114,7 @@ export class OwnerSocial {
       const rows = this.rows().filter((row) => row.platform !== platform || row.id !== identity.id);
       if (rows.length >= 24) throw new Error('Disconnect an account before connecting another.');
       this.store.replace(JSON.stringify([...rows, { platform, id: identity.id, label: identity.label, token }]));
-      return this.state(platform);
+      return { ...this.state(platform), verified: identity };
     });
   }
 
@@ -99,7 +133,7 @@ export class OwnerSocial {
     const facebook = platform === 'Facebook';
     const fields = facebook ? 'id,message,created_time,reactions.limit(0).summary(true),comments.limit(0).summary(true),shares' :
       'id,caption,timestamp,like_count,comments_count';
-    const result = await this.request(platform, id + (facebook ? '/published_posts?' : '/media?') +
+    const result = await this.request(platform, 'posts', id + (facebook ? '/published_posts?' : '/media?') +
       new URLSearchParams({ fields, limit: '15' }), token);
     if (!Array.isArray(result.data)) return [];
     return result.data.slice(0, 15).flatMap((value) => {
@@ -114,7 +148,7 @@ export class OwnerSocial {
     });
   }
 
-  sync(platform: OwnerPlatform, id: unknown, extended = false) {
+  sync(platform: OwnerPlatform, id: unknown, extended = false, priorIssues: AnalyticsIssue[] = []) {
     return this.exclusive(async () => {
       const grant = this.rows().find((row) => row.platform === platform && row.id === id);
       if (!grant) throw new Error('Choose a connected account.');
@@ -122,8 +156,10 @@ export class OwnerSocial {
       if (channel.id !== grant.id) throw new Error('The provider returned a different account.');
       const observations: Observation[] = [];
       let posts: LivePost[] = [];
+      let rankingAvailable = false;
+      const issues: AnalyticsIssue[] = [];
       if (platform === 'TikTok') {
-        const result = await this.request(platform, 'video/list/?fields=id,title,view_count,like_count,comment_count,share_count', grant.token, { max_count: 20 });
+        const result = await this.request(platform, 'video list', 'video/list/?fields=id,title,view_count,like_count,comment_count,share_count', grant.token, { max_count: 20 });
         const videos = object(result.data).videos;
         if (Array.isArray(videos)) for (const value of videos.slice(0, 20)) {
           const row = object(value);
@@ -135,7 +171,7 @@ export class OwnerSocial {
       } else {
         const metric = platform === 'Facebook' ? 'page_total_actions' : 'reach';
         const collect = async (metric: string, query = '') => {
-          const result = await this.request(platform, grant.id + '/insights?period=day&metric=' + metric + query, grant.token);
+          const result = await this.request(platform, 'insights', grant.id + '/insights?period=day&metric=' + metric + query, grant.token);
           if (Array.isArray(result.data)) for (const value of result.data.slice(0, 10)) {
             const row = object(value);
             if (row.name !== metric || !Array.isArray(row.values)) continue;
@@ -147,25 +183,32 @@ export class OwnerSocial {
             }
           }
         };
-        const optional = async (read: () => Promise<void>) => {
+        const oldDeadline = priorIssues.find((issue) => issue.stage === 'optional reports')?.retryAt;
+        if (oldDeadline && oldDeadline > this.now()) {
+          const key = this.cooldownKey(platform, grant.token, true);
+          this.retryAt.set(key, Math.max(oldDeadline, this.retryAt.get(key) ?? 0));
+        }
+        const optional = async (stage: string, read: () => Promise<void>) => {
+          if (issues.some((issue) => issue.stage === 'optional reports')) return;
           try { await read(); } catch (error) {
-            if (error instanceof AnalyticsReadError) throw error;
+            const failure = error instanceof AnalyticsReadError ? error : undefined;
+            issues.push({ stage: failure?.kind === 'throttled' ? 'optional reports' : stage,
+              message: failure?.message ?? platform + ' ' + stage + ' is unavailable.', retryAt: failure?.retryAt });
           }
         };
-        if (!extended) await collect(metric);
-        else {
-          await optional(() => collect(metric));
+        await optional(metric, () => collect(metric));
+        if (extended) {
           if (platform === 'Facebook') {
-            await optional(() => collect('page_media_view'));
-            await optional(() => collect('page_total_media_view_unique'));
+            await optional('media views', () => collect('page_media_view'));
+            await optional('unique media viewers', () => collect('page_total_media_view_unique'));
           } else {
-            await optional(async () => {
-              const until = Math.floor(Date.now() / 86_400_000) * 86_400;
+            await optional('weekly insights', async () => {
+              const until = Math.floor(this.now() / 86_400_000) * 86_400;
               const since = until - 7 * 86_400;
               const metrics = ['views', 'likes', 'comments', 'shares', 'total_interactions', 'reach'];
               const params = new URLSearchParams({ period: 'day', metric_type: 'total_value', metric: metrics.join(','),
                 since: String(since), until: String(until) });
-              const result = await this.request(platform, grant.id + '/insights?' + params, grant.token);
+              const result = await this.request(platform, 'insights', grant.id + '/insights?' + params, grant.token);
               if (Array.isArray(result.data)) for (const value of result.data.slice(0, 10)) {
                 const row = object(value);
                 if (typeof row.name !== 'string' || !metrics.includes(row.name)) continue;
@@ -175,10 +218,13 @@ export class OwnerSocial {
               }
             });
           }
-          await optional(async () => { posts = await this.recentPosts(platform, grant.id, grant.token); });
+          await optional('posts', async () => {
+            posts = await this.recentPosts(platform, grant.id, grant.token);
+            rankingAvailable = true;
+          });
         }
       }
-      return { channel, observations, posts, observed: new Date().toISOString() };
+      return { channel, observations, posts, issues, rankingAvailable, observed: new Date(channel.observed).toISOString() };
     });
   }
 }

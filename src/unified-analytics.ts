@@ -6,7 +6,7 @@ export type MetricRow = { metric: string; value: number | null; day: string; bas
 export type LivePost = { id: string; label?: string; day?: string; views?: number | null; likes?: number | null;
   thumbnail?: boolean; reactions?: number | null; comments?: number | null; shares?: number | null };
 export type AnalyticsIssue = { stage: string; message: string; retryAt?: number };
-export type OwnerSnapshot = { audience: number | null; rows: MetricRow[]; posts: LivePost[]; postBasis: 'period views' | 'recent post totals'; from: string; to: string; issues?: AnalyticsIssue[]; rankingAvailable?: boolean; rankingObserved?: number };
+export type OwnerSnapshot = { audience: number | null; rows: MetricRow[]; posts: LivePost[]; postBasis: 'period views' | 'recent post totals'; from: string; to: string; issues?: AnalyticsIssue[]; rankingAvailable?: boolean; rankingObserved?: number; audienceObserved?: number };
 export type AnalyticsSnapshot = OwnerSnapshot & { observed: number };
 export type AudiencePoint = { observed: number; value: number | null };
 export type UnifiedAccount = LiveAccount & {
@@ -14,6 +14,7 @@ export type UnifiedAccount = LiveAccount & {
   status: 'connected' | 'refreshing' | 'throttled' | 'reauthorize' | 'unavailable';
   retryAt?: number;
   problem?: string;
+  deferred?: { reason: 'cache' | 'cooldown'; until: number };
 };
 export type UnifiedView = {
   enabled: boolean; automatic: boolean; minutes: number; accounts: UnifiedAccount[];
@@ -44,7 +45,7 @@ export function audiencePeriods(points: AudiencePoint[], period: GrowthPeriod) {
   let previous: AudiencePoint | undefined;
   return [...windows].map(([key, values]) => {
     const last = values.at(-1)!;
-    const entry = { key, last, first: values[0], observedDays: values.length, previous };
+    const entry = { key, last, first: values[0], observedDays: new Set(values.filter((point) => point.value !== null).map((point) => new Date(point.observed).toISOString().slice(0, 10))).size, previous };
     previous = last;
     return entry;
   });

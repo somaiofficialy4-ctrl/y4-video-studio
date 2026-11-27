@@ -45,6 +45,15 @@ function PlatformKpi({ platform, entries, account, dates, locked, refresh, disab
   refresh: () => void; disabled: boolean; select: (id: string) => void;
 }) {
   const snapshot = account?.snapshot;
+  const latestSample = account?.audience.at(-1);
+  const audience = latestSample ? latestSample.value : snapshot?.audience;
+  const measuredAt = latestSample?.observed ?? snapshot?.audienceObserved ?? snapshot?.observed;
+  const lastKnown = latestSample?.value === null ? account?.audience.findLast((point) => point.value !== null) : undefined;
+  const cache = account?.deferred;
+  const cached = !!cache || account?.status === 'unavailable' || account?.status === 'throttled' ||
+    (measuredAt !== undefined && Date.now() - measuredAt >= 5 * 60_000);
+  const measurement = measuredAt === undefined ? 'No refresh yet' :
+    (audience == null ? 'Checked' : cached ? 'Cached' : 'Observed') + ' · ' + stamp(measuredAt);
   const change = changeFor(account, dates);
   const status = platform === 'TikTok' ? 'Pending Approval' : account ? stateLabel[account.status] : locked ? 'Keyring locked' : 'Disconnected';
   const tone = account?.status === 'connected' ? 'ok' : platform === 'TikTok' || account || locked ? 'warn' : 'neutral';
@@ -61,7 +70,7 @@ function PlatformKpi({ platform, entries, account, dates, locked, refresh, disab
     </label> : <p className="ga-account-label" title={account?.label}>{account?.label ?? 'No production account'}</p>}
     <div className="ga-kpi-value">
       <span className="ga-muted">{platform === 'YouTube' ? 'Subscribers' : 'Followers'}</span>
-      <strong className={snapshot?.audience == null ? 'ga-missing' : undefined}>{amount(snapshot?.audience)}</strong>
+      <strong className={audience == null ? 'ga-missing' : undefined}>{amount(audience)}</strong>
     </div>
     <div className="ga-kpi-trend">
       <div><span className="ga-muted">Net change · {periodLabels[dates.period]}</span>
@@ -69,12 +78,17 @@ function PlatformKpi({ platform, entries, account, dates, locked, refresh, disab
           {change ? signed(change.net) + ' · ' + percentage(change.percent) : platform === 'YouTube' && account ? 'Unavailable' : 'Insufficient History'}
         </p>
       </div>
-      <Sparkline points={observations(account, dates)} platform={platform} />
+      <Sparkline points={observations(account, dates).slice(-96)} platform={platform} />
     </div>
     <div className="ga-kpi-foot">
-      <span title={snapshot ? 'Last successful audience refresh' : undefined}>{snapshot ? stamp(snapshot.observed) : 'No refresh yet'}</span>
+      <span title={lastKnown ? 'Last known ' + amount(lastKnown.value) + ' · ' + stamp(lastKnown.observed) : measuredAt ? new Date(measuredAt).toISOString() : undefined}>
+        {measurement}
+      </span>
       <button type="button" aria-label={'Refresh ' + platform} disabled={disabled || !account} onClick={refresh}>Refresh</button>
     </div>
+    {cache && <p className="ga-refresh-note" role="status">Refresh deferred · {cache.reason === 'cache' ? 'cached data' : account?.status === 'throttled' ? 'provider cooldown' : 'retry cooldown'}.
+      {' '}Retry after {stamp(cache.until)}.</p>}
+    {lastKnown && <p className="ga-refresh-note">Last known {amount(lastKnown.value)} · {stamp(lastKnown.observed)}</p>}
   </article>;
 }
 
@@ -125,7 +139,7 @@ function Notifications({ accounts, locked }: { accounts: UnifiedAccount[]; locke
     if (account.platform !== 'YouTube' && previous && current) {
       const change = netAudience(previous.value, current.value);
       if (change?.net) items.push({ tone: change.net > 0 ? 'positive' : 'negative',
-        message: signed(change.net) + ' net followers since ' + isoDay(previous.observed) });
+        message: signed(change.net) + ' net followers since ' + stamp(previous.observed) });
     }
     return items.map((item) => ({ ...item, label: account.platform + ' · ' + account.label }));
   });
@@ -193,10 +207,10 @@ function PlatformDetail({ account, dates, exporting }: {
 
 type Props = {
   api: GrowthApi; from: string; to: string; setFrom: (value: string) => void; setTo: (value: string) => void;
-  onManage: (platform: SocialPlatform) => void;
+  onManage: (platform: SocialPlatform) => void; connectionRevision: number;
 };
 
-export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, onManage }: Props) {
+export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, onManage, connectionRevision }: Props) {
   const [state, setState] = useState<UnifiedView>();
   const [tab, setTab] = useState<Tab>('Overview');
   const [period, setPeriod] = useState<GrowthPeriod>('daily');
@@ -214,6 +228,14 @@ export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, o
     const timer = window.setInterval(() => { if (!document.hidden) read('unifiedView'); }, 15_000);
     return () => { active = false; window.clearInterval(timer); };
   }, [api]);
+
+  useEffect(() => {
+    if (!connectionRevision) return;
+    let active = true;
+    void api.run('unifiedView', {}).then((data) => { if (active) setState(data as UnifiedView); })
+      .catch((failure: unknown) => { if (active) setError(String(failure)); });
+    return () => { active = false; };
+  }, [api, connectionRevision]);
 
   async function run(action: GrowthAction, input: object) {
     setError('');

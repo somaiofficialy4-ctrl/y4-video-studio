@@ -5,10 +5,10 @@ import type { GrowthAction, GrowthApi, SocialPlatform } from '../growth-contract
 type Connection = { secure: boolean; channels: { id: string; label: string }[]; retryAt: number };
 type Report = { channel: { label: string; subscribers: number | null }; columns: string[]; rows: (string | number | null)[][]; observed: string; issues?: AnalyticsIssue[] };
 
-type OwnerReport = { channel: { label: string; followers: number | null }; observed: string;
+type OwnerReport = { channel: { label: string; followers: number | null }; observed: string; issues?: AnalyticsIssue[];
   observations: { scope: string; metric: string; value: number | null; periodEnd?: string }[] };
 
-export default function ProviderAnalytics({ api, from, to, platform }: { api: GrowthApi; from: string; to: string; platform: SocialPlatform }) {
+export default function ProviderAnalytics({ api, from, to, platform, onUpdate }: { api: GrowthApi; from: string; to: string; platform: SocialPlatform; onUpdate?: () => void }) {
   const youtube = platform === 'YouTube';
   const [state, setState] = useState<Connection>();
   const [channel, setChannel] = useState('');
@@ -42,7 +42,7 @@ export default function ProviderAnalytics({ api, from, to, platform }: { api: Gr
         setChannel(connection.channels.some(({ id }) => id === channel) ? channel : connection.channels[0]?.id ?? '');
       }
     } catch (failure) { setError(String(failure)); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onUpdate?.(); }
   }
 
   return <section className="card panel form">
@@ -74,7 +74,8 @@ export default function ProviderAnalytics({ api, from, to, platform }: { api: Gr
     </>}
     {report && 'observations' in report && <>
       <p>{report.channel.label} · Followers {report.channel.followers?.toLocaleString() ?? 'unavailable'} · Observed {report.observed}</p>
-      <p>{platform === 'TikTok' ? 'Recent public videos and cumulative counts from Display API.' : 'Recent provider periods supported by this account and endpoint.'} Provider-reported data stays in this view.</p>
+      <p>{platform === 'TikTok' ? 'Recent public videos and cumulative counts from Display API.' : 'Recent provider periods supported by this account and endpoint.'} {platform === 'TikTok' ? 'Provider data stays in this view.' : 'Connected Meta observations appear in the unified cache when storage is enabled.'}</p>
+      {report.issues?.map((issue) => <p role="status" key={issue.stage}>{issue.message}</p>)}
       {report.observations.length ? <div style={{ maxHeight: 320, overflow: 'auto' }}>
         <table><thead><tr><th>Scope</th><th>Metric</th><th>Period end</th><th>Value</th></tr></thead><tbody>
           {report.observations.map((row, index) => <tr key={index}><td>{row.scope}</td><td>{row.metric}</td><td>{row.periodEnd ?? 'Snapshot'}</td><td>{row.value ?? 'Unavailable'}</td></tr>)}

@@ -47,7 +47,7 @@ test('local unified analytics history is opt-in, survives reopening, isolates ac
   now += 60_000;
   await analytics.refresh('scheduled');
   assert.equal(reads, 4);
-  assert.equal(analytics.view().accounts[0].audience.length, 1);
+  assert.equal(analytics.view().accounts[0].audience.length, 2);
 
   now += millisecondsPerDay;
   audience = 3;
@@ -55,7 +55,7 @@ test('local unified analytics history is opt-in, survives reopening, isolates ac
   analytics.close();
   analytics = new UnifiedAnalytics(path, adapters, true, () => now);
   const first = analytics.view().accounts[0];
-  assert.deepEqual(first.audience.map(({ value }) => value), [0, 3]);
+  assert.deepEqual(first.audience.map(({ value }) => value), [0, 0, 3]);
   assert.equal(first.snapshot?.rows[0]?.value, null);
   assert.equal(first.snapshot?.rows.length, 1);
 

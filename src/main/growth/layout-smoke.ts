@@ -16,7 +16,8 @@ export function analyticsLayoutFixture(): UnifiedView {
       value: baseline + step * increments + (step % 3 - 1) * 11 }));
     return {
       id: 'layout-' + index, platform, label: ['Layout fixture channel', 'Layout fixture Page', 'Layout fixture profile'][index],
-      expires: index === 0 ? now + 4 * millisecondsPerDay : undefined, status: 'connected', audience,
+      expires: index === 0 ? now + 4 * millisecondsPerDay : undefined, status: index === 2 ? 'throttled' : 'connected', audience,
+      deferred: index === 0 ? undefined : { reason: index === 1 ? 'cache' : 'cooldown', until: now + 180_000 },
       snapshot: {
         observed: now, audience: audience.at(-1)!.value, from: day(now - 11 * millisecondsPerDay), to: day(now),
         postBasis: index === 0 ? 'period views' : 'recent post totals',
@@ -43,6 +44,8 @@ export async function verifyAnalyticsLayout(window: BrowserWindow, directory: st
         document.querySelector('.ga-header')?.textContent.includes('3 connected'));
       [...document.querySelectorAll('.ga-range button')].find((button) => button.textContent.trim() === '90 days').click();
       await wait(() => document.querySelectorAll('.ga-chart circle').length >= 36);
+      if (!document.body.textContent.includes('Refresh deferred · cached data') ||
+          !document.body.textContent.includes('Refresh deferred · provider cooldown')) throw new Error('Refresh decisions are missing from the dashboard.');
       const badge = document.createElement('small');
       badge.textContent = 'Layout test fixture · simulated observations';
       document.querySelector('.ga-header > div').appendChild(badge);

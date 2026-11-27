@@ -40,6 +40,7 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);
   const connectionPanel = useRef<HTMLDetailsElement>(null);
+  const [connectionRevision, setConnectionRevision] = useState(0);
   const [connectionPlatform, setConnectionPlatform] = useState<SocialPlatform>('YouTube');
   const api = window.studioGrowth;
   const query = { account, from, to };
@@ -91,7 +92,7 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
   };
 
   return <div className="ai-stack">
-    <UnifiedAnalyticsPanel api={api} from={from} to={to} setFrom={setFrom} setTo={setTo} onManage={(choice) => {
+    <UnifiedAnalyticsPanel api={api} from={from} to={to} setFrom={setFrom} setTo={setTo} connectionRevision={connectionRevision} onManage={(choice) => {
       setConnectionPlatform(choice);
       if (connectionPanel.current) {
         connectionPanel.current.open = true;
@@ -109,7 +110,7 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
       <details><summary>Existing TikTok access-token connections</summary>
         <ProviderAnalytics api={api} from={from} to={to} platform={connectionPlatform} />
       </details>
-    </> : <ProviderAnalytics key={connectionPlatform + from + to} api={api} from={from} to={to} platform={connectionPlatform} />}
+    </> : <ProviderAnalytics key={connectionPlatform + from + to} api={api} from={from} to={to} platform={connectionPlatform} onUpdate={() => setConnectionRevision((value) => value + 1)} />}
       </div>
     </details>
     <details className="ga-panel ga-settings" data-ga-local>

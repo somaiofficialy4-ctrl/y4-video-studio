@@ -354,3 +354,5 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .ga-thumbnail { display: block; width: 48px; height: 32px; object-fit: cover; border-radius: 4px; flex-shrink: 0; }
 .ga-thumbnail[hidden] { display: none; }
 @media (max-width: 610px) { .ga-thumbnail { display: none; } }
+
+.ga-refresh-note { color: var(--ga-muted); font-size: 11px; line-height: 1.4; }

@@ -43,11 +43,11 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
     if (start > end) throw new Error('Choose an ordered analytics date range.');
     const account = unifiedView().accounts.find((row) => row.platform === input.platform && row.id === input.id);
     const snapshot = account?.snapshot;
-    if (!account || !snapshot) throw new Error('Refresh this account before exporting.');
+    if (!account || (!snapshot && !account.audience.length)) throw new Error('Refresh this account before exporting.');
     const match = (day: string) => day.slice(0, 10) >= start && day.slice(0, 10) <= end;
     const rows = [
-      ...snapshot.rows.filter((row) => metricInRange(row, start, end)).map((row) =>
-        [account.platform, account.label, row.from ? row.from + ' to ' + row.day : row.day, row.metric, row.value, row.basis, new Date(row.observed ?? snapshot.observed).toISOString()]),
+      ...(snapshot?.rows ?? []).filter((row) => metricInRange(row, start, end)).map((row) =>
+        [account.platform, account.label, row.from ? row.from + ' to ' + row.day : row.day, row.metric, row.value, row.basis, new Date(row.observed ?? snapshot!.observed).toISOString()]),
       ...account.audience.filter((row) => match(new Date(row.observed).toISOString())).map((row) =>
         [account.platform, account.label, new Date(row.observed).toISOString().slice(0, 10),
           account.platform === 'YouTube' ? 'subscribers' : 'followers', row.value, 'snapshot', new Date(row.observed).toISOString()]),
@@ -85,8 +85,7 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
       const token = await promptForKey(platform);
       if (!token) return owners.state(platform);
       const result = await owners.connect(platform, token);
-      const added = result.channels.at(-1);
-      if (platform !== 'TikTok' && added) unified.reconnected(platform, added.id);
+      if (platform !== 'TikTok') unified.reconnected(platform, result.verified.id, result.verified);
       return result;
     } finally { choosingToken = false; }
   });
@@ -102,10 +101,14 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
     const input = record(raw);
     if (!live || input.confirmed !== true) throw new Error('Explicitly authorize the provider read.');
     const platform = ownerPlatform(input.platform);
-    try { return await owners.sync(platform, input.id); }
+    try {
+      const report = await owners.sync(platform, input.id);
+      if (platform !== 'TikTok') unified.recordMetaReport(platform, report);
+      return report;
+    }
     catch (error) {
       if (platform !== 'TikTok' && typeof input.id === 'string' && error instanceof AnalyticsReadError && error.kind === 'authorization') {
-        unified.authorizationLost(platform, input.id);
+        unified.authorizationLost(platform, input.id, error.message);
       }
       throw error;
     }
