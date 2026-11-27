@@ -25,7 +25,7 @@ function sameState(value: string | null, expected: string) {
   return !!value && /^[a-f0-9]{64}$/.test(value) && value.length === expected.length && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
 }
 
-export async function authorizeDesktop(config: OAuthConfig, openBrowser: (url: string) => Promise<void>, signal: AbortSignal) {
+export async function authorizeDesktop(config: OAuthConfig, openBrowser: (url: string) => Promise<void>, signal: AbortSignal, requestedScope = scope) {
   signal.throwIfAborted();
   const verifier = randomBytes(48).toString('base64url');
   const state = randomBytes(32).toString('hex');
@@ -61,7 +61,7 @@ export async function authorizeDesktop(config: OAuthConfig, openBrowser: (url: s
     origin = 'http://127.0.0.1:' + address.port;
     const redirect = origin + '/oauth2callback';
     const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    url.search = new URLSearchParams({ client_id: config.id, redirect_uri: redirect, response_type: 'code', scope,
+    url.search = new URLSearchParams({ client_id: config.id, redirect_uri: redirect, response_type: 'code', scope: requestedScope,
       access_type: 'offline', prompt: 'consent select_account', state, code_challenge_method: 'S256',
       code_challenge: createHash('sha256').update(verifier).digest('base64url') }).toString();
     controller.throwIfAborted();

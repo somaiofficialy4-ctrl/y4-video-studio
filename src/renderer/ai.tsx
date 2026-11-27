@@ -107,8 +107,8 @@ export function GeminiSettings() {
   </section>;
 }
 
-export function Assistant({ projects, openSettings, onProject, openResearch, openScript, openVoice, openMedia, scopedProject, onPlan }: {
-  scopedProject?: string; onPlan?: (request: string) => void;
+export function Assistant({ projects, openSettings, onProject, openResearch, openScript, openVoice, openMedia, scopedProject, onPlan, initialDraft }: {
+  scopedProject?: string; initialDraft?: string; onPlan?: (request: string) => void;
   projects: Project[]; openSettings: () => void; onProject: (project: Project) => void;
   openResearch: (id: string) => void; openScript: (id: string) => void; openVoice: (id: string) => void; openMedia: (id: string) => void;
 }) {
@@ -119,7 +119,8 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
   const [snapshot, setSnapshot] = useState<ChatSnapshot | null>(null);
   const [older, setOlder] = useState<ChatMessage[]>([]);
   const [hasOlder, setHasOlder] = useState<boolean | null>(null);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft ?? '');
+  const [pendingGrowthConsent, setPendingGrowthConsent] = useState(!!initialDraft);
   const [status, setStatus] = useState<GeminiStatus | null>(null);
   const [notice, setNotice] = useState('');
   const [voiceRunning, setVoiceRunning] = useState('');
@@ -167,7 +168,7 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
     setOlder([]);
     setHasOlder(null);
     setNotice('');
-    setDraft('');
+    if (!pendingGrowthConsent) setDraft('');
     setSelected(id);
     keepAtBottom.current = true;
   }
@@ -305,7 +306,9 @@ export function Assistant({ projects, openSettings, onProject, openResearch, ope
         event.preventDefault();
         if (!draft.trim() || busy || generating) return;
         void run(async () => {
+          if (pendingGrowthConsent && !window.confirm('Send this reviewed growth prompt to Gemini using your existing Strict Free Mode limits?')) return;
           await api.send({ id: selected, text: draft });
+          setPendingGrowthConsent(false);
           keepAtBottom.current = true;
           setOlder([]);
           setHasOlder(null);

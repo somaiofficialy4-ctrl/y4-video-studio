@@ -1,3 +1,7 @@
+import { OwnerSocial } from './growth/social.ts';
+import { YouTubeAnalytics } from './growth/youtube.ts';
+import { registerGrowth } from './growth/ipc.ts';
+import { GrowthService } from './growth/service.ts';
 import { operationChannels } from '../operations-contracts.ts';
 import { CredentialStore } from './credentials.ts';
 import { validRestoredName } from './operations/archive.ts';
@@ -137,6 +141,9 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   exportsService.resume();
   thumbnails = new ThumbnailService(db, design, media, exportsService, join(dataPath, 'thumbnails'), join(__dirname, 'motion'));
   publishing = new PublishingService(db, design, media, exportsService, thumbnails, smoke ? undefined : ai);
+  registerGrowth(new GrowthService(db), new YouTubeAnalytics(new CredentialStore(join(dataPath, 'youtube.credential'),
+    safeStorage, 'YouTube', (value) => value)), new OwnerSocial(new CredentialStore(join(dataPath, 'social.credential'),
+    safeStorage, 'Social analytics', (value) => value)), !smoke, handle, smokeDirectory ? (format) => join(smokeDirectory, 'growth.' + format) : undefined);
   registerPublishing(thumbnails, publishing, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
   const services = { voice, media, timeline, design, director };
   ai.setProductionSnapshot((project) => productionContext(db, services, project));
@@ -534,6 +541,50 @@ async function launch(): Promise<void> {
       }, AbortSignal.timeout(10_000));
       if (grant.code !== 'local-fixture-code') throw new Error('OAuth fixture grant failed.');
       console.log('Phase 10 Electron smoke verified both dashboards, offline backup, cancellation of both restore pickers, visible restore path, open and return controls, project recovery and the loopback OAuth state check.');
+    }
+
+    if (process.env.Y4_VERIFY_GROWTH === '1') {
+      await window.webContents.executeJavaScript(`
+        (async () => {
+          const api = window.studioGrowth;
+          const { id } = await api.run('account', { platform: 'TikTok', label: 'Offline smoke account' });
+          const query = { account: id, from: '2026-11-01', to: '2026-11-30' };
+          const csv = 'day,post,metric,value,unit,status,basis\\n2026-11-01,,views,7,,observed,daily';
+          if ((await api.run('preview', { account: id, csv })).count !== 1) throw new Error('Growth import preview failed.');
+          await api.run('import', { account: id, csv, confirmed: true });
+          if ((await api.run('view', query)).facts[0]?.value !== 7) throw new Error('Growth observation missing.');
+          if (await api.run('youtubeSync', { confirmed: true }).then(() => true, () => false)) throw new Error('Live growth calls enabled in smoke.');
+          await api.run('export', { ...query, format: 'csv' });
+          await api.run('export', { ...query, format: 'pdf' });
+          const nav = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Growth & Analytics');
+          if (!nav) throw new Error('Growth navigation missing.');
+          nav.click();
+          for (let attempt = 0; attempt < 160 && !document.body.textContent.includes('Publishing calendar'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+          if (!document.body.textContent.includes('Publishing calendar')) throw new Error('Growth page did not render.');
+          const current = new Date().toISOString().slice(0, 10);
+          await api.run('manual', { account: id, fact: { day: current, post: '', metric: 'views', value: 4, unit: '', status: 'observed', basis: 'daily' } });
+          const lookup = (label) => [...document.querySelectorAll('label')].find((item) => item.firstChild?.textContent.trim() === label)?.querySelector('select');
+          const choose = (select, value) => {
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, value);
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+          choose(lookup('Platform'), 'TikTok');
+          for (let attempt = 0; attempt < 100 && ![...lookup('Account').options].some((option) => option.value === id); attempt++) await new Promise((resolve) => setTimeout(resolve, 40));
+          choose(lookup('Account'), id);
+          const advisor = () => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Review Gemini growth prompt');
+          for (let attempt = 0; attempt < 100 && advisor()?.disabled; attempt++) await new Promise((resolve) => setTimeout(resolve, 40));
+          if (!advisor() || advisor().disabled) throw new Error('Growth advisor did not receive owner observations.');
+          advisor().click();
+          for (let attempt = 0; attempt < 100 && !document.body.textContent.includes('Conversations'); attempt++) await new Promise((resolve) => setTimeout(resolve, 40));
+          if (!document.body.textContent.includes('Conversations')) throw new Error('Growth advisor did not hand off to Assistant.');
+
+        })()
+      `);
+      if (!readFileSync(join(smokeDirectory, 'growth.csv'), 'utf8').includes('"views","7"') ||
+          !readFileSync(join(smokeDirectory, 'growth.pdf')).subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+        throw new Error('Growth report exports did not produce valid files.');
+      }
+      console.log('Phase 11 Electron smoke verified Growth navigation, offline CSV preview/import, provider isolation, CSV/PDF exports and the local Growth Advisor handoff.');
     }
 
     app.quit();

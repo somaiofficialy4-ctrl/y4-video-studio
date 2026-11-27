@@ -223,13 +223,13 @@ export async function restoreArchive(path: string, parent: string, signal: Abort
     try {
       restored.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;');
       const version = restored.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version < 18 || version > 19 ||
+      if (typeof version !== 'number' || version < 18 || version > 20 ||
           restored.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
           restored.prepare('PRAGMA foreign_key_check').get() ||
           restored.prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR sql LIKE 'CREATE VIRTUAL TABLE%'").get()) {
         throw new Error('The archived SQLite database failed its safety or integrity checks.');
       }
-      if (version === 19) restored.exec('DELETE FROM ops_settings; DELETE FROM ops_transfers;');
+      if (version >= 19) restored.exec('DELETE FROM ops_settings; DELETE FROM ops_transfers;');
       restored.exec("UPDATE ai_config SET confirmedFree=0; UPDATE export_jobs SET staging=NULL, status=CASE WHEN status IN ('queued','running') THEN 'cancelled' ELSE status END;");
       restored.prepare("UPDATE export_jobs SET folder=? WHERE status='complete'").run(join(output, 'delivery'));
       for (const row of restored.prepare('SELECT project,platform,folder FROM publication_drafts WHERE folder IS NOT NULL').all()) {

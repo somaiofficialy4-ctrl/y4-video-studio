@@ -19,6 +19,7 @@ import './studio.css';
 
 import type { Phase9Api } from '../publishing-contracts.ts';
 const OperationsPage = lazy(() => import('./operations.tsx'));
+const GrowthPage = lazy(() => import('./growth.tsx'));
 const ThumbnailPage = lazy(() => import('./thumbnail.tsx'));
 const PublishingPage = lazy(() => import('./publishing.tsx'));
 
@@ -28,13 +29,13 @@ declare global {
 
 const navigation = {
   Workspace: ['Dashboard', 'Create Video', 'Content Import', 'Projects'],
-  Intelligence: ['AI Director', 'AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
+  Intelligence: ['Growth & Analytics', 'AI Director', 'AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
   Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio'],
   Studio: ['Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Settings'],
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
-const available = new Set<Page>(['Dashboard', 'Create Video', 'Content Import', 'Projects', 'Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
+const available = new Set<Page>(['Growth & Analytics', 'Dashboard', 'Create Video', 'Content Import', 'Projects', 'Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
   'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio']);
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -48,6 +49,7 @@ function App() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [active, setActive] = useState<Project | null>(null);
   const [productionProject, setProductionProject] = useState('');
+  const [growthDraft, setGrowthDraft] = useState<string>();
   const [directorCorrection, setDirectorCorrection] = useState<string>();
   const [contentResearch, setContentResearch] = useState<ContentResearch>();
   const [pendingOpen, setPendingOpen] = useState(false);
@@ -60,6 +62,7 @@ function App() {
 
   function go(next: Page): void {
     setPage(next);
+    if (next !== 'AI Assistant') setGrowthDraft(undefined);
     setContentResearch(undefined);
     setActive(null);
     setError('');
@@ -174,7 +177,7 @@ function App() {
           production('AI Director', id);
         }} />}
       {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
-      {page === 'AI Assistant' && <Assistant projects={projects ?? []} openSettings={() => go('Settings')}
+      {page === 'AI Assistant' && <Assistant initialDraft={growthDraft} projects={projects ?? []} openSettings={() => go('Settings')}
         onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}
         openVoice={(id) => production('Voice Studio', id)} openMedia={(id) => production('Media Library', id)} />}
       {page === 'Media Library' && <MediaPage projects={projects ?? []} initialProject={productionProject} />}
@@ -197,6 +200,9 @@ function App() {
       {page === 'API Usage' && <UsagePage />}
       {(page === 'Drive & Backups' || page === 'Subscriptions & APIs') && <Suspense fallback={<p>Loading local operations…</p>}>
         <OperationsPage key={page} view={page === 'Drive & Backups' ? 'drive' : 'providers'} projects={projects ?? []} />
+      </Suspense>}
+      {page === "Growth & Analytics" && <Suspense fallback={<p>Loading analytics…</p>}>
+        <GrowthPage open={go} onAdvisor={(draft) => { setGrowthDraft(draft); go('AI Assistant'); }} onProject={(project) => { remember(project); production("Script Editor", project.id); }} />
       </Suspense>}
       {page === 'System Health' && <SystemHealth />}
       {page === 'Thumbnail Studio' && <Suspense fallback={<p>Loading Thumbnail Studio…</p>}>

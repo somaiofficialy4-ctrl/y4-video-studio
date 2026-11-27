@@ -1,3 +1,4 @@
+import { growthChannels, type GrowthApi } from './growth-contracts.ts';
 import { operationChannels, type OperationsApi } from './operations-contracts.ts';
 import { phase9Channels, type Phase9Api } from './publishing-contracts.ts';
 import { exportChannels, type ExportApi } from './export-contracts.ts';
@@ -218,3 +219,11 @@ const operations: OperationsApi = {
   gemini: (input) => ipcRenderer.invoke(operationChannels.gemini, input),
 };
 contextBridge.exposeInMainWorld('studioOperations', operations);
+
+const growth: GrowthApi = {
+  run(action, input) {
+    if (!growthChannels.includes(action)) return Promise.reject(new Error('Unknown analytics action.'));
+    return ipcRenderer.invoke('growth:' + action, input);
+  },
+};
+contextBridge.exposeInMainWorld('studioGrowth', growth);

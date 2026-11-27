@@ -1,3 +1,4 @@
+import { migrateGrowth } from './growth/schema.ts';
 import { migrateOperations } from './operations/schema.ts';
 import { migratePublishing } from './publishing/schema.ts';
 import { migrateExport } from './export/schema.ts';
@@ -23,7 +24,7 @@ export class StudioDatabase {
     try {
       this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 19) {
+      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 20) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
       if (version === 0) {
@@ -78,6 +79,7 @@ export class StudioDatabase {
       if (version < 17) migrateVoiceTempo(this.db);
       if (version < 18) migratePublishing(this.db);
       if (version < 19) migrateOperations(this.db);
+      if (version < 20) migrateGrowth(this.db);
     } catch (error) {
       this.db.close();
       throw error;
