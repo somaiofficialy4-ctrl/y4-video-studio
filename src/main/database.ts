@@ -16,7 +16,7 @@ import { migrateFlow } from './flow/schema.ts';
 import { migrateMedia } from './media/schema.ts';
 import type { Brief, Project, Settings, Workflow } from '../contracts.ts';
 
-export const studioSchemaVersion = 21;
+export const studioSchemaVersion = 22;
 
 export class StudioDatabase {
   readonly db: DatabaseSync;
@@ -86,6 +86,20 @@ export class StudioDatabase {
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS project_workflows (project TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, state TEXT NOT NULL) STRICT;
         PRAGMA user_version = 21;
+        COMMIT;
+      `);
+      if (version < 22) this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS publishing_queue (
+          id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id),
+          version INTEGER NOT NULL, channel TEXT NOT NULL, master TEXT NOT NULL, title TEXT NOT NULL,
+          status TEXT NOT NULL, scheduledAt INTEGER, visibility TEXT NOT NULL, madeForKids INTEGER NOT NULL, synthetic INTEGER NOT NULL,
+          created INTEGER NOT NULL, updated INTEGER NOT NULL, detail TEXT NOT NULL,
+          uploaded INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0, result TEXT,
+          UNIQUE(project,channel,master)
+        ) STRICT;
+        CREATE INDEX IF NOT EXISTS publishing_due ON publishing_queue(status,scheduledAt);
+        PRAGMA user_version = 22;
         COMMIT;
       `);
     } catch (error) {

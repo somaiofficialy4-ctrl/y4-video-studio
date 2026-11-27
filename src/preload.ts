@@ -1,3 +1,4 @@
+import { queueChannels, type PublishingQueueApi } from './publishing-queue.ts';
 import { growthChannels, type GrowthApi } from './growth-contracts.ts';
 import { operationChannels, type OperationsApi } from './operations-contracts.ts';
 import { phase9Channels, type Phase9Api } from './publishing-contracts.ts';
@@ -229,3 +230,12 @@ const growth: GrowthApi = {
   },
 };
 contextBridge.exposeInMainWorld('studioGrowth', growth);
+
+const publishingQueue: PublishingQueueApi = {
+  state: (project) => ipcRenderer.invoke(queueChannels.state, project),
+  connect: (confirmed) => ipcRenderer.invoke(queueChannels.connect, confirmed),
+  disconnect: (confirmed) => ipcRenderer.invoke(queueChannels.disconnect, confirmed),
+  enqueue: (input) => ipcRenderer.invoke(queueChannels.enqueue, input),
+  change: (input) => ipcRenderer.invoke(queueChannels.change, input),
+};
+contextBridge.exposeInMainWorld('studioPublishing', publishingQueue);

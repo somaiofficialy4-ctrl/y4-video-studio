@@ -230,6 +230,8 @@ export async function restoreArchive(path: string, parent: string, signal: Abort
         throw new Error('The archived SQLite database failed its safety or integrity checks.');
       }
       if (version >= 19) restored.exec('DELETE FROM ops_settings; DELETE FROM ops_transfers;');
+      if (version >= 22) restored.exec(`UPDATE publishing_queue SET status='needs review',detail='Restored from backup. Review before resuming.'
+        WHERE status IN ('queued','scheduled','uploading');`);
       restored.exec("UPDATE ai_config SET confirmedFree=0; UPDATE export_jobs SET staging=NULL, status=CASE WHEN status IN ('queued','running') THEN 'cancelled' ELSE status END;");
       restored.prepare("UPDATE export_jobs SET folder=? WHERE status='complete'").run(join(output, 'delivery'));
       for (const row of restored.prepare('SELECT project,platform,folder FROM publication_drafts WHERE folder IS NOT NULL').all()) {

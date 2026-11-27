@@ -1,4 +1,7 @@
 import { verifyWorkspaceLayout } from './workspace-smoke.ts';
+import { PublishingQueue } from './publishing/queue.ts';
+import { registerPublishingQueue } from './publishing/queue-ipc.ts';
+import { YouTubeUpload } from './publishing/youtube-upload.ts';
 import { smokeNavigation } from './smoke-navigation.ts';
 import { AnalyticsThumbnails } from './growth/thumbnail-preview.ts';
 import type { UnifiedView } from '../unified-analytics.ts';
@@ -86,6 +89,7 @@ let media: MediaService | undefined;
 let design: DesignService | undefined;
 let exportsService: ExportService | undefined;
 let thumbnails: ThumbnailService | undefined;
+let publishingQueue: PublishingQueue | undefined;
 let publishing: PublishingService | undefined;
 let operations: Operations | undefined;
 let proofEngine: ProofEngine | undefined;
@@ -168,6 +172,10 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   registerGrowth(new GrowthService(db), youtube, owners, tiktok, unified, !smoke, handle,
     smokeDirectory ? (format) => join(smokeDirectory, 'growth.' + format) : undefined,
     smoke ? () => layoutFixture : undefined);
+  const uploader = new YouTubeUpload(new CredentialStore(join(dataPath, 'youtube-publishing.credential'),
+    safeStorage, 'YouTube publishing', (value) => value));
+  publishingQueue = new PublishingQueue(db, publishing, uploader, !smoke);
+  registerPublishingQueue(publishingQueue, uploader, !smoke, handle);
   registerPublishing(thumbnails, publishing, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
   const services = { voice, media, timeline, design, director };
   ai.setProductionSnapshot((project) => productionContext(db, services, project));
@@ -692,7 +700,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (exportShutdown) return;
   exportShutdown = true;
-  void Promise.allSettled([exportsService.close(), thumbnails?.close(), publishing?.close(), operations?.close()]).finally(() => {
+  void Promise.allSettled([exportsService.close(), thumbnails?.close(), publishing?.close(), publishingQueue?.close(), operations?.close()]).finally(() => {
     exportsService = undefined;
     app.quit();
   });

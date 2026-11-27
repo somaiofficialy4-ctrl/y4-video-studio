@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync } from 'node:fs';
 import { copyFile, link, mkdir, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ManualPlan } from '../../publishing-queue.ts';
 import { publicationHeadline } from '../../design/headline.ts';
 import { publicationChecklist, platforms, platformPresets, type Metadata, type Platform, type Publication, type PublishingState } from '../../publishing-contracts.ts';
 import { approvedVersion } from '../content/preview.ts';
@@ -164,6 +165,28 @@ export class PublishingService {
       }
       return { platform, row, metadata, master, thumbnail, key };
     });
+  }
+
+  plans(project?: string): ManualPlan[] {
+    const fields = `SELECT d.project,p.title AS projectTitle,d.platform,d.metadata,d.url FROM publication_drafts d
+      JOIN projects p ON p.id=d.project WHERE (d.url IS NOT NULL OR json_extract(d.metadata,'$.plannedAt') IS NOT NULL)`;
+    const tail = ` ORDER BY COALESCE(json_extract(d.metadata,'$.plannedAt'),p.updatedAt) DESC LIMIT 60`;
+    const rows = project ? this.studio.db.prepare(fields + ' AND d.project=?' + tail).all(project) :
+      this.studio.db.prepare(fields + tail).all();
+    return rows.map((row) => {
+      const { title, account, plannedAt } = JSON.parse(String(row.metadata)) as Metadata;
+      return { project: String(row.project), projectTitle: String(row.projectTitle), platform: row.platform as Platform,
+        title, account, plannedAt, url: typeof row.url === 'string' ? row.url : undefined };
+    });
+  }
+
+  uploadInput(project: string, version: number) {
+    const [entry] = this.selected(project, ['youtube']);
+    if (entry.row.version !== version) throw new Error('The approved YouTube draft changed.');
+    return {
+      master: entry.master.id, file: join(entry.master.folder, 'landscape.mp4'), thumbnail: entry.thumbnail.path,
+      title: entry.metadata.title, description: publicationCaption(entry.metadata, 'youtube'), keywords: entry.metadata.keywords,
+    };
   }
 
   async prepare(project: string, destinations: Platform[], output: string) {

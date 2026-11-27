@@ -1,3 +1,4 @@
+import { PublishingQueuePanel } from './publishing-queue.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
 import { platformPresets, platforms, publicationChecklist, type Metadata, type Platform, type PublishingState } from '../publishing-contracts.ts';
@@ -99,16 +100,19 @@ export function PublishingWorkspace({ project }: { project: string }) {
   const change = (fields: Partial<Metadata>) => { setMetadata({ ...metadata, ...fields }); setReview(false); };
   const caption = [destination === 'youtube' || destination === 'facebook' ? '' : metadata.title, metadata.description, tags.trim()]
     .filter(Boolean).join('\n\n');
-  return <section className="card panel form">
+  const youtube = state.publications.find(({ platform }) => platform === 'youtube')!;
+  return <div className="publishing-workbench"><section className="card panel form">
     <h2>Publishing Studio</h2>
     <p>Prepare packages for manual publication. Platforms may classify videos differently from the Y4 presets, including as Shorts or Reels. Check the destination before publishing.</p>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {busy && <p role="status">{busy} {busy.startsWith('Verifying') && <button className="secondary" onClick={() => void api.cancel(project)}>Cancel local processing</button>}</p>}
-    <label>Destination <select disabled={!!busy} value={destination} onChange={(event) => {
-      const platform = event.target.value as Platform;
-      setDestination(platform); load(state, platform); setError(''); setNotice('');
-    }}>{state.publications.map(({ platform, status }) => <option key={platform} value={platform}>{platformPresets[platform].label} · {status}</option>)}</select></label>
+    <div className="publishing-destinations" aria-label="Publishing destination">
+      {state.publications.map(({ platform, status }) => <button className="secondary" aria-pressed={platform === destination}
+        disabled={!!busy} key={platform} onClick={() => { setDestination(platform); load(state, platform); setError(''); setNotice(''); }}>
+        <strong>{platformPresets[platform].label}</strong><small>{platformPresets[platform].format} · {status}</small>
+      </button>)}
+    </div>
     <p role="status">{dirty ? 'Unsaved draft changes' : `${current.status} · ${preset.format}`}</p>
     <fieldset disabled={!!busy}>
       <details><summary>Optional Gemini metadata draft</summary>
@@ -180,5 +184,7 @@ export function PublishingWorkspace({ project }: { project: string }) {
     {!!state.history.length && <details><summary>Publication history</summary><ul>{state.history.map((item, i) => <li key={i}>
       {new Date(item.at).toLocaleString()} · {platformPresets[item.platform].label} · {item.action} · {item.detail}
     </li>)}</ul></details>}
-  </section>;
+  </section>
+    <PublishingQueuePanel project={project} entry={youtube} chosenMaster={state.masters.find(({ id }) => id === youtube.metadata.master)?.label ?? ''} />
+  </div>;
 }

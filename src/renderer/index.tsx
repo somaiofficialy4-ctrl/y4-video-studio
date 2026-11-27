@@ -1,4 +1,5 @@
 import { netAudience, type UnifiedView } from '../unified-analytics.ts';
+import { PublishingActivity, usePublishingQueue } from './publishing-queue.tsx';
 import { DirectorPage } from './director.tsx';
 import { ContentPage, type ContentResearch, type ContentStep } from './content.tsx';
 import { PreviewPage } from './preview.tsx';
@@ -50,6 +51,13 @@ const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
 const message = (error: unknown) => error instanceof Error
   ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
   : 'The operation failed. Try again.';
+
+function DashboardPublishing({ open }: { open: (project: string) => void }) {
+  const { state, error } = usePublishingQueue();
+  return <section className="card panel"><h2>Publishing activity</h2>
+    {state ? <PublishingActivity state={state} open={open} /> : <p className="muted">{error || 'Loading publishing activity…'}</p>}
+  </section>;
+}
 
 function DashboardConnections({ open }: { open: () => void }) {
   const [view, setView] = useState<UnifiedView>();
@@ -236,7 +244,7 @@ function App() {
         </div>
         <section className="card panel"><div className="panel-heading"><h2>Recent projects</h2>
           {!!projects?.length && <button className="secondary" onClick={() => go('Projects')}>View all</button>}</div><ProjectList recent /></section>
-        <div className="dashboard-activity">
+        <div className="dashboard-activity"><DashboardPublishing open={(id) => void open(id)} />
           <DashboardConnections open={() => go('Growth & Analytics')} /></div>
       </>}
       {page === 'Create Video' && <>
