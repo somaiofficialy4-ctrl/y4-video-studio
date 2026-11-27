@@ -1,3 +1,5 @@
+import UnifiedAnalyticsPanel from './unified-analytics.tsx';
+import TikTokAnalyticsPanel from './tiktok-analytics.tsx';
 import ProviderAnalytics from './provider-analytics.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
@@ -87,6 +89,7 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
   };
 
   return <div className="ai-stack">
+    <UnifiedAnalyticsPanel api={api} from={from} to={to} setFrom={setFrom} setTo={setTo} />
     {error && <p role="alert">{error}</p>}
     <section className="card panel">
       <h2>Growth &amp; Analytics</h2>
@@ -171,7 +174,12 @@ export default function GrowthPage({ open, onProject, onAdvisor }: {
         'Hashtags from saved topic and competitor evidence will appear here.'}</p>
       <button disabled={!series.length} onClick={() => onAdvisor(prompt())}>Review Gemini growth prompt</button>
     </section>
-    <ProviderAnalytics key={platform + from + to} api={api} from={from} to={to} platform={platform} />
+    {platform === 'TikTok' ? <>
+      <TikTokAnalyticsPanel api={api} />
+      <details><summary>Existing TikTok access-token connections</summary>
+        <ProviderAnalytics api={api} from={from} to={to} platform={platform} />
+      </details>
+    </> : <ProviderAnalytics key={platform + from + to} api={api} from={from} to={to} platform={platform} />}
     {account && <section className="card panel form">
       <h2>Record analytics</h2>
       <div className="actions">

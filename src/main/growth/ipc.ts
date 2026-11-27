@@ -1,13 +1,76 @@
+import { AnalyticsReadError } from './live-error.ts';
+import { metricInRange } from '../../unified-analytics.ts';
+import { saveAnalyticsReport } from './report.ts';
+import { livePlatforms, type UnifiedAnalytics } from './unified.ts';
+import { csvCell, day } from './ingest.ts';
+import type { TikTokAnalytics } from './tiktok/service.ts';
 import { promptForKey } from '../credentials.ts';
 import { ownerPlatform, type OwnerSocial } from './social.ts';
-import { BrowserWindow, dialog, shell } from 'electron';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { dialog, shell } from 'electron';
+import { readFile, stat } from 'node:fs/promises';
 import type { YouTubeAnalytics } from './youtube.ts';
 import type { GrowthService } from './service.ts';
 import { record } from '../validation.ts';
 
-export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics, owners: OwnerSocial, live: boolean, handle: (channel: string, action: (input: unknown) => unknown) => void,
+export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics, owners: OwnerSocial, tiktok: TikTokAnalytics, unified: UnifiedAnalytics, live: boolean, handle: (channel: string, action: (input: unknown) => unknown) => void,
   exportFixture?: (format: 'csv' | 'pdf') => string) {
+  handle('growth:unifiedView', () => unified.view());
+  handle('growth:unifiedOpen', async () => {
+    await unified.refresh('open');
+    return unified.view();
+  });
+  handle('growth:unifiedConfigure', (raw) => {
+    const input = record(raw);
+    if (typeof input.enabled !== 'boolean' || typeof input.automatic !== 'boolean' || typeof input.minutes !== 'number' ||
+        (input.enabled && input.confirmed !== true)) throw new Error('Confirm the analytics refresh and storage settings.');
+    return unified.configure({ enabled: input.enabled, automatic: input.automatic, minutes: input.minutes });
+  });
+  handle('growth:unifiedRefresh', async (raw) => {
+    const { platform, confirmed } = record(raw);
+    const selected = livePlatforms.find((value) => value === platform);
+    if (!live || confirmed !== true || (platform !== undefined && !selected)) throw new Error('Confirm an authorized analytics refresh.');
+    await unified.refresh('manual', selected);
+    return unified.view();
+  });
+  handle('growth:unifiedExport', async (raw) => {
+    const input = record(raw);
+    const start = day(input.from);
+    const end = day(input.to);
+    const format = input.format;
+    if (format !== 'csv' && format !== 'pdf') throw new Error('Choose CSV or PDF.');
+    if (start > end) throw new Error('Choose an ordered analytics date range.');
+    const account = unified.view().accounts.find((row) => row.platform === input.platform && row.id === input.id);
+    const snapshot = account?.snapshot;
+    if (!account || !snapshot) throw new Error('Refresh this account before exporting.');
+    const match = (day: string) => day.slice(0, 10) >= start && day.slice(0, 10) <= end;
+    const rows = [
+      ...snapshot.rows.filter((row) => metricInRange(row, start, end)).map((row) =>
+        [account.platform, account.label, row.from ? row.from + ' to ' + row.day : row.day, row.metric, row.value, row.basis, new Date(row.observed ?? snapshot.observed).toISOString()]),
+      ...account.audience.filter((row) => match(new Date(row.observed).toISOString())).map((row) =>
+        [account.platform, account.label, new Date(row.observed).toISOString().slice(0, 10),
+          account.platform === 'YouTube' ? 'subscribers' : 'followers', row.value, 'snapshot', new Date(row.observed).toISOString()]),
+    ];
+    if (!rows.length) throw new Error('No authorized observations in the selected range.');
+    const headers = ['Provider', 'Account', 'Date or period end', 'Metric', 'Value', 'Basis', 'Observed at'];
+    const csv = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+    return saveAnalyticsReport(format, account.platform + ' owner analytics', start + ' through ' + end,
+      headers, rows.map((row) => row.map((value) => value ?? 'Unavailable')), csv);
+  });
+  handle('growth:tiktokState', () => tiktok.state(live));
+  handle('growth:tiktokConnect', (raw) => {
+    if (!live || record(raw).confirmed !== true) throw new Error('Explicitly authorize TikTok sign-in.');
+    return tiktok.connect((url) => shell.openExternal(url).catch(() => { throw new Error('Could not open the system browser.'); }));
+  });
+  handle('growth:tiktokSync', (raw) => {
+    const input = record(raw);
+    if (!live || input.confirmed !== true) throw new Error('Explicitly authorize the TikTok account read.');
+    return tiktok.sync(input.id);
+  });
+  handle('growth:tiktokDisconnect', (raw) => {
+    const input = record(raw);
+    if (!live || input.confirmed !== true || typeof input.revoke !== 'boolean') throw new Error('Confirm the TikTok disconnection option.');
+    return tiktok.disconnect(input.id, input.revoke);
+  });
   let choosingToken = false;
   handle('growth:ownerState', (raw) => owners.state(ownerPlatform(record(raw).platform)));
   handle('growth:ownerConnect', async (raw) => {
@@ -18,18 +81,32 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
     choosingToken = true;
     try {
       const token = await promptForKey(platform);
-      return token ? await owners.connect(platform, token) : owners.state(platform);
+      if (!token) return owners.state(platform);
+      const result = await owners.connect(platform, token);
+      const added = result.channels.at(-1);
+      if (platform !== 'TikTok' && added) unified.reconnected(platform, added.id);
+      return result;
     } finally { choosingToken = false; }
   });
-  handle('growth:ownerDisconnect', (raw) => {
+  handle('growth:ownerDisconnect', async (raw) => {
     const input = record(raw);
     if (!live || input.confirmed !== true) throw new Error('Confirm removal of this local grant.');
-    return owners.disconnect(ownerPlatform(input.platform), input.id);
+    const platform = ownerPlatform(input.platform);
+    const result = await owners.disconnect(platform, input.id);
+    if (platform !== 'TikTok' && typeof input.id === 'string') unified.remove(platform, input.id);
+    return result;
   });
-  handle('growth:ownerSync', (raw) => {
+  handle('growth:ownerSync', async (raw) => {
     const input = record(raw);
     if (!live || input.confirmed !== true) throw new Error('Explicitly authorize the provider read.');
-    return owners.sync(ownerPlatform(input.platform), input.id);
+    const platform = ownerPlatform(input.platform);
+    try { return await owners.sync(platform, input.id); }
+    catch (error) {
+      if (platform !== 'TikTok' && typeof input.id === 'string' && error instanceof AnalyticsReadError && error.kind === 'authorization') {
+        unified.authorizationLost(platform, input.id);
+      }
+      throw error;
+    }
   });
   handle('growth:youtubeState', () => youtube.state());
   handle('growth:youtubeConnect', async (raw) => {
@@ -42,17 +119,26 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
     let config: unknown;
     try { config = JSON.parse(await readFile(path, 'utf8')); }
     catch { throw new Error('Could not read the Desktop OAuth JSON file.'); }
-    return youtube.connect(config, (url) => shell.openExternal(url));
+    const result = await youtube.connect(config, (url) => shell.openExternal(url));
+    const added = result.channels.at(-1);
+    if (added) unified.reconnected('YouTube', added.id);
+    return result;
   });
-  handle('growth:youtubeSync', (raw) => {
+  handle('growth:youtubeSync', async (raw) => {
     const input = record(raw);
     if (!live || input.confirmed !== true) throw new Error('Explicitly authorize fetching YouTube analytics.');
-    return youtube.sync(input.id, input.from, input.to);
+    try { return await youtube.sync(input.id, input.from, input.to); }
+    catch (error) {
+      if (typeof input.id === 'string' && error instanceof AnalyticsReadError && error.kind === 'authorization') unified.authorizationLost('YouTube', input.id);
+      throw error;
+    }
   });
   handle('growth:youtubeDisconnect', (raw) => {
     const input = record(raw);
     if (!live || input.confirmed !== true) throw new Error('Confirm removal of the local YouTube grant.');
-    return youtube.disconnect(input.id);
+    const result = youtube.disconnect(input.id);
+    if (typeof input.id === 'string') unified.remove('YouTube', input.id);
+    return result;
   });
   handle('growth:view', (input) => service.view(input));
   handle('growth:account', (input) => service.account(input));
@@ -67,23 +153,10 @@ export function registerGrowth(service: GrowthService, youtube: YouTubeAnalytics
     const format = record(input).format;
     if (format !== 'csv' && format !== 'pdf') throw new Error('Choose CSV or PDF.');
     const view = service.view(input);
-    if (format === 'pdf' && view.facts.length > 2000) throw new Error('Choose a shorter period for PDF export.');
-    const result = exportFixture ? { canceled: false, filePath: exportFixture(format) } : await dialog.showSaveDialog({ defaultPath: 'Y4-performance.' + format, filters: [{ name: format.toUpperCase(), extensions: [format] }] });
-    if (result.canceled || !result.filePath) return false;
-    if (format === 'csv') await writeFile(result.filePath, service.csv(input, view));
-    else {
-      const escape = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-      const rows = view.facts.map(({ day, post, metric, value, unit, basis, source, status }) =>
-        '<tr>' + [day, post || 'Account', metric, value ?? status, unit, basis, source].map((cell) => '<td>' + escape(String(cell)) + '</td>').join('') + '</tr>').join('');
-      const report = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
-      try {
-        const html = '<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">' +
-          '<style>body{font:12px sans-serif;color:#10283a}h1{color:#036b92}td,th{padding:6px;border-bottom:1px solid #ddd;text-align:left}thead{display:table-header-group}tr{break-inside:avoid}</style>' +
-          '<h1>Y4 performance report</h1><p>' + escape(String(record(input).from)) + ' through ' + escape(String(record(input).to)) + ' UTC</p><table><thead><tr><th>Date</th><th>Post</th><th>Metric</th><th>Value</th><th>Unit</th><th>Basis</th><th>Source</th></tr></thead><tbody>' + rows + '</tbody></table>';
-        await report.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-        await writeFile(result.filePath, await report.webContents.printToPDF({ pageSize: 'A4', landscape: true }));
-      } finally { report.destroy(); }
-    }
-    return true;
+    const rows = view.facts.map(({ day, post, metric, value, unit, basis, source, status }) =>
+      [day, post || 'Account', metric, value ?? status, unit, basis, source]);
+    const data = record(input);
+    return saveAnalyticsReport(format, 'Y4 performance report', String(data.from) + ' through ' + String(data.to) + ' UTC',
+      ['Date', 'Post', 'Metric', 'Value', 'Unit', 'Basis', 'Source'], rows, service.csv(input, view), exportFixture);
   });
 }

@@ -1,10 +1,12 @@
+import type { LiveAccount } from '../../unified-analytics.ts';
+import { AnalyticsReadError } from './live-error.ts';
 import { authorizeDesktop, boundedJson, desktopClient, googleError, googleFetch, type OAuthConfig } from '../operations/oauth.ts';
 import type { CredentialStore } from '../credentials.ts';
 import { day } from './ingest.ts';
 
 const scopes = 'https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly';
 type Channel = { id: string; label: string };
-type Grant = Channel & { refresh: string };
+type Grant = Channel & { refresh: string; refreshExpires?: number };
 
 export class YouTubeAnalytics {
   private busy = false;
@@ -23,20 +25,21 @@ export class YouTubeAnalytics {
     finally { this.busy = false; }
   }
 
-  state() {
-    if (!this.store.secure()) return { secure: false, channels: [] as Channel[], retryAt: this.retryAt };
-    return { secure: true, channels: this.saved().grants.map(({ id, label }) => ({ id, label })), retryAt: this.retryAt };
+  state(): { secure: boolean; channels: LiveAccount[]; retryAt: number } {
+    if (!this.store.secure()) return { secure: false, channels: [], retryAt: this.retryAt };
+    return { secure: true, channels: this.saved().grants.map(({ id, label, refreshExpires }) => ({ id, label, expires: refreshExpires })), retryAt: this.retryAt };
   }
 
   private async json(url: string, signal: AbortSignal, init: RequestInit) {
-    if (Date.now() < this.retryAt) throw new Error('YouTube requests are temporarily paused after throttling.');
+    if (Date.now() < this.retryAt) throw new AnalyticsReadError('YouTube requests are temporarily paused after throttling.', 'throttled', this.retryAt);
     const response = await googleFetch(this.fetcher, url, signal, init);
     if (!response.ok) {
       const error = await googleError(response);
       if (error.transient || response.status === 403 || response.status === 429) this.retryAt = Date.now() + Math.max(60_000, error.retryAfter);
-      if (response.status === 400 && url === 'https://oauth2.googleapis.com/token') throw new Error('YouTube authorization was rejected. Check the desktop client or reconnect.');
-      if (response.status === 401) throw new Error('YouTube authorization expired or was revoked. Reconnect the channel.');
-      throw new Error(`YouTube returned HTTP ${response.status}. Check account eligibility, API access and quota.`);
+      if (response.status === 400 && url === 'https://oauth2.googleapis.com/token') throw new AnalyticsReadError('YouTube authorization was rejected. Check the desktop client or reconnect.', 'authorization');
+      if (response.status === 401) throw new AnalyticsReadError('YouTube authorization expired or was revoked. Reconnect the channel.', 'authorization');
+      throw new AnalyticsReadError(`YouTube returned HTTP ${response.status}. Check account eligibility, API access and quota.`,
+        error.transient || this.retryAt > Date.now() ? 'throttled' : 'unavailable', this.retryAt || undefined);
     }
     return boundedJson(response);
   }
@@ -46,7 +49,10 @@ export class YouTubeAnalytics {
       method: 'POST', body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, ...input }),
     });
     if (typeof result.access_token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(result.access_token)) throw new Error('YouTube returned an invalid token response.');
-    return { access: result.access_token, refresh: typeof result.refresh_token === 'string' && /^[\x21-\x7e]{1,4096}$/.test(result.refresh_token) ? result.refresh_token : undefined };
+    const expiry = result.refresh_token_expires_in;
+    const refreshExpires = typeof expiry === 'number' && Number.isSafeInteger(expiry) && expiry > 0 && expiry <= 3650 * 86_400
+      ? Date.now() + expiry * 1000 : undefined;
+    return { access: result.access_token, refreshExpires, refresh: typeof result.refresh_token === 'string' && /^[\x21-\x7e]{1,4096}$/.test(result.refresh_token) ? result.refresh_token : undefined };
   }
 
   private async channel(access: string, signal: AbortSignal) {
@@ -74,7 +80,7 @@ export class YouTubeAnalytics {
       const channel = await this.channel(token.access, signal);
       const refresh = token.refresh ?? existing.grants.find(({ id }) => id === channel.id)?.refresh;
       if (!refresh) throw new Error('The consent flow did not grant offline access.');
-      const grants = [...existing.grants.filter(({ id }) => id !== channel.id), { id: channel.id, label: channel.label, refresh }];
+      const grants = [...existing.grants.filter(({ id }) => id !== channel.id), { id: channel.id, label: channel.label, refresh, refreshExpires: token.refreshExpires }];
       if (grants.length > 8) throw new Error('Disconnect a channel before adding another.');
       signal.throwIfAborted();
       this.store.replace(JSON.stringify({ client: selected, grants }));
@@ -92,7 +98,7 @@ export class YouTubeAnalytics {
     return this.state();
   }
 
-  sync(id: unknown, start: unknown, end: unknown) {
+  sync(id: unknown, start: unknown, end: unknown, includeTop = false) {
     return this.exclusive(async (signal) => {
       const from = day(start);
       const to = day(end);
@@ -101,8 +107,9 @@ export class YouTubeAnalytics {
       const grant = saved.grants.find((item) => item.id === id);
       if (!saved.client || !grant) throw new Error('Choose an authorized YouTube channel.');
       const token = await this.token(saved.client, { grant_type: 'refresh_token', refresh_token: grant.refresh }, signal);
-      if (token.refresh) {
-        grant.refresh = token.refresh;
+      if (token.refresh || token.refreshExpires) {
+        if (token.refresh) grant.refresh = token.refresh;
+        grant.refreshExpires = token.refreshExpires ?? (token.refresh ? undefined : grant.refreshExpires);
         this.store.replace(JSON.stringify(saved));
       }
       const channel = await this.channel(token.access, signal);
@@ -115,7 +122,25 @@ export class YouTubeAnalytics {
       const rows = Array.isArray(result.rows) ? result.rows.filter((row: unknown) => Array.isArray(row) && row.length === columns.length &&
         typeof row[0] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row[0]) && row[0] >= from && row[0] <= to &&
         row.slice(1).every((value) => typeof value === 'number' && Number.isFinite(value))) : [];
-      return { channel, columns: columns as string[], rows: rows.slice(0, 100) as (string | number)[][], observed: new Date().toISOString() };
+      const top: { id: string; views: number }[] = [];
+      if (includeTop) {
+        try {
+          const topParams = new URLSearchParams(params);
+          for (const [key, value] of Object.entries({ dimensions: 'video', metrics: 'views', sort: '-views', maxResults: '10' })) {
+            topParams.set(key, value);
+          }
+          const ranked = await this.json('https://youtubeanalytics.googleapis.com/v2/reports?' + topParams, signal,
+            { headers: { Authorization: 'Bearer ' + token.access } });
+          const headers = Array.isArray(ranked.columnHeaders) ? ranked.columnHeaders.map((entry) => entry?.name).join(',') : '';
+          if (headers === 'video,views' && Array.isArray(ranked.rows)) for (const row of ranked.rows.slice(0, 10)) {
+            if (Array.isArray(row) && typeof row[0] === 'string' && /^[\w-]{11}$/.test(row[0]) &&
+                Number.isSafeInteger(row[1]) && row[1] >= 0) top.push({ id: row[0], views: row[1] });
+          }
+        } catch (error) {
+          if (error instanceof AnalyticsReadError && error.kind === 'authorization') throw error;
+        }
+      }
+      return { channel, columns: columns as string[], rows: rows.slice(0, 100) as (string | number)[][], top, observed: new Date().toISOString() };
     });
   }
 }

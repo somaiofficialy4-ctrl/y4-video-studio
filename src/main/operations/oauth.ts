@@ -74,9 +74,12 @@ export async function authorizeDesktop(config: OAuthConfig, openBrowser: (url: s
   }
 }
 
-export async function boundedJson(response: Response, size = 512 * 1024): Promise<Record<string, unknown>> {
+export async function boundedJson(response: Response, size = 512 * 1024, allowEmpty = false): Promise<Record<string, unknown>> {
   const reader = response.body?.getReader();
-  if (!reader) throw new Error('Google returned an empty response.');
+  if (!reader) {
+    if (allowEmpty) return {};
+    throw new Error('Google returned an empty response.');
+  }
   const pieces: Buffer[] = [];
   let total = 0;
   try {
@@ -89,6 +92,7 @@ export async function boundedJson(response: Response, size = 512 * 1024): Promis
       if (total > size) throw new Error('Google returned an oversized response.');
       pieces.push(Buffer.from(value));
     }
+    if (!total && allowEmpty) return {};
     return JSON.parse(Buffer.concat(pieces).toString()) as Record<string, unknown>;
   } catch (error) {
     if (error instanceof SyntaxError) throw new Error('Google returned an unreadable response. Try again later.');

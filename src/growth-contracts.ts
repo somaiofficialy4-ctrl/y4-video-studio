@@ -9,7 +9,7 @@ export type GrowthNote = { id: string; kind: typeof growthKinds[number]; title: 
 export type GrowthTarget = { metric: 'followers' | 'views'; day: string; target: number; actual: number | null; observedDay: string | null };
 export type PostingTest = { native: string; cohort: string; published: string; views: number; evidence: string };
 export type GrowthView = { accounts: GrowthAccount[]; targets: GrowthTarget[]; postingTests: PostingTest[]; facts: GrowthFact[]; notes: GrowthNote[]; originals: number; posts: { platform: string; count: number }[]; publications: { platform: string; day: string; title: string; url: string }[]; batches: { id: string; recorded: string; count: number }[] };
-export const growthChannels = ['view', 'account', 'preview', 'import', 'manual', 'rollback', 'note', 'target', 'postingTest', 'export', 'youtubeState', 'youtubeConnect', 'youtubeSync', 'youtubeDisconnect', 'ownerState', 'ownerConnect', 'ownerSync', 'ownerDisconnect'] as const;
+export const growthChannels = ['unifiedView', 'unifiedOpen', 'unifiedConfigure', 'unifiedRefresh', 'unifiedExport', 'view', 'account', 'preview', 'import', 'manual', 'rollback', 'note', 'target', 'postingTest', 'export', 'youtubeState', 'youtubeConnect', 'youtubeSync', 'youtubeDisconnect', 'ownerState', 'ownerConnect', 'ownerSync', 'ownerDisconnect', 'tiktokState', 'tiktokConnect', 'tiktokSync', 'tiktokDisconnect'] as const;
 export type GrowthAction = typeof growthChannels[number];
 export interface GrowthApi {
   run(action: GrowthAction, input: unknown): Promise<unknown>;

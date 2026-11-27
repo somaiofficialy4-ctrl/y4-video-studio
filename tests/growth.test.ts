@@ -91,11 +91,16 @@ test('YouTube uses least-privilege desktop grants, checks account identity, and 
   let calls = 0;
   const connector = new YouTubeAnalytics(store, async (url, options) => {
     calls++;
-    const path = new URL(String(url)).pathname;
-    if (path === '/token') return Response.json({ access_token: 'token-fixture', refresh_token: 'refresh-fixture' });
+    const target = new URL(String(url));
+    const path = target.pathname;
+    if (path === '/token') return Response.json({ access_token: 'token-fixture', refresh_token: 'refresh-fixture', refresh_token_expires_in: 90 });
     assert.equal(new Headers(options?.headers).get('authorization'), 'Bearer token-fixture');
     if (path.endsWith('/channels')) return Response.json({ items: [{ id: different ? 'UC' + 'y'.repeat(22) : account, snippet: { title: 'Fixture' } }] });
     if (throttled) return Response.json({}, { status: 429, headers: { 'Retry-After': '120' } });
+    if (target.searchParams.get('dimensions') === 'video') {
+      assert.equal(target.searchParams.get('sort'), '-views');
+      return Response.json({ columnHeaders: [{ name: 'video' }, { name: 'views' }], rows: [['AbcdEfGH123', 17]] });
+    }
     const columns = ['day', 'views', 'estimatedMinutesWatched', 'likes', 'comments', 'shares', 'subscribersGained', 'subscribersLost'];
     return Response.json({ columnHeaders: columns.map((name) => ({ name })), rows: [['2026-11-01', 1, 2, 3, 4, 5, 6, 7]] });
   }, async (_config, _browser, _signal, scope) => {
@@ -106,6 +111,8 @@ test('YouTube uses least-privilege desktop grants, checks account identity, and 
   const connected = await connector.connect(config, async () => {});
   assert.equal(JSON.stringify(connected).includes('refresh-fixture'), false);
   assert.equal((await connector.sync(account, window.from, window.to)).rows.length, 1);
+  assert.ok((connected.channels[0].expires ?? 0) > Date.now());
+  assert.deepEqual((await connector.sync(account, window.from, window.to, true)).top, [{ id: 'AbcdEfGH123', views: 17 }]);
   different = true;
   await assert.rejects(connector.sync(account, window.from, window.to), /different YouTube channel/);
   different = false;
@@ -137,12 +144,22 @@ test('official TikTok and Meta reads use isolated owner tokens, omit secrets, an
     assert.equal(target.hostname, 'graph.facebook.com');
     if (token === 'Bearer facebook-fixture') {
       if (target.pathname.endsWith('/me')) return Response.json({ id: '123', name: 'Page' });
+      if (target.pathname.endsWith('/published_posts')) {
+        assert.match(target.searchParams.get('fields') ?? '', /reactions/);
+        return Response.json({ data: [{ id: '123_12', created_time: '2026-11-02T08:00:00Z',
+          reactions: { summary: { total_count: 0 } }, comments: { summary: { total_count: 2 } } }] });
+      }
       assert.equal(target.pathname, '/v26.0/123/insights');
-      return Response.json({ data: [{ name: 'page_total_actions', values: [{ end_time: '2026-11-02T08:00:00+0000', value: 3 }] }] });
+      return Response.json({ data: [{ name: target.searchParams.get('metric'), values: [{ end_time: '2026-11-02T08:00:00+0000', value: 3 }] }] });
     }
     assert.equal(token, 'Bearer instagram-fixture');
     if (target.pathname.endsWith('/me')) return Response.json({ instagram_business_account: { id: '456', username: 'Professional' } });
+    if (target.pathname.endsWith('/media')) return Response.json({ data: [{ id: '999', like_count: 1, comments_count: 0 }] });
     assert.equal(target.pathname, '/v26.0/456/insights');
+    if (target.searchParams.get('metric_type') === 'total_value') {
+      assert.match(target.searchParams.get('metric') ?? '', /total_interactions/);
+      return Response.json({ data: [{ name: 'total_interactions', total_value: { value: 4 } }, { name: 'reach', total_value: { value: 0 } }] });
+    }
     return Response.json({ data: [{ name: 'reach', values: [{ end_time: '2026-11-02T08:00:00+0000', value: 8 }] }] });
   });
   assert.doesNotMatch(JSON.stringify(await client.connect('TikTok', 'tiktok-fixture')), /tiktok-fixture/);
@@ -154,6 +171,14 @@ test('official TikTok and Meta reads use isolated owner tokens, omit secrets, an
   assert.deepEqual(tiktok.observations.map(({ value }) => value), [4, null, null, null]);
   assert.equal((await client.sync('Facebook', '123')).observations[0].value, 3);
   assert.equal((await client.sync('Instagram', '456')).observations[0].value, 8);
+  const facebook = await client.sync('Facebook', '123', true);
+  assert.deepEqual(facebook.observations.map(({ metric }) => metric), ['page_total_actions', 'page_media_view', 'page_total_media_view_unique']);
+  assert.equal(facebook.posts[0].reactions, 0);
+  assert.equal(facebook.posts[0].shares, null);
+  const instagram = await client.sync('Instagram', '456', true);
+  assert.equal(instagram.observations[2].value, 0);
+  assert.ok(instagram.observations[2].periodStart);
+  assert.equal(instagram.posts[0].comments, 0);
   assert.equal((await client.disconnect('TikTok', 'owner')).channels.length, 0);
   assert.equal(client.state('Facebook').channels.length, 1);
 });
