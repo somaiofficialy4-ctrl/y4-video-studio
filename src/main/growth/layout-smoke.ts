@@ -34,7 +34,7 @@ export async function verifyAnalyticsLayout(window: BrowserWindow, directory: st
   mkdirSync(directory, { recursive: true });
   await window.webContents.executeJavaScript(`
     (async () => {
-      [...document.querySelectorAll('.sidebar button')].find((button) => button.textContent.trim() === 'Growth & Analytics').click();
+      document.querySelector('#studio-nav button[aria-label="Growth & Analytics"]').click();
       const wait = (condition) => new Promise((resolve, reject) => {
         const deadline = Date.now() + 6000;
         const check = () => condition() ? resolve() : Date.now() > deadline ? reject(new Error('Layout fixture did not render')) : setTimeout(check, 40);

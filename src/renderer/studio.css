@@ -229,7 +229,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 }
 .growth-shell .sidebar { background: var(--ga-sidebar); }
 .growth-shell .workspace { min-width: 0; max-width: none; width: 100%; padding: 24px clamp(14px, 2.2vw, 34px) 36px; }
-.growth-shell .workspace > .ai-stack { display: grid; gap: 14px; min-width: 0; }
+.growth-shell .tool-body > .ai-stack { display: grid; gap: 14px; min-width: 0; }
 .ga-dashboard { display: grid; gap: 14px; min-width: 0; color: var(--ga-text); font-size: 13px; }
 .ga-dashboard *, .ga-advanced-stack > * { min-width: 0; }
 .ga-dashboard h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -.045em; }
@@ -356,3 +356,53 @@ dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 610px) { .ga-thumbnail { display: none; } }
 
 .ga-refresh-note { color: var(--ga-muted); font-size: 11px; line-height: 1.4; }
+
+/* Shared production workspace */
+:root { background: #0B1120; color: #F8FAFC; --muted: #94A3B8; --line: #29384D; --panel: #172337; }
+.sidebar { background: #111C2E; }
+.workspace { min-width: 0; max-width: none; padding: 24px clamp(16px, 3vw, 44px) 42px; }
+#studio-nav button { display: flex; align-items: center; gap: 10px; min-height: 39px; margin-bottom: 4px; }
+#studio-nav button span { width: 16px; text-align: center; flex-shrink: 0; }
+#studio-nav .studio-create { background: var(--sky); color: #071421; font-weight: 750; margin-bottom: 15px; }
+.hero .actions, .create-setup .actions { margin-top: 16px; }
+.create-setup { margin-bottom: 16px; }
+.create-setup > label { display: block; max-width: 22rem; margin-top: 16px; }
+.project-workflow, .tool-directory { display: grid; min-width: 0; gap: 14px; }
+.project-workflow h2 { overflow-wrap: anywhere; }
+.project-workflow .panel-heading { margin: 0; }
+.project-workflow progress { width: 100%; height: 7px; accent-color: var(--sky); }
+.production-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: 6px; }
+.production-steps button { min-height: 40px; border-color: var(--line); padding: 6px 8px; }
+.production-steps button[aria-current] { border-color: var(--sky); }
+.workflow-actions { align-items: end; }
+.workflow-mode { width: auto; }
+.workflow-mode select { padding: 6px 8px; }
+.workspace-project-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.workspace-preview-body { max-width: 700px; margin: auto; }
+.tool-directory { margin-top: 14px; }
+.tool-directory h3 { margin-bottom: 6px; }
+@media (max-width: 760px) {
+  #studio-nav .studio-create { margin-bottom: 4px; }
+  .project-workflow .panel-heading { flex-wrap: wrap; }
+}
+.projects-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+.projects-grid li { border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.project-list .project-row-actions button { width: auto; padding: 6px 10px; border: 1px solid var(--line); }
+.project-filters { margin: 12px 0; }
+@media (max-width: 760px) { .sidebar:not(.expanded) #studio-nav { display: none; } }
+.activity-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.activity-list li { border-top: 1px solid var(--line); padding: 9px 0; overflow-wrap: anywhere; }
+.dashboard-activity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; margin-top: 12px; }
+
+.tool-body { min-width: 0; }
+.project-tools { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 28%); gap: 16px; align-items: start; }
+.project-preview { position: sticky; top: 16px; display: grid; justify-items: start; gap: 10px; min-width: 0; }
+.project-preview .workspace-preview-body { width: 100%; }
+.project-tools .form { max-width: none; }
+.project-tools .tool-body > .ai-panel:first-child { margin-top: 0; }
+@media (min-width: 1280px) { .production-steps { grid-template-columns: repeat(9, minmax(0, 1fr)); } }
+@media (max-width: 1250px) {
+  .project-tools { grid-template-columns: minmax(0, 1fr); }
+  .project-preview { position: static; }
+}
+.activity-list small { display: block; color: var(--muted); }

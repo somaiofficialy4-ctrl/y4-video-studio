@@ -14,7 +14,9 @@ import { migrateDesignGallery } from './design/gallery.ts';
 import { migrateDesign } from './design/schema.ts';
 import { migrateFlow } from './flow/schema.ts';
 import { migrateMedia } from './media/schema.ts';
-import type { Brief, Project, Settings } from '../contracts.ts';
+import type { Brief, Project, Settings, Workflow } from '../contracts.ts';
+
+export const studioSchemaVersion = 21;
 
 export class StudioDatabase {
   readonly db: DatabaseSync;
@@ -24,7 +26,7 @@ export class StudioDatabase {
     try {
       this.db.exec('PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       const version = this.db.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > 20) {
+      if (typeof version !== 'number' || !Number.isInteger(version) || version < 0 || version > studioSchemaVersion) {
         throw new Error('This database requires a different Y4 Video Studio version.');
       }
       if (version === 0) {
@@ -80,6 +82,12 @@ export class StudioDatabase {
       if (version < 18) migratePublishing(this.db);
       if (version < 19) migrateOperations(this.db);
       if (version < 20) migrateGrowth(this.db);
+      if (version < 21) this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS project_workflows (project TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, state TEXT NOT NULL) STRICT;
+        PRAGMA user_version = 21;
+        COMMIT;
+      `);
     } catch (error) {
       this.db.close();
       throw error;
@@ -112,6 +120,18 @@ export class StudioDatabase {
     `).get(input.title, input.category, input.notes, new Date().toISOString(), input.id, input.revision);
     if (!row) throw new Error('This project changed. Reopen it before saving.');
     return row as unknown as Project;
+  }
+
+  workflows(): Record<string, Workflow> {
+    const rows = this.db.prepare('SELECT project,state FROM project_workflows').all();
+    return Object.fromEntries(rows.map(({ project, state }) => [project, JSON.parse(String(state)) as Workflow]));
+  }
+
+  saveWorkflow(id: string, state: Workflow): Workflow {
+    this.open(id);
+    this.db.prepare(`INSERT INTO project_workflows VALUES (?,?) ON CONFLICT(project) DO UPDATE SET state=excluded.state`)
+      .run(id, JSON.stringify(state));
+    return state;
   }
 
   getSettings(): Settings {

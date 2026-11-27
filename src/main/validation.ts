@@ -1,5 +1,5 @@
 import { categories, modes } from '../contracts.ts';
-import type { Brief, Settings } from '../contracts.ts';
+import type { Brief, Settings, Workflow } from '../contracts.ts';
 
 export function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -33,6 +33,25 @@ export function projectUpdate(value: unknown) {
     throw new Error('Invalid project revision.');
   }
   return { ...brief(input), id: projectId(input.id), revision: input.revision };
+}
+
+export function workflowSource(value: unknown) {
+  if (value === undefined || value === '') return undefined;
+  if (typeof value !== 'string' || value.length > 2048) throw new Error('Enter a valid public HTTPS source URL.');
+  let url: URL;
+  try { url = new URL(value); }
+  catch { throw new Error('Enter a valid public HTTPS source URL.'); }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Enter a valid public HTTPS source URL without credentials.');
+  return url.href;
+}
+
+export function workflow(value: unknown): Workflow {
+  const { stage, mode, paused, format, archived, sourceUrl } = record(value);
+  if (typeof stage !== 'number' || !Number.isInteger(stage) || stage < 0 || stage > 8 ||
+      (mode !== 'Automatic' && mode !== 'Manual') || (format !== 'landscape' && format !== 'portrait') ||
+      typeof paused !== 'boolean' || typeof archived !== 'boolean') throw new Error('Invalid workspace settings.');
+  const source = workflowSource(sourceUrl);
+  return { stage, mode, paused, format, archived, ...(source ? { sourceUrl: source } : {}) };
 }
 
 export function settings(value: unknown): Settings {

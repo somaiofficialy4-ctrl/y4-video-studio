@@ -30,7 +30,19 @@ export interface Health {
   dependencies: { name: string; version: string | null; requiredLater: boolean }[];
 }
 
+export interface Workflow {
+  stage: number;
+  mode: 'Automatic' | 'Manual';
+  paused: boolean;
+  format: 'landscape' | 'portrait';
+  archived: boolean;
+  sourceUrl?: string;
+}
+export const newWorkflow: Workflow = { stage: 0, mode: 'Manual', paused: false, format: 'landscape', archived: false };
+
 export interface StudioApi {
+  workflows(): Promise<Record<string, Workflow>>;
+  saveWorkflow(id: string, state: Workflow): Promise<Workflow>;
   list(): Promise<Project[]>;
   open(id: string): Promise<Project>;
   create(brief: Brief): Promise<Project>;
@@ -41,6 +53,7 @@ export interface StudioApi {
 }
 
 export const channels = {
+  workflows: 'projects:workflows', saveWorkflow: 'projects:workflow-save',
   list: 'projects:list', open: 'projects:open', create: 'projects:create', save: 'projects:save',
   getSettings: 'settings:get', saveSettings: 'settings:save', health: 'system:health',
 } as const;

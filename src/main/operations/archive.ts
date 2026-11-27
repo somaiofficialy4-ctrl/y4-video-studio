@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { backup, DatabaseSync } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
-import type { StudioDatabase } from '../database.ts';
+import { studioSchemaVersion, type StudioDatabase } from '../database.ts';
 
 export const workspaceRoots = ['brand', 'voiceovers', 'media', 'typography-fonts', 'thumbnails'];
 export const archiveLimit = 60 * 1024 ** 3;
@@ -223,7 +223,7 @@ export async function restoreArchive(path: string, parent: string, signal: Abort
     try {
       restored.exec('PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;');
       const version = restored.prepare('PRAGMA user_version').get()?.user_version;
-      if (typeof version !== 'number' || version < 18 || version > 20 ||
+      if (typeof version !== 'number' || version < 18 || version > studioSchemaVersion ||
           restored.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
           restored.prepare('PRAGMA foreign_key_check').get() ||
           restored.prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') OR sql LIKE 'CREATE VIRTUAL TABLE%'").get()) {

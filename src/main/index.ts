@@ -1,3 +1,5 @@
+import { verifyWorkspaceLayout } from './workspace-smoke.ts';
+import { smokeNavigation } from './smoke-navigation.ts';
 import { AnalyticsThumbnails } from './growth/thumbnail-preview.ts';
 import type { UnifiedView } from '../unified-analytics.ts';
 import { liveAdapters, UnifiedAnalytics } from './growth/unified.ts';
@@ -220,6 +222,11 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
       '<description>Example publisher excerpt for testing local research.</description>' +
       '<pubDate>' + new Date().toUTCString() + '</pubDate></item></channel></rss>',
   }) } : undefined, voice, media);
+  handle(channels.workflows, () => db.workflows());
+  handle(channels.saveWorkflow, (input) => {
+    const { id, state } = validate.record(input);
+    return db.saveWorkflow(validate.projectId(id), validate.workflow(state));
+  });
   handle(channels.list, () => db.list());
   handle(channels.open, (id) => db.open(validate.projectId(id)));
   handle(channels.create, (input) => db.create(validate.brief(input)));
@@ -264,7 +271,7 @@ async function launch(): Promise<void> {
   desktopSession.on('will-download', (event) => event.preventDefault());
   window = new BrowserWindow({
     width: 1280, height: 840, minWidth: 580, minHeight: 520,
-    show: false, autoHideMenuBar: true, backgroundColor: '#0d111a',
+    show: false, autoHideMenuBar: true, backgroundColor: '#0B1120',
     webPreferences: {
       session: desktopSession, preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true, sandbox: true, nodeIntegration: false,
@@ -292,38 +299,62 @@ async function launch(): Promise<void> {
           throw new Error(label + ' did not appear');
         }
         function button(label) {
-          return [...document.querySelectorAll('button')].find(button => button.textContent === label);
+          return [...document.querySelectorAll('button')].find(button => button.textContent === label || button.getAttribute('aria-label') === label);
         }
+        ${smokeNavigation}
         function edit(element, value) {
           Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value').set.call(element, value);
           element.dispatchEvent(new Event('input', { bubbles: true }));
         }
         await waitFor(() => document.querySelector('h1')?.textContent === 'Dashboard');
-        (await waitFor(() => button('Create Video'))).click();
-        const title = await waitFor(() => document.querySelector('input'));
+        (await waitFor(() => button('Create Content'))).click();
+        const title = await waitFor(() => document.querySelector('.form input'));
         edit(title, 'Desktop smoke test');
         button('Create project').click();
         await waitFor(() => button('Save project'));
-        edit(document.querySelector('textarea'), 'Verified');
+        edit(await waitFor(() => document.querySelector('.form textarea')), 'Verified');
         button('Save project').click();
-        await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Project saved locally.');
-        button('← All projects').click();
+        await waitFor(() => [...document.querySelectorAll('[role=status]')].some(node => node.textContent === 'Project saved locally.'));
+        button('Next').click();
+        await waitFor(() => button('Save draft'), 'Embedded script stage');
+        if (document.querySelector('h1')?.textContent !== 'Create Content') throw new Error('Script stage left the unified workspace');
+        button('My Projects').click();
         (await waitFor(() => document.querySelector('.project-list button'))).click();
+        await waitFor(() => document.querySelector('[aria-current="step"]')?.textContent === 'Script & Storyboard');
+        button('Back').click();
         await waitFor(() => document.querySelector('textarea')?.value === 'Verified');
+        const productionId = (await window.studio.list())[0].id;
+        for (const stage of document.querySelectorAll('.production-steps button')) {
+          stage.click();
+          await waitFor(() => stage.getAttribute('aria-current') === 'step', stage.textContent);
+          if (document.querySelector('.project-workflow h2')?.textContent !== 'Desktop smoke test') throw new Error('Project changed between stages');
+        }
+        edit(document.querySelector('.workflow-mode select'), 'Automatic');
+        document.querySelector('.workflow-mode select').dispatchEvent(new Event('change', { bubbles: true }));
+        (await waitFor(() => button('Run available local steps'), 'Automatic mode')).click();
+        await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'AI Director', 'Embedded Director');
+        if (!(await window.studioDirector.state(productionId))?.steps.length) throw new Error('Automatic mode did not create a real Director plan');
+        button('Pause workspace').click();
+        await waitFor(() => button('Resume workspace'));
+        button('My Projects').click();
+        (await waitFor(() => document.querySelector('.project-list button'))).click();
+        await waitFor(() => button('Resume workspace'), 'Persisted pause');
+        document.querySelector('.production-steps button').click();
+        await waitFor(() => document.querySelector('textarea')?.value === 'Verified', 'Saved brief');
         const settings = await window.studio.getSettings();
         const health = await window.studio.health();
         if ((await window.studio.list()).length !== 1 ||
             settings.mode !== 'Approval' || !health.logicalCpus) throw new Error('IPC verification failed');
-        button('AI Assistant').click();
+        await tool('AI Assistant');
         await waitFor(() => button('New conversation'));
         button('New conversation').click();
         await waitFor(() => document.querySelector('.composer textarea'));
         if (!button('Send').disabled) throw new Error('Empty conversation send enabled');
-        button('AI Memory').click();
+        await tool('AI Memory');
         await waitFor(() => button('Approve'));
         button('Approve').click();
         await waitFor(() => document.querySelector('[role=status]')?.textContent === 'Approved memory saved.');
-        button('API Usage').click();
+        await tool('API Usage');
         await waitFor(() => document.body.textContent.includes('No requests recorded.'));
         button('Settings').click();
         await waitFor(() => button('Test Connection'));
@@ -340,20 +371,18 @@ async function launch(): Promise<void> {
             !button('Save Pixabay Key') || !button('Save Pexels Key')) {
           throw new Error('Media provider settings did not show the expected defaults.');
         }
-        button('Trending Topics').click();
+        await tool('Trending Topics');
         await waitFor(() => document.body.textContent.includes('AI desktop feed fixture'));
         button('Create project').click();
-        await waitFor(() => button('Research project'));
-        button('Research project').click();
         await waitFor(() => document.body.textContent.includes('Source links and excerpts from the selected news topic'));
-        button('AI Assistant').click();
+        await tool('AI Assistant');
         const composer = await waitFor(() => document.querySelector('.composer textarea'), 'Saved research composer');
         edit(composer, 'Show saved research AI desktop feed fixture');
         (await waitFor(() => button('Send')?.disabled === false && button('Send'), 'Enabled research send button')).click();
         await waitFor(() => document.querySelector('.assistant-action details summary')?.textContent?.includes('AI desktop feed fixture'),
           'Saved research result');
         if (!document.body.textContent.includes('1 cited source')) throw new Error('Saved research citations were not rendered');
-        button('Script Editor').click();
+        await tool('Script Editor');
         await waitFor(() => button('Save draft'));
         const narrative = [...document.querySelectorAll('.script-section textarea')];
         edit(narrative[0], 'Ma ogtahay waxa telefoonka ku cusub?');
@@ -379,6 +408,7 @@ async function launch(): Promise<void> {
       })()
     `);
     console.log(result);
+    if (process.env.Y4_ANALYTICS_PREVIEWS) await verifyWorkspaceLayout(window, process.env.Y4_ANALYTICS_PREVIEWS);
     const fixtureProject = database.list().find(({ title }) => title === 'AI desktop feed fixture');
     if (!fixtureProject || !media || !smokeDirectory) throw new Error('Media smoke project was not created.');
     const clip = process.env.Y4_MEDIA_SMOKE_CLIP ?? join(smokeDirectory, 'video-fixture.mp4');
@@ -398,7 +428,8 @@ async function launch(): Promise<void> {
           throw new Error(label + ' did not become ready');
         }
         const button = (title) => [...document.querySelectorAll('button')].find(node => node.textContent === title);
-        button('Media Library').click();
+        ${smokeNavigation}
+        await tool('Media Library');
         (await waitFor(() => button('Plan scenes') && !button('Plan scenes').disabled && button('Plan scenes'))).click();
         await waitFor(() => document.body.textContent.includes('Missing approved moving footage'));
         const select = await waitFor(() => [...document.querySelectorAll('select')].find(node => [...node.options].some(option => option.value === '${sample.id}')));
@@ -421,7 +452,7 @@ async function launch(): Promise<void> {
         const row = await waitFor(() => [...document.querySelectorAll('article')].find(node =>
           node.textContent.includes('Qodobkani') && node.querySelector('.scene-clips')), 'Automatic scene assignment');
         if (!row.textContent.includes('Tijaabada muuqaalka media playback fixture')) throw new Error('Relevant coverage is missing');
-        button('Storyboard').click();
+        await tool('Storyboard');
         (await waitFor(() => button('Remove clip 1'), 'Manual removal')).click();
         const choose = await waitFor(() => {
           const scene = [...document.querySelectorAll('article')].find(node => node.textContent.includes('Qodobkani'));
@@ -463,7 +494,8 @@ async function launch(): Promise<void> {
           }
           throw new Error('Flow smoke interface did not become ready.');
         }
-        button('Google Flow Studio').click();
+        ${smokeNavigation}
+        await tool('Google Flow Studio');
         await waitFor(() => button('Prepare prompt and estimate'));
         const state = await api.state(project);
         if (state.scenes.length !== 3 || (await api.credits()).balance !== null) throw new Error('Flow defaults failed.');
@@ -498,11 +530,12 @@ async function launch(): Promise<void> {
     if (operationsSmoke) {
       const result = await window.webContents.executeJavaScript(`
         (async () => {
+          ${smokeNavigation}
           const api = window.studioOperations;
           const button = (name) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === name);
           const state = await api.state();
           if (state.active || state.providers.length !== 8) throw new Error('Operation defaults failed.');
-          button('Drive & Backups').click();
+          await tool('Drive & Backups');
           for (let attempts = 0; attempts < 160 && !button('Create local backup'); attempts++) await new Promise((resolve) => setTimeout(resolve, 50));
           if (!button('Create local backup')) throw new Error('Drive UI did not render.');
           await api.backup({ includeMedia: true });
@@ -546,7 +579,7 @@ async function launch(): Promise<void> {
           await wait(() => !button('Return to original workspace') && button('Open restored workspace'), 'Original workspace');
           const original = await api.state();
           if (original.secondary || original.restored !== path || !original.archive) throw new Error('The original workspace was not preserved.');
-          button('Subscriptions & APIs').click();
+          await tool('Subscriptions & APIs');
           for (let attempts = 0; attempts < 160 && !button('Google AI Plus'); attempts++) await new Promise((resolve) => setTimeout(resolve, 50));
           if (!button('Google AI Plus')) throw new Error('Subscriptions UI did not render.');
           return path;
@@ -581,7 +614,7 @@ async function launch(): Promise<void> {
           if (await api.run('youtubeSync', { confirmed: true }).then(() => true, () => false)) throw new Error('Live growth calls enabled in smoke.');
           await api.run('export', { ...query, format: 'csv' });
           await api.run('export', { ...query, format: 'pdf' });
-          const nav = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Growth & Analytics');
+          const nav = document.querySelector('#studio-nav button[aria-label="Growth & Analytics"]');
           if (!nav) throw new Error('Growth navigation missing.');
           nav.click();
           for (let attempt = 0; attempt < 160 && !document.body.textContent.includes('Publishing calendar'); attempt++) await new Promise((resolve) => setTimeout(resolve, 50));

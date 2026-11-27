@@ -21,6 +21,8 @@ import type { StudioApi } from './contracts.ts';
 
 const api: StudioApi = {
   list: () => ipcRenderer.invoke(channels.list),
+  workflows: () => ipcRenderer.invoke(channels.workflows),
+  saveWorkflow: (id, state) => ipcRenderer.invoke(channels.saveWorkflow, { id, state }),
   open: (id) => ipcRenderer.invoke(channels.open, id),
   create: (brief) => ipcRenderer.invoke(channels.create, brief),
   save: (project) => ipcRenderer.invoke(channels.save, project),

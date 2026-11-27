@@ -88,25 +88,25 @@ export function TrendingPage({ onProject }: { onProject: (project: Project) => v
   </section>;
 }
 
-export function ResearchPage({ projects, initialProject, imported, returnToContent }: {
-  projects: Project[]; initialProject: string; imported?: ContentResearch; returnToContent: () => void;
+export function ResearchPage({ projects, initialProject, imported, initialTopic, initialUrl, returnToContent }: {
+  projects: Project[]; initialProject: string; imported?: ContentResearch; initialTopic?: string; initialUrl?: string; returnToContent: () => void;
 }) {
   if (imported?.revision !== undefined) {
     return <ClaimResearch project={imported.project} revision={imported.revision} back={returnToContent} />;
   }
   return <>
     {imported && <button className="secondary" onClick={returnToContent}>Return to Content Import</button>}
-    <PublicResearch projects={projects} initialProject={initialProject} imported={imported} />
+    <PublicResearch projects={projects} initialProject={initialProject} imported={imported} initialTopic={initialTopic} initialUrl={initialUrl} />
   </>;
 }
 
-function PublicResearch({ projects, initialProject, imported }: {
-  projects: Project[]; initialProject: string; imported?: ContentResearch;
+function PublicResearch({ projects, initialProject, imported, initialTopic, initialUrl }: {
+  projects: Project[]; initialProject: string; imported?: ContentResearch; initialTopic?: string; initialUrl?: string;
 }) {
   const [scope, setScope] = useState(initialProject);
-  const [query, setQuery] = useState(imported?.query ?? '');
+  const [query, setQuery] = useState(imported?.query ?? initialTopic ?? '');
   const [category, setCategory] = useState<Brief['category'] | ''>('');
-  const [links, setLinks] = useState(imported?.urls.join('\n') ?? '');
+  const [links, setLinks] = useState(imported?.urls.join('\n') ?? initialUrl ?? '');
   const [reports, setReports] = useState<ResearchReport[] | null>(null);
   const { busy, error, notice, run, setNotice, setError } = useOperation();
 

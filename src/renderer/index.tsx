@@ -1,3 +1,4 @@
+import { netAudience, type UnifiedView } from '../unified-analytics.ts';
 import { DirectorPage } from './director.tsx';
 import { ContentPage, type ContentResearch, type ContentStep } from './content.tsx';
 import { PreviewPage } from './preview.tsx';
@@ -7,7 +8,7 @@ import { DesignPage } from './design.tsx';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { FormEvent } from 'react';
-import { categories, modes } from '../contracts.ts';
+import { categories, modes, newWorkflow, type Workflow } from '../contracts.ts';
 import type { Brief, Health, Project, Settings, StudioApi } from '../contracts.ts';
 import { Assistant, GeminiSettings, MemoryPage, UsagePage } from './ai.tsx';
 import { MediaProvidersSettings } from './media-providers.tsx';
@@ -16,6 +17,7 @@ import { VoicePage } from './voice.tsx';
 import { FlowPage } from './flow.tsx';
 import { MediaPage } from './media.tsx';
 import './studio.css';
+import { ProjectControls, stages, WorkspacePreview, type WorkflowTool } from './project-workspace.tsx';
 
 import type { Phase9Api } from '../publishing-contracts.ts';
 const OperationsPage = lazy(() => import('./operations.tsx'));
@@ -28,15 +30,20 @@ declare global {
 }
 
 const navigation = {
-  Workspace: ['Dashboard', 'Create Video', 'Content Import', 'Projects'],
+  Workspace: ['Dashboard', 'Create Video', 'Content Import', 'Projects', 'Asset Library'],
   Intelligence: ['Growth & Analytics', 'AI Director', 'AI Assistant', 'Trending Topics', 'Research Center', 'AI Memory', 'API Usage'],
   Production: ['Script Editor', 'Media Library', 'Google Flow Studio', 'Voice Studio', 'Storyboard', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio'],
   Studio: ['Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Settings'],
 } as const;
 
 type Page = (typeof navigation)[keyof typeof navigation][number];
-const available = new Set<Page>(['Growth & Analytics', 'Dashboard', 'Create Video', 'Content Import', 'Projects', 'Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Settings', 'AI Director', 'AI Assistant', 'AI Memory', 'API Usage',
-  'Trending Topics', 'Research Center', 'Script Editor', 'Voice Studio', 'Media Library', 'Storyboard', 'Google Flow Studio', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Thumbnail Studio', 'Export Center', 'Publishing Studio']);
+const sidebar = [
+  ['Create Video', 'Create Content', '＋'], ['Dashboard', 'Dashboard', '◈'], ['Projects', 'My Projects', '▤'],
+  ['Publishing Studio', 'Publishing Studio', '↗'], ['Growth & Analytics', 'Growth & Analytics', '▥'],
+  ['Asset Library', 'Asset Library', '▧'], ['Settings', 'Settings', '⚙'],
+] as const;
+const settingsTools = ['AI Assistant', 'AI Memory', 'API Usage', 'Drive & Backups', 'Subscriptions & APIs', 'System Health', 'Growth & Analytics'] as const;
+const assetTools = ['Design Studio', 'Media Library', 'Voice Studio', 'Google Flow Studio', 'Thumbnail Studio'] as const;
 const emptyBrief: Brief = { title: '', category: 'Technology', notes: '' };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const gib = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GiB`;
@@ -44,10 +51,41 @@ const message = (error: unknown) => error instanceof Error
   ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
   : 'The operation failed. Try again.';
 
+function DashboardConnections({ open }: { open: () => void }) {
+  const [view, setView] = useState<UnifiedView>();
+  useEffect(() => {
+    let current = true;
+    void window.studioGrowth.run('unifiedView', {}).then((data) => { if (current) setView(data as UnifiedView); }).catch(() => {});
+    return () => { current = false; };
+  }, []);
+  return <section className="card panel"><div className="panel-heading"><h2>Connected platforms</h2>
+    <button className="secondary" onClick={open}>Open analytics</button></div>
+    {view?.accounts.length ? <ul className="activity-list">{view.accounts.slice(0, 6).map((account) => {
+      const samples = account.audience.filter((row) => row.value !== null);
+      const recent = samples.at(-1);
+      const previous = samples.at(-2);
+      const growth = account.platform !== 'YouTube' && recent && previous ? (netAudience(previous.value, recent.value)?.net ?? null) : null;
+      return <li key={account.platform + account.id}><strong>{account.platform} · {account.label}</strong>
+        <small>{account.status === 'reauthorize' ? 'Reconnect required' : account.status === 'connected' ? 'Connected' : account.status}
+          {recent && ' · ' + recent.value?.toLocaleString() + (account.platform === 'YouTube' ? ' subscribers' : ' followers')}
+          {growth !== null && ' · Last observed net change ' + (growth > 0 ? '+' : '') + growth.toLocaleString()}</small></li>;
+    })}</ul> : <p className="muted">Connect a supported owner account to see recent authorized observations.</p>}
+  </section>;
+}
+
 function App() {
   const [page, setPage] = useState<Page>('Dashboard');
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [active, setActive] = useState<Project | null>(null);
+  const [savedWorkflows, setSavedWorkflows] = useState<Record<string, Workflow>>({});
+  const [showArchived, setShowArchived] = useState(false);
+  const [grid, setGrid] = useState(true);
+  const [workflow, setWorkflow] = useState<Workflow>(newWorkflow);
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [formMode, setFormMode] = useState<Workflow['mode']>('Manual');
+  const [query, setQuery] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   const [productionProject, setProductionProject] = useState('');
   const [growthDraft, setGrowthDraft] = useState<string>();
   const [directorCorrection, setDirectorCorrection] = useState<string>();
@@ -57,7 +95,10 @@ function App() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    void window.studio.list().then(setProjects).catch((error: unknown) => setError(message(error)));
+    void Promise.all([window.studio.list(), window.studio.workflows()]).then(([list, saved]) => {
+      setProjects(list);
+      setSavedWorkflows(saved);
+    }).catch((error: unknown) => setError(message(error)));
   }, []);
 
   function go(next: Page): void {
@@ -65,27 +106,60 @@ function App() {
     if (next !== 'AI Assistant') setGrowthDraft(undefined);
     setContentResearch(undefined);
     setActive(null);
+    setPreviewOpen(false);
     setError('');
     setMobileNav(false);
   }
 
+  function updateWorkflow(state: Workflow, id = active?.id) {
+    if (!id) return;
+    setWorkflow(state);
+    setSavedWorkflows((current) => ({ ...current, [id]: state }));
+    setSavedNotice('Saving workspace position…');
+    void window.studio.saveWorkflow(id, state).then(() => setSavedNotice('Workspace position saved locally'))
+      .catch(() => setSavedNotice('Workspace position could not be saved.'));
+  }
+
+  function readWorkflow(id: string) {
+    return savedWorkflows[id] ?? newWorkflow;
+  }
+
+  function enter(project: Project, state = readWorkflow(project.id), tool?: WorkflowTool) {
+    setActive(project);
+    setProductionProject(project.id);
+    setPage(tool ?? stages[state.stage].tools[0]);
+    setMobileNav(false);
+    setContentResearch(undefined);
+    setError('');
+    updateWorkflow(state, project.id);
+  }
+
+  function workspaceTool(tool: WorkflowTool, stage?: number) {
+    const index = stage ?? stages.findIndex(({ tools }) => (tools as readonly string[]).includes(tool));
+    updateWorkflow({ ...workflow, stage: index < 0 ? workflow.stage : index });
+    if (tool !== 'Research Center') setContentResearch(undefined);
+    setPage(tool);
+    setError('');
+  }
+
   function production(next: ContentStep | 'Research Center' | 'Media Library' | 'Content Import' | 'AI Director' | 'Trending Topics' | 'Video Preview' | 'Settings' | 'Thumbnail Studio' | 'Export Center' | 'Publishing Studio', projectId: string) {
-    setProductionProject(projectId);
-    go(next);
+    if (active?.id === projectId) {
+      if (next === 'Settings') setPage(next);
+      else workspaceTool(next);
+      return;
+    }
+    const project = projects?.find(({ id }) => id === projectId);
+    const stage = stages.findIndex(({ tools }) => (tools as readonly string[]).includes(next));
+    if (project && stage >= 0) enter(project, { ...readWorkflow(projectId), stage }, next as WorkflowTool);
+    else { go(next); setProductionProject(projectId); }
   }
 
   async function open(id: string): Promise<void> {
     setError('');
     setPendingOpen(true);
-    try {
-      const project = await window.studio.open(id);
-      go('Projects');
-      setActive(project);
-    } catch (error) {
-      setError(message(error));
-    } finally {
-      setPendingOpen(false);
-    }
+    try { enter(await window.studio.open(id)); }
+    catch (error) { setError(message(error)); }
+    finally { setPendingOpen(false); }
   }
 
   function remember(project: Project): void {
@@ -100,121 +174,177 @@ function App() {
       <p>Add a title, category, and brief for your first Somali video.</p>
       <button className="secondary" onClick={() => go('Create Video')}>Create a project</button>
     </div>;
-    return <ul className="project-list">{(recent ? projects.slice(0, 5) : projects).map((project) => (
-      <li key={project.id}><button disabled={pendingOpen} onClick={() => void open(project.id)}>
-        <span><strong>{project.title}</strong><small>{project.category}</small></span>
-        <span className="project-date">{dateFormat.format(new Date(project.updatedAt))} <span aria-hidden="true">↗</span></span>
-      </button></li>
+    const rows = projects.filter(({ id, title }) => (recent ? !readWorkflow(id).archived :
+      readWorkflow(id).archived === showArchived && title.toLowerCase().includes(query.trim().toLowerCase())));
+    if (!rows.length) return <p className="muted">No matching projects.</p>;
+    return <ul className={grid && !recent ? 'project-list projects-grid' : 'project-list'}>{(recent ? rows.slice(0, 5) : rows).map((project) => (
+      <li key={project.id}>
+        <button disabled={pendingOpen} onClick={() => void open(project.id)}>
+          <span><strong>{project.title}</strong><small>{project.category} · {stages[readWorkflow(project.id).stage].title}</small></span>
+          <span className="project-date">{dateFormat.format(new Date(project.updatedAt))} <span aria-hidden="true">↗</span></span>
+        </button>
+        {!recent && <div className="actions project-row-actions">
+          <button className="secondary" onClick={() => void window.studio.create({
+            title: (project.title.slice(0, 110) + ' (copy)'), category: project.category, notes: project.notes,
+          }).then(remember).catch((failure: unknown) => setError(message(failure)))}>Duplicate brief</button>
+          <button className="secondary" onClick={() => updateWorkflow({ ...readWorkflow(project.id), archived: !showArchived }, project.id)}>
+            {showArchived ? 'Unarchive' : 'Archive'}</button>
+        </div>}
+      </li>
     ))}</ul>;
   }
 
+  const latestProject = projects?.find(({ id }) => !readWorkflow(id).archived);
   return <div className={page === 'Growth & Analytics' ? 'shell growth-shell' : 'shell'}>
     <aside className={mobileNav ? 'sidebar expanded' : 'sidebar'}>
       <div className="brand"><span className="brand-mark" aria-hidden="true">Y4</span><span>Y4 Video Studio</span></div>
       <button className="menu secondary" aria-expanded={mobileNav} aria-controls="studio-nav" onClick={() => setMobileNav(!mobileNav)}>Menu</button>
       <nav id="studio-nav" aria-label="Studio">
-        {Object.entries(navigation).map(([group, items]) => <div className="nav-group" key={group}>
-          <div className="nav-group-label">{group}</div>
-          {items.map((item) => <button key={item} data-future={!available.has(item)}
-            aria-current={page === item ? 'page' : undefined} onClick={() => go(item)}>{item}</button>)}
-        </div>)}
+        {sidebar.map(([route, label, icon]) => <button key={route} className={route === 'Create Video' ? 'primary studio-create' : undefined}
+          aria-label={label} aria-current={(active ? route === 'Create Video' : page === route) ? 'page' : undefined} onClick={() => go(route)}>
+          <span aria-hidden="true">{icon}</span>{label}</button>)}
       </nav>
     </aside>
-    <main className="workspace">
-      {page !== 'Growth & Analytics' && <div className="topline"><span>Studio workspace</span><span className="local"><i /> Local storage</span></div>}
-      {page !== 'Growth & Analytics' && <header className="page-header"><h1>{page}</h1>{(page === 'Dashboard' || (page === 'Projects' && !active)) &&
-        <button className="primary" onClick={() => go('Create Video')}><span aria-hidden="true">＋ </span>Create Video</button>}</header>}
+    <main className="workspace" data-studio-tool={page}>
+      {page !== 'Growth & Analytics' && <header className="page-header">
+        <h1>{active ? 'Create Content' : sidebar.find(([route]) => route === page)?.[1] ?? page}</h1>
+        {active && <button className="secondary" onClick={() => go('Projects')}>My Projects</button>}
+      </header>}
+      {active && <>
+        <ProjectControls key={active.id} project={active} state={workflow} tool={page}
+          update={updateWorkflow} open={workspaceTool} save={() => updateWorkflow(workflow)} />
+        <div className="workspace-project-bar">
+          <p className="muted" aria-live="polite">{savedNotice}</p>
+        </div>
+      </>}
+      <div className={active ? 'tool-host project-tools' : 'tool-host'}>
+        <div className="tool-body">
       {error && <p className="error" role="alert">{error}</p>}
       {page === 'Dashboard' && <>
         <section className="hero">
           <div className="hero-content">
-            <h2>Somali video workspace</h2>
-            <p>Outline an idea for a technology, AI, cybersecurity, software, or gaming video and save it to your studio.</p>
+            <h2>Make your next Y4 video</h2>
+            <p>Research, produce and prepare your Somali technology video in one project workspace.</p>
+            <div className="actions"><button className="primary" onClick={() => go('Create Video')}>Start a project</button>
+            {latestProject && <button className="secondary" disabled={pendingOpen} onClick={() => void open(latestProject.id)}>Continue last project</button>}</div>
           </div>
         </section>
         <div className="summary">
           <div className="card metric"><span>Saved projects</span><strong>{projects?.length ?? '—'}</strong></div>
           <div className="card metric"><span>Default production mode</span><strong className="metric-text">Approval</strong></div>
-          <button className="card metric health-link" onClick={() => go('System Health')}><span>Hardware and tools</span><strong className="metric-text">System Health ↗</strong></button>
+          <button className="card metric health-link" onClick={() => go('System Health')}><span>Tools and diagnostics</span><strong className="metric-text">System Health ↗</strong></button>
         </div>
         <section className="card panel"><div className="panel-heading"><h2>Recent projects</h2>
           {!!projects?.length && <button className="secondary" onClick={() => go('Projects')}>View all</button>}</div><ProjectList recent /></section>
+        <div className="dashboard-activity">
+          <DashboardConnections open={() => go('Growth & Analytics')} /></div>
       </>}
-      {page === 'Create Video' && <><div className="actions"><button className="secondary"
-        onClick={() => go('Content Import')}>Start with content or a script</button></div><BriefForm initial={emptyBrief} onSubmit={async (input) => {
-        const project = await window.studio.create(input);
-        remember(project);
-        go('Projects');
-        setActive(project);
-      }} /></>}
-      {page === 'Projects' && (active ? <>
-        <button className="secondary back" onClick={() => setActive(null)}>← All projects</button>
+      {page === 'Create Video' && <>
+        <section className="card panel create-setup"><h2>What would you like to create today?</h2>
+          <p className="muted">Somali · 60 seconds · 30 FPS · Landscape for YouTube, Facebook and Instagram · Portrait for TikTok</p>
+          <div className="actions"><button className="secondary" onClick={() => go('Content Import')}>Start with a source URL or script</button>
+          <button className="secondary" onClick={() => go('Trending Topics')}>Browse trending topics</button></div>
+          <label>Production mode<select value={formMode} onChange={(event) => setFormMode(event.target.value === 'Automatic' ? 'Automatic' : 'Manual')}>
+            <option>Manual</option><option>Automatic</option></select></label>
+          <label>Website or source URL <span className="muted">(optional)</span>
+            <input type="url" maxLength={2048} value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)} placeholder="https://…" /></label>
+          <p className="muted">You can attach local media in Footage &amp; Media after creating the project.</p>
+        </section>
+        <BriefForm initial={emptyBrief} onSubmit={async (input) => {
+          const source = sourceUrl.trim();
+          if (source) {
+            const url = URL.parse(source);
+            if (!url || url.protocol !== 'https:' || url.username || url.password || source.length > 2048) {
+              throw new Error('Enter a public HTTPS source URL without credentials.');
+            }
+          }
+          const project = await window.studio.create(input);
+          remember(project);
+          setSourceUrl('');
+          enter(project, { ...newWorkflow, mode: formMode, sourceUrl: source || undefined });
+        }} />
+      </>}
+      {page === 'Projects' && <section className="card panel"><h2>Saved projects</h2>
+        <label>Search projects<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <div className="actions project-filters">
+          <button className="secondary" onClick={() => setShowArchived(!showArchived)}>{showArchived ? 'Show active' : 'Show archived'}</button>
+          <button className="secondary" onClick={() => setGrid(!grid)}>{grid ? 'List view' : 'Grid view'}</button>
+        </div><ProjectList /></section>}
+      {active && page === 'Research Center' && <details open className="card panel"><summary>Project brief</summary>
         <BriefForm key={active.id} initial={active} editing onSubmit={async (input) => {
           const saved = await window.studio.save({ ...input, id: active.id, revision: active.revision });
-          remember(saved);
-          setActive(saved);
+          remember(saved); setActive(saved);
         }} />
-        <div className="actions ai-panel"><button className="secondary" onClick={() => production('Research Center', active.id)}>Research project</button>
-          <button className="secondary" onClick={() => production('Script Editor', active.id)}>Edit script</button>
-          <button className="secondary" onClick={() => production('Content Import', active.id)}>Import content or script</button>
-          <button className="secondary" onClick={() => production('Voice Studio', active.id)}>Open Voice Studio</button>
-          <button className="secondary" onClick={() => production('Media Library', active.id)}>Open Media Library</button>
-          <button className="secondary" onClick={() => production('Google Flow Studio', active.id)}>Open Google Flow Studio</button>
-          <button className="secondary" onClick={() => production('Design Studio', active.id)}>Open Design Studio</button>
-          <button className="secondary" onClick={() => production('Timeline Editor', active.id)}>Open Timeline Editor</button></div>
-      </> : <section className="card panel"><h2>Saved projects</h2><ProjectList /></section>)}
+      </details>}
+      {page === 'Asset Library' && <section className="card panel"><h2>Studio assets</h2><div className="actions">
+        {assetTools.map((item) => <button className="secondary" key={item} onClick={() => go(item)}>{item}</button>)}</div>
+        <p className="muted">Templates, typography and branding live in Design Studio. Open a project to work with its footage, narration and thumbnails.</p>
+      </section>}
+      {(page === 'Asset Library' || page === 'Settings') && <details className="card panel"><summary>Studio tools</summary>
+        <div className="tool-directory">{Object.entries(navigation).map(([group, items]) => <section key={group}><h3>{group}</h3>
+          <div className="actions">{items.filter((item) => item !== page && !settingsTools.includes(item as typeof settingsTools[number])).map((item) =>
+            <button className="secondary" key={item} onClick={() => go(item)}>{item}</button>)}</div></section>)}</div>
+      </details>}
       {(page === 'Content Import' || contentResearch) && <div hidden={page !== 'Content Import'}>
-        <ContentPage projects={projects ?? []} initialProject={productionProject} active={page === 'Content Import'}
-        onProject={remember} onTrending={() => go('Trending Topics')} onStep={production} onResearch={(input) => {
+        <ContentPage projects={active ? [active] : projects ?? []} initialProject={productionProject} active={page === 'Content Import'}
+        onProject={(project) => { remember(project); if (!active || active.id !== project.id) enter(project, readWorkflow(project.id), 'Content Import'); }} onTrending={() => active ? workspaceTool('Trending Topics') : go('Trending Topics')} onStep={production} onResearch={(input) => {
           production('Research Center', input.project);
           setContentResearch(input);
         }} /></div>}
-      {page === 'AI Director' && <DirectorPage projects={projects ?? []} initialProject={productionProject} openModule={production} correction={directorCorrection} />}
-      {page === 'Video Preview' && <PreviewPage projects={projects ?? []} initialProject={productionProject}
+      {page === 'AI Director' && <DirectorPage projects={active ? [active] : projects ?? []} initialProject={productionProject} openModule={production} correction={directorCorrection} />}
+      {page === 'Video Preview' && <PreviewPage projects={active ? [active] : projects ?? []} initialProject={productionProject}
         openDesign={(id) => production('Design Studio', id)} openTimeline={(id) => production('Timeline Editor', id)}
         openDirector={(id, scene) => {
           setDirectorCorrection(scene === undefined ? 'Review production preview' : `Review preview correction for scene ${scene + 1}`);
           production('AI Director', id);
         }} />}
-      {page === 'Settings' && <><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
-      {page === 'AI Assistant' && <Assistant initialDraft={growthDraft} projects={projects ?? []} openSettings={() => go('Settings')}
+      {page === 'Settings' && <><div className="actions">{settingsTools.map((item) => <button className="secondary" key={item} onClick={() => go(item)}>{item}</button>)}</div><StudioSettings /><GeminiSettings /><MediaProvidersSettings /></>}
+      {page === 'AI Assistant' && <Assistant initialDraft={growthDraft} projects={active ? [active] : projects ?? []} openSettings={() => go('Settings')}
         onProject={remember} openResearch={(id) => production('Research Center', id)} openScript={(id) => production('Script Editor', id)}
         openVoice={(id) => production('Voice Studio', id)} openMedia={(id) => production('Media Library', id)} />}
-      {page === 'Media Library' && <MediaPage projects={projects ?? []} initialProject={productionProject} />}
-      {page === 'Google Flow Studio' && <FlowPage projects={projects ?? []} initialProject={productionProject}
+      {page === 'Media Library' && <MediaPage projects={active ? [active] : projects ?? []} initialProject={productionProject} />}
+      {page === 'Google Flow Studio' && <FlowPage projects={active ? [active] : projects ?? []} initialProject={productionProject}
         openMedia={(id) => production('Media Library', id)} openStoryboard={(id) => production('Storyboard', id)} />}
-      {page === 'Design Studio' && <DesignPage projects={projects ?? []} initialProject={productionProject}
+      {page === 'Design Studio' && <DesignPage projects={active ? [active] : projects ?? []} initialProject={productionProject}
         openStoryboard={(id) => production('Storyboard', id)} />}
-      {page === 'Timeline Editor' && <TimelinePage projects={projects ?? []} initialProject={productionProject} selectProject={setProductionProject}
+      {page === 'Timeline Editor' && <TimelinePage projects={active ? [active] : projects ?? []} initialProject={productionProject} selectProject={setProductionProject}
         openDesign={(id) => production('Design Studio', id)} openStoryboard={(id) => production('Storyboard', id)} />}
-      {page === 'Storyboard' && <MediaPage projects={projects ?? []} initialProject={productionProject} storyboard selectProject={setProductionProject}
+      {page === 'Storyboard' && <MediaPage projects={active ? [active] : projects ?? []} initialProject={productionProject} storyboard selectProject={setProductionProject}
         openTimeline={(id) => production('Timeline Editor', id)} />}
-      {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); go('Projects'); setActive(project); }} />}
-      {page === 'Research Center' && <ResearchPage projects={projects ?? []} initialProject={productionProject} imported={contentResearch} returnToContent={() => go('Content Import')} />}
-      {page === 'Script Editor' && <ScriptPage projects={projects ?? []} initialProject={productionProject}
+      {page === 'Trending Topics' && <TrendingPage onProject={(project) => { remember(project); enter(project); }} />}
+      {page === 'Research Center' && <ResearchPage projects={active ? [active] : projects ?? []} initialProject={productionProject} imported={contentResearch} initialTopic={active?.title} initialUrl={active ? workflow.sourceUrl : undefined} returnToContent={() => active ? workspaceTool('Content Import') : go('Content Import')} />}
+      {page === 'Script Editor' && <ScriptPage projects={active ? [active] : projects ?? []} initialProject={productionProject}
         openResearch={(id) => production('Research Center', id)} openVoice={(id) => production('Voice Studio', id)}
         openContent={(id) => production('Content Import', id)} />}
-      {page === 'Voice Studio' && <VoicePage projects={projects ?? []} initialProject={productionProject} selectProject={setProductionProject}
+      {page === 'Voice Studio' && <VoicePage projects={active ? [active] : projects ?? []} initialProject={productionProject} selectProject={setProductionProject}
         openScript={(id) => production('Script Editor', id)} />}
-      {page === 'AI Memory' && <MemoryPage projects={projects ?? []} />}
+      {page === 'AI Memory' && <MemoryPage projects={active ? [active] : projects ?? []} />}
       {page === 'API Usage' && <UsagePage />}
       {(page === 'Drive & Backups' || page === 'Subscriptions & APIs') && <Suspense fallback={<p>Loading local operations…</p>}>
-        <OperationsPage key={page} view={page === 'Drive & Backups' ? 'drive' : 'providers'} projects={projects ?? []} />
+        <OperationsPage key={page} view={page === 'Drive & Backups' ? 'drive' : 'providers'} projects={active ? [active] : projects ?? []} />
       </Suspense>}
       {page === "Growth & Analytics" && <Suspense fallback={<p>Loading analytics…</p>}>
-        <GrowthPage open={go} onAdvisor={(draft) => { setGrowthDraft(draft); go('AI Assistant'); }} onProject={(project) => { remember(project); production("Script Editor", project.id); }} />
+        <GrowthPage open={go} onAdvisor={(draft) => { setGrowthDraft(draft); go('AI Assistant'); }} onProject={(project) => { remember(project); enter(project, { ...newWorkflow, stage: 1 }); }} />
       </Suspense>}
       {page === 'System Health' && <SystemHealth />}
       {page === 'Thumbnail Studio' && <Suspense fallback={<p>Loading Thumbnail Studio…</p>}>
-        <ThumbnailPage projects={projects ?? []} initialProject={productionProject} openFlow={(id) => production('Google Flow Studio', id)} />
+        <ThumbnailPage projects={active ? [active] : projects ?? []} initialProject={productionProject} openFlow={(id) => production('Google Flow Studio', id)} />
       </Suspense>}
       {page === 'Publishing Studio' && <Suspense fallback={<p>Loading Publishing Studio…</p>}>
-        <PublishingPage projects={projects ?? []} initialProject={productionProject}
+        <PublishingPage projects={active ? [active] : projects ?? []} initialProject={productionProject}
           openThumbnail={(id) => production('Thumbnail Studio', id)} openExport={(id) => production('Export Center', id)} />
       </Suspense>}
-      {page === 'Export Center' && <ExportCenter projects={projects ?? []} initialProject={productionProject} />}
-      {!available.has(page) && <section className="card panel"><h2>Planned feature</h2>
-        <p className="muted">{page} will become available in a later phase.</p></section>}
+      {page === 'Export Center' && <ExportCenter projects={active ? [active] : projects ?? []} initialProject={productionProject} />}
+        </div>
+        {active && <aside className="card panel project-preview">
+          <h2>Project preview</h2>
+          <button className="secondary" aria-expanded={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+            {previewOpen ? 'Close preview' : 'Load preview'}</button>
+          {previewOpen && <WorkspacePreview key={active.id + page} id={active.id}
+            format={workflow.format} setFormat={(format) => updateWorkflow({ ...workflow, format })} />}
+          {!previewOpen && <p className="muted">Play the current composition in landscape or portrait.</p>}
+        </aside>}
+      </div>
     </main>
   </div>;
 }

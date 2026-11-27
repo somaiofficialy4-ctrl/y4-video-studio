@@ -1,3 +1,4 @@
+import { smokeNavigation } from '../smoke-navigation.ts';
 import assert from 'node:assert/strict';
 import type { BrowserWindow } from 'electron';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
@@ -33,6 +34,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   const scriptText = 'Ma ogtahay Gemini?\r\n\r\nWaxaan eegaynaa  shaqada.\r\nLa wadaag asxaabta.\r\n';
   const approved: ScriptVersion = await window.webContents.executeJavaScript(`
     (async () => {
+      ${smokeNavigation}
       const project = '${motionProject.id}';
       const text = ${JSON.stringify(scriptText)};
       const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
@@ -50,7 +52,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value);
         field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
       }
-      (await waitFor(() => button('Content Import'), 'Content Import')).click();
+      await tool('Content Import');
       const projectSelect = await waitFor(() => [...document.querySelectorAll('select')].find(node =>
         [...node.options].some(option => option.value === project)), 'Content project');
       fill(projectSelect, project);
@@ -76,23 +78,23 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       const exact = field('Narration draft').value;
       fill(field('Narration draft'), exact + ' Unsaved edit');
       (await waitFor(() => button('Fact Check')?.disabled === false && button('Fact Check'), 'Script-specific research')).click();
-      await waitFor(() => document.querySelector('h1')?.textContent === 'Research Center' &&
+      await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Research Center' &&
         document.body.innerText.includes('Claims from the imported script'), 'Imported claim view');
       button('Return to Content Import').click();
-      await waitFor(() => document.querySelector('h1')?.textContent === 'Content Import', 'Return to Content Import');
+      await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Content Import', 'Return to Content Import');
       if (!field('Narration draft').value.endsWith(' Unsaved edit')) throw new Error('Draft editor text was lost when returning from research.');
       (await waitFor(() => button('Continue in Draft Preview Mode')?.disabled === false &&
         button('Continue in Draft Preview Mode'), 'Draft Preview Mode')).click();
       const warning = 'Draft Preview — factual verification pending. Not ready for publication.';
-      await waitFor(() => document.querySelector('h1')?.textContent === 'Voice Studio' &&
+      await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Voice Studio' &&
         document.querySelector('.draft-preview-warning')?.textContent === warning, 'Voice Studio draft warning');
       for (const pageName of ['Storyboard', 'Media Library', 'Design Studio', 'Timeline Editor', 'Video Preview', 'Export Center']) {
-        button(pageName).click();
-        await waitFor(() => document.querySelector('h1')?.textContent === pageName &&
+        await tool(pageName);
+        await waitFor(() => document.querySelector('main')?.dataset.studioTool === pageName &&
           document.querySelector('.draft-preview-warning')?.textContent === warning, pageName + ' draft warning');
         if (pageName === 'Storyboard') {
           (await waitFor(() => button('Open Timeline Editor'), 'Storyboard timeline shortcut')).click();
-          await waitFor(() => document.querySelector('h1')?.textContent === 'Timeline Editor' &&
+          await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Timeline Editor' &&
             [...document.querySelectorAll('select')].some(node => node.value === project) &&
             button('Import Storyboard')?.disabled &&
             document.querySelector('#timeline-import-reason')?.textContent.includes('Accept a take'), 'Draft import prerequisite');
@@ -107,8 +109,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
           if (!blocked) throw new Error('Draft export should stay unavailable.');
         }
       }
-      button('Content Import').click();
-      await waitFor(() => document.querySelector('h1')?.textContent === 'Content Import' &&
+      await tool('Content Import');
+      await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Content Import' &&
         button('Save factual and rights review'), 'Review after Draft Preview');
       const current = await window.studioContent.state(project);
       if (current.script.revision !== draft.script.revision || !current.preview) throw new Error('Draft Preview altered the saved revision.');
@@ -134,6 +136,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   const speechRequest = JSON.stringify({ project: motionProject.id, scriptRevision: approved.revision, forceReview: false, provider: 'gemini' });
   const take = await window.webContents.executeJavaScript(`
     (async () => {
+      ${smokeNavigation}
       const options = ${speechRequest};
       const voice = window.studioVoice;
       async function waitFor(read, label) {
@@ -145,7 +148,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         throw new Error(label + ' did not become ready.');
       }
       const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
-      (await waitFor(() => button('Voice Studio'), 'Voice Studio')).click();
+      await tool('Voice Studio');
       const projectSelect = await waitFor(() => [...document.querySelectorAll('select')].find(node =>
         [...node.options].some(option => option.value === options.project)), 'Gemini fixture project');
       if (projectSelect.value !== options.project) {
@@ -182,6 +185,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   if (process.env.Y4_VERIFY_VOICE_TEMPO === '1') {
     const timing = await window.webContents.executeJavaScript(`
       (async () => {
+      ${smokeNavigation}
         const project = '${motionProject.id}';
         const original = '${take.id}';
         const voice = window.studioVoice;
@@ -194,9 +198,9 @@ export async function smokeDesign({ window, page, directory, database, media, vo
           }
           throw new Error(label + ' did not become ready.');
         }
-        button('Storyboard').click();
-        await waitFor(() => document.querySelector('h1')?.textContent === 'Storyboard', 'Storyboard navigation');
-        button('Voice Studio').click();
+        await tool('Storyboard');
+        await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Storyboard', 'Storyboard navigation');
+        await tool('Voice Studio');
         (await waitFor(() => !button('Fit to 58 seconds')?.disabled && button('Fit to 58 seconds'), 'Tempo control')).click();
         const adjusted = await waitFor(async () => (await voice.state(project)).versions.find(item => item.adjustment?.original === original), 'Adjusted take');
         if (adjusted.status !== 'preview') throw new Error('An adjustment must start as a preview.');
@@ -237,6 +241,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   await window.loadFile(page);
   const motionSmoke = await window.webContents.executeJavaScript(`
     (async () => {
+      ${smokeNavigation}
       const button = (label) => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === label);
       const select = (value) => [...document.querySelectorAll('select')].find(node => [...node.options].some(option => option.value === value));
       const change = (node, value) => { node.value = value; node.dispatchEvent(new Event('change', { bubbles: true })); };
@@ -248,7 +253,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         }
         throw new Error(label + ' did not become ready.');
       }
-      (await waitFor(() => button('Design Studio'), 'Design Studio')).click();
+      await tool('Design Studio');
       const project = '${motionProject.id}';
       change(await waitFor(() => select(project), 'Design project'), project);
       const api = window.studioDesign;
@@ -336,8 +341,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       if (usage.recent[0] !== 'demo' || !usage.favorites.includes('hf-interface-walkthrough')) {
         throw new Error('Template usage or favorites were not saved.');
       }
-      button('Timeline Editor').click();
-      await waitFor(() => document.querySelector('h1')?.textContent === 'Timeline Editor', 'Timeline page');
+      await tool('Timeline Editor');
+      await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Timeline Editor', 'Timeline page');
       change(await waitFor(() => select(project), 'Timeline project'), project);
       const importButton = await waitFor(() => {
         const message = document.querySelector('[role=alert]')?.textContent;
@@ -378,8 +383,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       await waitFor(() => document.body.textContent.includes('Design approved.'), 'Reapproved edited design');
       const updated = await api.state(project);
       if (updated.approval !== 'approved' || updated.manifest.scenes[0].motion !== false) throw new Error('Design missed timeline content.');
-      button('Video Preview').click();
-      await waitFor(() => document.querySelector('h1')?.textContent === 'Video Preview', 'Video Preview page');
+      await tool('Video Preview');
+      await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Video Preview', 'Video Preview page');
       const preview = await waitFor(() => document.querySelector('.design-screen.landscape [data-template=demo]'), 'Approved video preview');
       if (!preview) throw new Error('Approved local video is unavailable.');
       change(select('portrait'), 'portrait');
@@ -400,6 +405,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     const project = motionProject.id;
     const results = await window.webContents.executeJavaScript(`
       (async () => {
+      ${smokeNavigation}
         const project = '${project}';
         const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === text);
         const wait = async (predicate) => {
@@ -410,7 +416,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
           }
           throw new Error('Director page did not become ready.');
         };
-        button('AI Director').click();
+        await tool('AI Director');
         await wait(() => !button('Propose production plan')?.disabled && button('Propose production plan'));
         const api = window.studioDirector;
         let plan = await api.propose({ project, revision: 0, source: 'provided-script', request: 'Fadlan eeg naqshad', format: 'portrait' });
@@ -432,13 +438,14 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     if (process.env.Y4_VERIFY_PUBLISHING === '1') {
       const covers = await window.webContents.executeJavaScript(`
         (async () => {
+      ${smokeNavigation}
           const project = '${project}';
           const api = window.studioPhase9;
           const presets = ${JSON.stringify(platformPresets)};
           const layouts = ${JSON.stringify([thumbnailCatalog.find(({ engine }) => engine === 'Remotion')!.id,
             thumbnailCatalog.find(({ engine }) => engine === 'HyperFrames')!.id])};
           const button = (text) => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text);
-          button('Thumbnail Studio').click();
+          await tool('Thumbnail Studio');
           for (let i = 0; i < 120 && !button('Save revision'); i++) await new Promise((resolve) => setTimeout(resolve, 50));
           if (!button('Save revision')) throw new Error('Thumbnail Studio did not render.');
           const created = {};
@@ -787,8 +794,8 @@ async function smokeTypography(window: BrowserWindow, page: string, directory: s
   assert.notEqual(design.state(project).approval, 'approved');
   const galleryCards = await window.webContents.executeJavaScript(`
     (async () => {
-      const button = [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Design Studio');
-      button.click();
+      ${smokeNavigation}
+      await tool('Design Studio');
       const wait = async (condition) => {
         for (let i = 0; i < 150; i++) {
           const found = condition();
