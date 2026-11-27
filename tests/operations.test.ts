@@ -235,3 +235,151 @@ test('local provider limits use UTC attempt counts and allow disabling a fallbac
     assert.equal(studio.db.prepare('SELECT COUNT(*) AS count FROM ops_usage').get()?.count, 2);
   } finally { studio.close(); }
 });
+
+test('Drive streams a 144 MiB backup with slow chunks, a redirect and exact resume after interruption', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'y4-drive-slow-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const chunk = Buffer.alloc(1024 ** 2, 123);
+  const total = 144 * chunk.length;
+  const digest = createHash('sha256');
+  for (let i = 0; i < 144; i++) digest.update(chunk);
+  const checksum = digest.digest('hex');
+  const ranges: string[] = [];
+  let attempts = 0;
+  let paused = false;
+  const client = new DriveClient(async (url, options) => {
+    const headers = new Headers(options?.headers);
+    if (new URL(String(url)).hostname === 'www.googleapis.com') {
+      assert.equal(headers.get('authorization'), 'Bearer token');
+      return new Response(null, { status: 302, headers: { location: 'https://download.googleusercontent.com/fixture' } });
+    }
+    assert.equal(headers.has('authorization'), false);
+    const range = headers.get('range')!;
+    ranges.push(range);
+    const start = Number(/^bytes=(\d+)-/.exec(range)![1]);
+    const fail = attempts++ === 0;
+    let sent = start;
+    return new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        if (fail && sent === 6 * chunk.length) controller.error(new TypeError('simulated broken socket'));
+        else if (sent === total) controller.close();
+        else {
+          controller.enqueue(chunk);
+          sent += chunk.length;
+        }
+      },
+    }), { status: 206, headers: { 'content-range': `bytes ${start}-${total - 1}/${total}` } });
+  }, { headers: 150, idle: 1000, transfer: 15_000, backoff: 1 });
+  const destination = join(folder, 'download');
+  await client.download({ id: 'fixture', name: 'backup', size: String(total), sha256Checksum: checksum }, destination, 'token', alive(),
+    (done, bytes, speed, detail) => {
+      assert.equal(bytes, total);
+      assert.ok(done <= total && speed >= 0);
+      if (detail?.includes('Retrying')) paused = true;
+    });
+  assert.ok(paused);
+  assert.deepEqual(ranges, [`bytes=0-${total - 1}`, `bytes=${6 * chunk.length}-${total - 1}`]);
+  assert.equal((await fileHash(destination, alive())).hash, checksum);
+});
+
+test('Drive retries a stalled response, refreshes a rejected token, and recognizes cancellation and checksum failure', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'y4-drive-errors-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const data = Buffer.from('backup');
+  const file = { id: 'backup', name: 'backup', size: String(data.length), sha256Checksum: hash(data) };
+  let calls = 0;
+  const client = new DriveClient(async (_url, options) => {
+    calls++;
+    if (calls === 1) return new Response(new ReadableStream({
+      start(controller) {
+        options?.signal?.addEventListener('abort', () => controller.error(options.signal?.reason), { once: true });
+      },
+    }));
+    if (new Headers(options?.headers).get('authorization') === 'Bearer expired') return json({}, 401);
+    return new Response('wrong!');
+  }, { headers: 1000, idle: 20, transfer: 3000, backoff: 1 });
+  await assert.rejects(client.download(file, join(folder, 'bad'), 'expired', alive(), noProgress, async (rejected) => {
+    assert.equal(rejected, 'expired');
+    return 'refreshed';
+  }), /SHA-256 checksum/);
+  assert.equal(calls, 3);
+  const cancel = new AbortController();
+  const backup = new DriveClient(async () => new Response('backup'));
+  await assert.rejects(backup.download(file, join(folder, 'cancelled'), 'token', cancel.signal, (done) => {
+    if (done) cancel.abort();
+  }), { name: 'AbortError' });
+});
+
+test('cloud restore publishes a separate verified workspace and cleans up cancelled or corrupt downloads', async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), 'y4-cloud-restore-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const root = join(parent, 'active');
+  await mkdir(root);
+  const studio = new StudioDatabase(join(root, 'studio.sqlite'));
+  t.after(() => studio.close());
+  studio.create({ title: 'Original project', category: 'AI', notes: 'Preserve me' });
+  const archive = join(parent, 'offline.y4archive');
+  await backUp(studio, root, archive, false, alive(), noProgress);
+  const data = await readFile(archive);
+  const file = { id: 'backup', name: 'backup', size: String(data.length), sha256Checksum: hash(data), appProperties: { y4Kind: 'backup' } };
+  let mode = 'cancel';
+  let checksum = file.sha256Checksum;
+  const drive = new DriveClient(async (url) => {
+    if (!String(url).includes('alt=media')) return json({ ...file, sha256Checksum: checksum });
+    const payload = Buffer.from(data);
+    if (mode === 'corrupt') payload[payload.length - 1] ^= 1;
+    if (mode === 'cancel') operations.cancel();
+    return new Response(new Uint8Array(payload));
+  });
+  const auth = { access: async () => ({ id: 'fixture', token: 'token' }),
+    state: () => ({ configured: true, secure: true, accounts: [], active: 'fixture' }) } as unknown as DriveAuth;
+  const operations = new Operations(studio, root, auth, drive, { state: () => [], limits: () => ({}) } as never, {} as never, false);
+  assert.equal((await operations.download('backup', parent)).status, 'cancelled');
+  mode = 'corrupt';
+  await assert.rejects(operations.download('backup', parent), /Drive SHA-256/);
+  const corrupt = Buffer.from(data);
+  corrupt[corrupt.length - 1] ^= 1;
+  checksum = hash(corrupt);
+  await assert.rejects(operations.download('backup', parent), /archive file failed its SHA-256/);
+  assert.deepEqual((await readdir(parent)).sort(), ['active', 'offline.y4archive']);
+  mode = 'valid';
+  checksum = file.sha256Checksum;
+  const result = await operations.download('backup', parent);
+  assert.equal(result.status, 'restored');
+  if (result.status !== 'restored') return;
+  assert.notEqual(result.workspace, root);
+  const restored = new StudioDatabase(join(result.workspace, 'studio.sqlite'));
+  try {
+    assert.equal(restored.db.prepare('SELECT title FROM projects').get()?.title, 'Original project');
+    assert.equal(studio.db.prepare('SELECT notes FROM projects').get()?.notes, 'Preserve me');
+  } finally { restored.close(); }
+});
+
+test('Drive backs off after a header timeout and restarts cleanly when a range is ignored', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'y4-drive-restart-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const data = Buffer.from('abcdef');
+  const file = { id: 'backup', name: 'backup', size: String(data.length), sha256Checksum: hash(data) };
+  const ranges: (string | null)[] = [];
+  const client = new DriveClient(async (_url, options) => {
+    ranges.push(new Headers(options?.headers).get('range'));
+    if (ranges.length === 1) {
+      return new Promise<Response>((_, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true });
+      });
+    }
+    if (ranges.length === 2) return json({}, 503);
+    if (ranges.length === 3) return new Response('abc');
+    return new Response('abcdef');
+  }, { headers: 25, idle: 300, transfer: 2000, backoff: 1 });
+  const output = join(folder, 'backup');
+  await client.download(file, output, 'token', alive(), noProgress);
+  assert.deepEqual(ranges, ['bytes=0-5', 'bytes=0-5', 'bytes=0-5', 'bytes=3-5']);
+  assert.deepEqual(await readFile(output), data);
+
+  const unsafe = new DriveClient(async () => new Response(null, { status: 302, headers: { location: 'https://example.com' } }));
+  await assert.rejects(unsafe.download(file, join(folder, 'unexpected'), 'token', alive(), noProgress), /unapproved download destination/);
+  const denied = new DriveClient(async () => json({}, 401));
+  await assert.rejects(denied.download(file, join(folder, 'denied'), 'token', alive(), noProgress), /authorization expired or was revoked/);
+});

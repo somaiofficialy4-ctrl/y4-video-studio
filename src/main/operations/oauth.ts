@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { CredentialStore } from '../credentials.ts';
@@ -80,19 +81,41 @@ export async function boundedJson(response: Response, size = 512 * 1024): Promis
   let total = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(() => {
+        throw new GoogleNetworkFailure('The Google response was interrupted or timed out.');
+      });
       if (done) break;
       total += value.length;
       if (total > size) throw new Error('Google returned an oversized response.');
       pieces.push(Buffer.from(value));
     }
     return JSON.parse(Buffer.concat(pieces).toString()) as Record<string, unknown>;
-  } catch { throw new Error('Google returned an unreadable response. Try again later.'); }
-  finally { await reader.cancel().catch(() => {}); }
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error('Google returned an unreadable response. Try again later.');
+    throw error;
+  } finally { await reader.cancel().catch(() => {}); }
 }
 
 export class GoogleFailure extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly transient = [408, 429, 500, 502, 503, 504].includes(status),
+    readonly retryAfter = 0) { super(message); }
+}
+
+export class GoogleNetworkFailure extends Error {}
+
+export async function retryGoogleRead<T>(read: () => Promise<T>, signal: AbortSignal,
+  wait = (ms: number) => delay(ms, undefined, { signal }), backoff = 1000) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try { return await read(); }
+    catch (error) {
+      signal.throwIfAborted();
+      const transient = error instanceof GoogleNetworkFailure || error instanceof GoogleFailure && error.transient;
+      if (!transient || attempt >= 4) throw error;
+      const retryAfter = error instanceof GoogleFailure ? error.retryAfter : 0;
+      await wait(Math.max(retryAfter, backoff * 2 ** attempt * (1 + Math.random() / 4)));
+    }
+  }
 }
 
 export async function googleFetch(fetcher: Fetch, url: string, signal: AbortSignal, options?: RequestInit) {
@@ -101,20 +124,26 @@ export async function googleFetch(fetcher: Fetch, url: string, signal: AbortSign
     return await fetcher(url, { ...options, redirect: options?.redirect === 'manual' ? 'manual' : 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]) });
   } catch {
     signal.throwIfAborted();
-    throw new Error('Google could not be reached or timed out. Your local work is available offline.');
+    throw new GoogleNetworkFailure('Google could not be reached or timed out. Your local work is available offline.');
   }
 }
 
 export async function googleError(response: Response) {
   const payload = await boundedJson(response).catch(() => ({}));
   const error = (payload as { error?: { errors?: { reason?: string }[] } }).error;
-  const reasons = error?.errors?.map(({ reason }) => reason) ?? [];
+  const reasons = Array.isArray(error?.errors) ? error.errors.map((entry) => entry?.reason) : [];
   if (response.status === 401) return new GoogleFailure(401, 'Google Drive authorization expired or was revoked. Reconnect the account.');
+  const retryHeader = response.headers.get('retry-after') ?? '';
+  const retryAfter = Math.min(120_000, Math.max(0, /^\d+$/.test(retryHeader)
+    ? Number(retryHeader) * 1000 : Date.parse(retryHeader) - Date.now() || 0));
   if (response.status === 429 || reasons.some((reason) => reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded')) {
-    return new GoogleFailure(response.status, 'Google Drive rate-limited the request. Wait before retrying.');
+    return new GoogleFailure(response.status, 'Google Drive rate-limited the request. Wait before retrying.', true, retryAfter);
+  }
+  if (reasons.includes('insufficientPermissions') || reasons.includes('appNotAuthorizedToFile')) {
+    return new GoogleFailure(response.status, 'The active Google Drive account or app lacks permission to access this file.');
   }
   if (reasons.includes('storageQuotaExceeded')) return new GoogleFailure(response.status, 'Google Drive reported that the account is out of storage.');
-  return new GoogleFailure(response.status, `Google Drive returned HTTP ${response.status}. Check access or retry later.`);
+  return new GoogleFailure(response.status, `Google Drive returned HTTP ${response.status}. Check access or retry later.`, undefined, retryAfter);
 }
 
 export class DriveAuth {
@@ -154,6 +183,7 @@ export class DriveAuth {
   private async token(config: OAuthConfig, params: Record<string, string>, signal: AbortSignal) {
     const response = await googleFetch(this.fetcher, tokenUrl, signal, { method: 'POST',
       body: new URLSearchParams({ client_id: config.id, client_secret: config.secret, ...params }) });
+    if ([408, 429, 500, 502, 503, 504].includes(response.status)) throw await googleError(response);
     const value = await boundedJson(response);
     if (!response.ok) {
       if (value.error === 'invalid_grant') throw new Error('Google rejected the authorization grant. Reconnect the account.');
@@ -196,12 +226,12 @@ export class DriveAuth {
     this.bearer = { account: summary.id, ...token };
   }
 
-  async access(signal: AbortSignal) {
+  async access(signal: AbortSignal, rejected?: string) {
     const saved = this.read();
     const account = saved.accounts.find(({ summary }) => summary.id === saved.active);
     if (!saved.config || !account) throw new Error('Connect a Google Drive account first.');
     const id = account.summary.id;
-    if (this.bearer?.account !== id || this.bearer.expires < Date.now() + 60_000) {
+    if (this.bearer?.account !== id || this.bearer.value === rejected || this.bearer.expires < Date.now() + 60_000) {
       const token = await this.token(saved.config, { grant_type: 'refresh_token', refresh_token: account.refresh }, signal);
       if (token.refresh) {
         account.refresh = token.refresh;
@@ -213,8 +243,14 @@ export class DriveAuth {
   }
 
   async quota(signal: AbortSignal) {
-    const access = await this.access(signal);
-    const summary = await this.about(access.token, signal);
+    let access = await this.access(signal);
+    let summary: DriveAccount;
+    try { summary = await this.about(access.token, signal); }
+    catch (error) {
+      if (!(error instanceof GoogleFailure) || error.status !== 401) throw error;
+      access = await this.access(signal, access.token);
+      summary = await this.about(access.token, signal);
+    }
     if (summary.id !== access.id) throw new Error('Drive returned a different account. Reconnect before uploading.');
     const saved = this.read();
     this.write({ ...saved, accounts: saved.accounts.map((row) => row.summary.id === access.id ? { ...row, summary } : row) });

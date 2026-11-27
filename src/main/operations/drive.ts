@@ -1,16 +1,13 @@
 import { open } from 'node:fs/promises';
-import { createWriteStream } from 'node:fs';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { createHash } from 'node:crypto';
+import { downloadMedia, downloadTiming } from './download.ts';
 import { boundedJson, driveApi, GoogleFailure, googleError, googleFetch } from './oauth.ts';
 import type { DriveAccount } from '../../operations-contracts.ts';
 
 export interface RemoteFile {
   id: string; name: string; sha256Checksum?: string; size?: string; version?: string; trashed?: boolean;
-  appProperties?: Record<string, string>;
+  appProperties?: Record<string, string>; capabilities?: { canDownload?: boolean };
 }
-const fields = 'id,name,size,sha256Checksum,version,trashed,appProperties';
+const fields = 'id,name,size,sha256Checksum,version,trashed,appProperties,capabilities(canDownload)';
 const uploadEndpoint = 'https://www.googleapis.com/upload/drive/v3/files';
 const chunkSize = 4 * 1024 ** 2;
 export const driveId = (id: unknown): id is string => typeof id === 'string' && /^[\w-]{1,160}$/.test(id);
@@ -45,7 +42,7 @@ export function nextOffset(range: string | null, total: number) {
 
 export class DriveClient {
   private sessions = new Map<string, string>();
-  constructor(private readonly fetcher: typeof fetch = fetch) {}
+  constructor(private readonly fetcher: typeof fetch = fetch, private readonly timing = downloadTiming) {}
 
   clearSessions() { this.sessions.clear(); }
 
@@ -155,39 +152,12 @@ export class DriveClient {
     } finally { await handle.close(); }
   }
 
-  async download(file: RemoteFile, output: string, token: string, signal: AbortSignal, progress: (completed: number, total: number) => void) {
+  async download(file: RemoteFile, output: string, token: string, signal: AbortSignal,
+    progress: Parameters<typeof downloadMedia>[5], refresh?: Parameters<typeof downloadMedia>[6]) {
     if (!driveId(file.id) || !/^[a-f0-9]{64}$/.test(file.sha256Checksum ?? '')) throw new Error('Drive did not provide a verifiable file checksum.');
-    const hash = createHash('sha256');
-    const limit = Number(file.size);
-    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Drive returned an invalid file size.');
-    let received = 0;
-    const requestRange = (start: number, end: number) => this.request(driveApi + 'files/' + file.id + '?alt=media', token, signal,
-      { headers: { Range: `bytes=${start}-${end}` } });
-    async function* chunks() {
-      while (received < limit) {
-        signal.throwIfAborted();
-        const end = Math.min(limit, received + chunkSize) - 1;
-        const response = await requestRange(received, end);
-        if (!response.ok) throw await googleError(response);
-        if (!response.body) throw new Error('Drive returned an empty download.');
-        const expected = `bytes ${received}-${end}/${limit}`;
-        if (!(response.status === 206 && response.headers.get('content-range') === expected) &&
-            !(response.status === 200 && received === 0 && end + 1 === limit)) {
-          await response.body.cancel().catch(() => {});
-          throw new Error('Drive returned an unexpected download range.');
-        }
-        for await (const data of Readable.fromWeb(response.body as import('node:stream/web').ReadableStream)) {
-          const chunk = Buffer.from(data);
-          received += chunk.length;
-          if (received > end + 1) throw new Error('Drive returned more bytes than expected.');
-          hash.update(chunk);
-          progress(received, limit);
-          yield chunk;
-        }
-        if (received !== end + 1) throw new Error('Drive download was interrupted. Retry from the backup list.');
-      }
-    }
-    await pipeline(chunks(), createWriteStream(output, { flags: 'wx', mode: 0o600 }), { signal });
-    if (hash.digest('hex') !== file.sha256Checksum || received !== limit) throw new Error('The downloaded file failed Drive integrity verification.');
+    const bytes = Number(file.size);
+    if (!Number.isSafeInteger(bytes) || bytes < 1) throw new Error('Drive returned an invalid file size.');
+    if (file.capabilities?.canDownload === false) throw new Error('This account does not have permission to download the Drive backup.');
+    await downloadMedia(this.fetcher, { id: file.id, bytes, checksum: file.sha256Checksum! }, output, token, signal, progress, refresh, this.timing);
   }
 }

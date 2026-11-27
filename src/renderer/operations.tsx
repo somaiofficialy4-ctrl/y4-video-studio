@@ -11,7 +11,7 @@ const errorText = (reason: unknown) => reason instanceof Error
 const bytes = (input?: number) => input === undefined ? 'Unknown' : input >= 1024 ** 3 ? `${(input / 1024 ** 3).toFixed(2)} GiB` :
   `${(input / 1024 ** 2).toFixed(2)} MiB`;
 const date = (at?: number) => at ? new Date(at).toLocaleString() : '—';
-type Run = (label: string, action: () => Promise<OperationsState | RestoreResult | void>) => void;
+type Run = (label: string, action: () => Promise<OperationsState | RestoreResult | void>, onRetry?: (retry: boolean) => void) => void;
 
 export default function OperationsPage({ view, projects }: { view: 'drive' | 'providers'; projects: Project[] }) {
   const api = window.studioOperations;
@@ -38,7 +38,7 @@ export default function OperationsPage({ view, projects }: { view: 'drive' | 'pr
     return () => { live = false; clearTimeout(timer); };
   }, [api]);
 
-  const run: Run = (label, action) => {
+  const run: Run = (label, action, onRetry) => {
     setError('');
     setNotice('');
     setBusy(label);
@@ -46,12 +46,20 @@ export default function OperationsPage({ view, projects }: { view: 'drive' | 'pr
     void action().then((result) => {
       if (result && 'status' in result) {
         setState(result.state);
+        onRetry?.(result.status === 'cancelled');
         setNotice(result.status === 'restored' ? 'Restore complete. The new workspace is ready to open.' : 'Restore cancelled. Existing files were preserved.');
       } else {
         if (result) setState(result);
         setNotice(label + ' finished.');
       }
-    }).catch((failure: unknown) => setError(errorText(failure))).finally(() => { generation.current++; setBusy(''); });
+    }).catch((failure: unknown) => {
+      setError(errorText(failure));
+      onRetry?.(true);
+    }).finally(() => {
+      generation.current++;
+      setState((previous) => previous && { ...previous, working: undefined });
+      setBusy('');
+    });
   };
 
   if (!state) return <section className="card panel"><p role={error ? 'alert' : 'status'}>{error || 'Loading studio operations…'}</p></section>;
@@ -63,6 +71,12 @@ export default function OperationsPage({ view, projects }: { view: 'drive' | 'pr
         <p role="status">{state.working?.detail ?? busy}</p>
         {state.working?.total !== undefined && state.working.completed !== undefined &&
           <progress aria-label="Operation progress" max={state.working.total} value={state.working.completed} />}
+        {state.working?.speed !== undefined && state.working.completed !== undefined && state.working.total !== undefined && <p>
+          {bytes(state.working.completed)} of {bytes(state.working.total)} · {(100 * state.working.completed / state.working.total).toFixed(1)}%
+          {' · '}{(state.working.speed / 1024).toFixed(1)} KiB/s
+          {' · '}{state.working.remaining === undefined ? 'Estimating time remaining' :
+            `${Math.ceil(state.working.remaining)} seconds remaining`}
+        </p>}
         {state.working && <button className="secondary" onClick={() => void api.cancel().catch((reason: unknown) => setError(errorText(reason)))}>Cancel operation</button>}
       </div>}
     </section>}
@@ -80,6 +94,7 @@ function DrivePanels({ api, state, busy, run, projects }: { api: OperationsApi; 
   const [permission, setPermission] = useState(false);
   const [revoke, setRevoke] = useState(false);
   const [item, setItem] = useState('backup');
+  const [downloadRetry, setDownloadRetry] = useState<{ id: string; account?: string }>();
   const [backup, setBackup] = useState('');
   const [expiry, setExpiry] = useState(false);
   const active = state.accounts.find(({ id }) => id === state.active);
@@ -184,8 +199,10 @@ function DrivePanels({ api, state, busy, run, projects }: { api: OperationsApi; 
         {state.cloudBackups.map((file) => <option value={file.id} key={file.id}>{file.name} · {bytes(file.bytes)}</option>)}
       </select></label>
       <button className="secondary" disabled={busy || !active || !permission || !state.cloudBackups.some(({ id }) => id === backup)}
-        onClick={() => approve(() => run('Drive backup restore', () => api.download({ id: backup, confirmed: true })))}>
-        Download and restore to new workspace
+        onClick={() => approve(() => run('Drive backup restore', () => api.download({ id: backup, confirmed: true }),
+          (retry) => setDownloadRetry(retry ? { id: backup, account: active?.id } : undefined)))}>
+        {downloadRetry?.id === backup && downloadRetry.account === active?.id
+          ? 'Retry download and restore' : 'Download and restore to new workspace'}
       </button>
     </section>
   </>;

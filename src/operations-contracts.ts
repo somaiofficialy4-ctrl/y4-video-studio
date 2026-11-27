@@ -16,7 +16,7 @@ export interface OperationsState {
   configured: boolean; secure: boolean; accounts: DriveAccount[]; active?: string;
   transfers: { id: string; name: string; status: string; remote?: string; bytes: number; detail: string }[];
   cloudBackups: { id: string; name: string; bytes: number }[];
-  working?: { detail: string; completed?: number; total?: number };
+  working?: { detail: string; completed?: number; total?: number; speed?: number; remaining?: number };
   archive?: string; restored?: string; secondary: boolean; workspace?: string; schedule?: BackupSchedule;
   publications: { id: string; project: string; label: string; kind: 'video' | 'thumbnail' | 'package' }[];
   providers: ProviderReport[];

@@ -12,12 +12,13 @@ import type { PublishingService } from '../publishing/packages.ts';
 import { archiveFiles, archiveLimit, backUp, diskCheck, fileHash, inspectArchive, restoreArchive, writeArchive } from './archive.ts';
 import { decryptArchive, encryptArchive, encryptedArchive } from './encryption.ts';
 import { checkRemote, DriveClient, quotaCheck, type RemoteFile } from './drive.ts';
-import { DriveAuth, GoogleFailure } from './oauth.ts';
+import { DriveAuth, GoogleFailure, retryGoogleRead } from './oauth.ts';
 import { enforceProvider, type ProviderDashboard } from './providers.ts';
 
 type Transfer = { id: string; account: string; logical: string; selection: string; name: string; path: string;
   bytes: number; hash: string; remote: string | null; version: string | null; status: string; detail: string };
 type Passphrase = (signal: AbortSignal) => Promise<string | null>;
+class OperationCancelled extends Error {}
 type Operation = { controller: AbortController; done: Promise<void> };
 type Assets = { exports: ExportService; thumbnails: ThumbnailService; publishing: PublishingService };
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -88,7 +89,10 @@ export class Operations {
     this.busy = { controller, done };
     this.report(label);
     try { return await perform(controller.signal); }
-    catch (error) { throw new Error(controller.signal.aborted ? 'Operation cancelled. Your existing files were preserved.' : message(error)); }
+    catch (error) {
+      if (controller.signal.aborted) throw new OperationCancelled('Operation cancelled. Your existing files were preserved.');
+      throw new Error(message(error));
+    }
     finally { this.progress = undefined; this.busy = undefined; finish(); }
   }
 
@@ -147,7 +151,7 @@ export class Operations {
   }
 
   async quota() {
-    await this.work('Refreshing reported quota and Drive backups', (signal) => this.refresh(signal));
+    await this.work('Refreshing reported quota and Drive backups', (signal) => retryGoogleRead(() => this.refresh(signal), signal));
     return this.state();
   }
 
@@ -409,23 +413,45 @@ export class Operations {
   }
 
   async download(id: string, folder: string, ask?: Passphrase) {
-    const output = await this.work('Checking Drive backup', async (signal) => {
-      enforceProvider(this.studio, 'Google Drive', Date.now(), true);
-      const account = await this.auth.access(signal);
-      const file = await this.drive.get(id, account.token, signal);
-      const bytes = Number(file?.size);
-      if (!file || file.trashed || file.appProperties?.y4Kind !== 'backup' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > archiveLimit) {
-        throw new Error('Select a valid Y4 backup from the active Drive account.');
-      }
-      const parent = await this.target(folder);
-      await diskCheck(parent, bytes * 2);
-      const path = join(parent, `.y4-download-${randomUUID()}.part`);
-      try {
-        await this.drive.download(file, path, account.token, signal, (done, total) => this.report('Downloading Drive backup', done, total));
-        return await this.restoreLocal(path, parent, signal, ask);
-      } finally { await rm(path, { force: true }); }
-    });
-    this.set('restored', output);
-    return { status: 'restored' as const, workspace: output, state: this.state() };
+    try {
+      const output = await this.work('Checking Drive backup', async (signal) => {
+        enforceProvider(this.studio, 'Google Drive', Date.now(), true);
+        const parent = await this.target(folder);
+        const access = (rejected?: string) => retryGoogleRead(() => this.auth.access(signal, rejected), signal);
+        let account = await access();
+        let file: RemoteFile | null;
+        try {
+          file = await retryGoogleRead(() => this.drive.get(id, account.token, signal), signal);
+        } catch (error) {
+          if (!(error instanceof GoogleFailure) || error.status !== 401) throw error;
+          account = await access(account.token);
+          file = await retryGoogleRead(() => this.drive.get(id, account.token, signal), signal);
+        }
+        const bytes = Number(file?.size);
+        if (!file || file.trashed || file.appProperties?.y4Kind !== 'backup' || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > archiveLimit) {
+          throw new Error('This Y4 backup is unavailable to the active Drive account. Refresh the backup list.');
+        }
+        await diskCheck(parent, bytes * 2);
+        const temporary = await mkdtemp(join(parent, '.y4-download-'));
+        const path = join(temporary, 'backup.part');
+        try {
+          await this.drive.download(file, path, account.token, signal, (completed, total, speed, detail) => {
+            this.progress = { detail: detail ?? 'Downloading Drive backup', completed, total, speed,
+              remaining: !detail && speed > 0 ? (total - completed) / speed : undefined };
+          }, async (rejected, transferSignal) => {
+            const renewed = await retryGoogleRead(() => this.auth.access(transferSignal, rejected), transferSignal);
+            if (renewed.id !== account.id) throw new Error('The active Drive account changed. Select the account and retry.');
+            return renewed.token;
+          });
+          this.report('Checking backup archive');
+          return await this.restoreLocal(path, parent, signal, ask);
+        } finally { await rm(temporary, { recursive: true, force: true }); }
+      });
+      this.set('restored', output);
+      return { status: 'restored' as const, workspace: output, state: this.state() };
+    } catch (error) {
+      if (error instanceof OperationCancelled) return { status: 'cancelled' as const, state: this.state() };
+      throw error;
+    }
   }
 }
