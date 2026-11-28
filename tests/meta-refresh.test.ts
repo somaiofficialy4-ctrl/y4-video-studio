@@ -118,7 +118,7 @@ test('Meta refresh records real same-day zero/decreases and isolates optional er
   await analytics.refresh('manual', 'Facebook');
   assert.equal(account('Facebook').status, 'reauthorize');
   assert.match(account('Facebook').problem ?? '', /190\/463/);
-  assert.equal(account('Facebook').snapshot, undefined);
+  assert.ok(account('Facebook').snapshot);
   assert.equal(owners.state('Facebook').channels.length, 1);
   assert.equal(account('Instagram').status, 'connected');
 
@@ -134,7 +134,7 @@ test('Meta refresh records real same-day zero/decreases and isolates optional er
   analytics.recordMetaReport('Facebook', panel);
   assert.equal(account('Facebook').snapshot?.audience, 1);
   assert.equal(account('Facebook').audience.at(-1)?.observed, now);
-  assert.deepEqual(account('Facebook').audience.map((row) => row.value), [0, 1]);
+  assert.deepEqual(account('Facebook').audience.slice(-2).map((row) => row.value), [0, 1]);
   const saved = JSON.parse(store.read()) as { platform: string; token: string }[];
   assert.equal(saved.find((row) => row.platform === 'Instagram')?.token, 'shared-page-fixture');
   assert.equal(saved.find((row) => row.platform === 'Facebook')?.token, 'replacement-page-fixture');

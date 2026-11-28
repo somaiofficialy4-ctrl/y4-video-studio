@@ -51,12 +51,15 @@ function PlatformKpi({ platform, entries, account, dates, locked, refresh, disab
   const measuredAt = latestSample?.observed ?? snapshot?.audienceObserved ?? snapshot?.observed;
   const lastKnown = latestSample?.value === null ? account?.audience.findLast((point) => point.value !== null) : undefined;
   const cache = account?.deferred;
-  const cached = !!cache || account?.status === 'unavailable' || account?.status === 'throttled' ||
+  const cached = !!cache || account?.status === 'reauthorize' || account?.status === 'unavailable' || account?.status === 'throttled' ||
     (measuredAt !== undefined && Date.now() - measuredAt >= 5 * 60_000);
   const measurement = measuredAt === undefined ? 'No refresh yet' :
     (audience == null ? 'Checked' : cached ? 'Cached' : 'Observed') + ' · ' + stamp(measuredAt);
   const change = changeFor(account, dates);
-  const status = platform === 'TikTok' ? 'Pending Approval' : account ? stateLabel[account.status] : locked ? 'Keyring locked' : 'Disconnected';
+  const expired = account?.status === 'reauthorize' && (/\b190\/463\b/.test(account.problem ?? '') ||
+    (account.expires !== undefined && account.expires <= Date.now()));
+  const status = platform === 'TikTok' ? 'Pending Approval' : expired ? 'Expired authorization' :
+    account ? stateLabel[account.status] : locked ? 'Keyring locked' : 'Disconnected';
   const tone = account?.status === 'connected' ? 'ok' : platform === 'TikTok' || account || locked ? 'warn' : 'neutral';
   return <article className="ga-panel ga-kpi" data-ga-kpi={platform}>
     <div className="ga-kpi-heading">
@@ -275,7 +278,7 @@ export default function UnifiedAnalyticsPanel({ api, from, to, setFrom, setTo, o
 
   return <section className="ga-dashboard" aria-label="Unified social analytics">
     <header className="ga-header">
-      <div><h1>Growth &amp; Analytics</h1><p>{accounts.length} connected {accounts.length === 1 ? 'account' : 'accounts'} <span>·</span>{' '}
+      <div><h1>Growth &amp; Analytics</h1><p>{accounts.filter(({ status }) => status !== 'reauthorize').length} authorized of {accounts.length} configured <span>·</span>{' '}
         {latest ? 'Last updated ' + stamp(latest) : 'No provider refresh yet'}</p></div>
       <button className="ga-primary" disabled={disabled || !accounts.length} onClick={() => refresh()}>Refresh all</button>
     </header>

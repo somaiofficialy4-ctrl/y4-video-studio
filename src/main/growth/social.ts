@@ -6,9 +6,9 @@ import type { CredentialStore } from '../credentials.ts';
 import { boundedJson, googleFetch } from '../operations/oauth.ts';
 
 export type OwnerPlatform = Exclude<SocialPlatform, 'YouTube'>;
-type Identity = { id: string; label: string; followers: number | null; observed: number };
+type Identity = { pageId?: string; id: string; label: string; followers: number | null; observed: number };
 type Stage = 'account verification' | 'insights' | 'posts' | 'video list';
-type Connection = { platform: OwnerPlatform; id: string; label: string; token: string };
+type Connection = { pageId?: string; platform: OwnerPlatform; id: string; label: string; token: string };
 type Observation = { scope: string; metric: string; value: number | null; periodEnd?: string; periodStart?: string };
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -81,7 +81,10 @@ export class OwnerSocial {
     const tokenInvalid = platform === 'TikTok' ? response.status === 401 || code === 'access_token_invalid' :
       (code === 190 || code === 102) && (sub == null || typeof sub === 'number' && [458, 460, 463, 467].includes(sub));
     if (stage === 'account verification' && tokenInvalid) {
-      throw new AnalyticsReadError(details + ' The saved grant is expired, revoked, or invalid. Connect this account with a current token.', 'authorization');
+      const guidance = sub === 463
+        ? ' The saved Meta token expired. Reconnect with a current Page token from your authorized Meta app.'
+        : ' The saved grant was revoked or invalidated. Check the account permissions before reconnecting.';
+      throw new AnalyticsReadError(details + guidance, 'authorization');
     }
     if (!response.ok || raw === null || (code && code !== 'ok')) {
       const hint = stage !== 'account verification'
@@ -104,7 +107,8 @@ export class OwnerSocial {
     const label = platform === 'TikTok' ? row.display_name : platform === 'Facebook' ? row.name : row.username;
     if (typeof id !== 'string' || !(platform === 'TikTok' ? /^[\w-]{1,128}$/ : /^\d{1,32}$/).test(id) ||
         typeof label !== 'string' || !label.trim()) throw new Error('No eligible identity was returned. Check the token type and granted permissions.');
-    return { id, label: label.slice(0, 180), followers: count(platform === 'TikTok' ? row.follower_count : row.followers_count), observed: this.now() };
+    const pageId = platform === 'Instagram' && typeof payload.id === 'string' && /^\d{1,32}$/.test(payload.id) ? payload.id : undefined;
+    return { id, pageId, label: label.slice(0, 180), followers: count(platform === 'TikTok' ? row.follower_count : row.followers_count), observed: this.now() };
   }
 
   connect(platform: OwnerPlatform, token: string) {
@@ -113,7 +117,7 @@ export class OwnerSocial {
       const identity = await this.identity(platform, token);
       const rows = this.rows().filter((row) => row.platform !== platform || row.id !== identity.id);
       if (rows.length >= 24) throw new Error('Disconnect an account before connecting another.');
-      this.store.replace(JSON.stringify([...rows, { platform, id: identity.id, label: identity.label, token }]));
+      this.store.replace(JSON.stringify([...rows, { platform, id: identity.id, label: identity.label, pageId: identity.pageId, token }]));
       return { ...this.state(platform), verified: identity };
     });
   }
@@ -153,7 +157,7 @@ export class OwnerSocial {
       const grant = this.rows().find((row) => row.platform === platform && row.id === id);
       if (!grant) throw new Error('Choose a connected account.');
       const channel = await this.identity(platform, grant.token);
-      if (channel.id !== grant.id) throw new Error('The provider returned a different account.');
+      if (channel.id !== grant.id || (grant.pageId && channel.pageId !== grant.pageId)) throw new Error('The provider returned a different account.');
       const observations: Observation[] = [];
       let posts: LivePost[] = [];
       let rankingAvailable = false;

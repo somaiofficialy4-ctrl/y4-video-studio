@@ -140,7 +140,7 @@ export class UnifiedAnalytics {
   }
 
   authorizationLost(platform: LivePlatform, id: string, problem?: string) {
-    this.remove(platform, id);
+    if (!((platform === 'Facebook' || platform === 'Instagram') && /\bcode 190\/463\b/.test(problem ?? ''))) this.remove(platform, id);
     if (this.settings().enabled) this.recordFailure(platform, id, { status: 'reauthorize', next: 0, failures: 0, problem });
   }
 
@@ -196,9 +196,9 @@ export class UnifiedAnalytics {
       const expired = entry.expires !== undefined && entry.expires <= this.now();
       const status = expired ? 'reauthorize' : this.active === platform + ':' + id ? 'refreshing' : attempt?.status ?? 'connected';
       const cutoff = this.now() - analyticsRetentionDays * millisecondsPerDay;
-      const saved = view.enabled && status !== 'reauthorize' ?
+      const saved = view.enabled ?
         this.db.prepare('SELECT payload FROM snapshots WHERE platform=? AND owner=? AND observed>?').get(platform, id, cutoff) : undefined;
-      const audience = view.enabled && status !== 'reauthorize' ?
+      const audience = view.enabled ?
         this.db.prepare('SELECT observed,value FROM audience WHERE platform=? AND owner=? AND observed>? ORDER BY observed').all(platform, id, cutoff) : [];
       const snapshot = saved ? JSON.parse(String(saved.payload)) as AnalyticsSnapshot : undefined;
       if (snapshot) {
