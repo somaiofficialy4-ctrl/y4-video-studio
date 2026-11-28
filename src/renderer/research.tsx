@@ -167,6 +167,8 @@ function EditorialReview({ project, reports }: { project: string; reports: Resea
 function PublicResearch({ projects, initialProject, imported, initialTopic, initialUrl }: {
   projects: Project[]; initialProject: string; imported?: ContentResearch; initialTopic?: string; initialUrl?: string;
 }) {
+  const [approved, setApproved] = useState<Awaited<ReturnType<ResearchApi['approvedClaims']>>>(null);
+  const [claimId, setClaimId] = useState('');
   const [scope, setScope] = useState(initialProject);
   const [query, setQuery] = useState(imported?.query ?? initialTopic ?? '');
   const [category, setCategory] = useState<Brief['category'] | ''>('');
@@ -178,6 +180,7 @@ function PublicResearch({ projects, initialProject, imported, initialTopic, init
     let live = true;
     void api.reports(scope || null).then((result) => { if (live) setReports(result); })
       .catch((failure: unknown) => { if (live) setError(plainError(failure)); });
+    if (scope) void api.approvedClaims(scope).then((result) => { if (live) setApproved(result); }).catch(() => {});
     return () => { live = false; };
   }, [scope, setError]);
 
@@ -197,7 +200,7 @@ function PublicResearch({ projects, initialProject, imported, initialTopic, init
     }}>
       <h2>Research public sources</h2>
       <fieldset disabled={busy}>
-        <ProjectPicker projects={projects} value={scope} global onChange={(value) => { setScope(value); setReports(null); }} />
+        <ProjectPicker projects={projects} value={scope} global onChange={(value) => { setScope(value); setReports(null); setApproved(null); setClaimId(''); }} />
         <label>Topic<input value={query} maxLength={300} onChange={(event) => setQuery(event.target.value)} placeholder="Example: AI news or a software comparison" /></label>
         <label>Category<select value={category} onChange={(event) => setCategory(event.target.value as typeof category)}>
           <option value="">Any category</option>{categories.map((name) => <option key={name}>{name}</option>)}
@@ -210,6 +213,18 @@ function PublicResearch({ projects, initialProject, imported, initialTopic, init
     </form>
     {scope && <EditorialReview key={scope} project={scope} reports={reports} />}
     <section className="card panel">
+      {approved && approved.claims.length > 0 && <div className="form">
+        <h2>Research approved narration · revision {approved.revision}</h2>
+        <label>Claim<select value={claimId} disabled={busy} onChange={(event) => setClaimId(event.target.value)}>
+          <option value="">Choose a claim to research</option>
+          {approved.claims.map(({ id, text, query }) => <option key={id} value={id}>{query} · {text}</option>)}
+        </select></label>
+        <button type="button" className="secondary" disabled={busy || !claimId} onClick={() => void run(async () => {
+          update(await api.researchApprovedClaim({ project: scope, revision: approved.revision, claim: claimId,
+            urls: links.split(/\r?\n/).map((value) => value.trim()).filter(Boolean) }));
+          setNotice('Claim-specific research saved. Check the source passages before approving.');
+        })}>Find evidence for this claim</button>
+      </div>}
       <h2>Saved research</h2>
       {!reports && !error && <p className="muted">Loading research…</p>}
       {reports?.length === 0 && <p className="muted">No reports saved for this scope.</p>}

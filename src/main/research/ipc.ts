@@ -1,3 +1,5 @@
+import { approvedResearchClaims, officialClaimLinks } from '../content/claims.ts';
+import { approvedVersion } from '../content/preview.ts';
 import { ContentService } from '../content/service.ts';
 import { registerContent } from '../content/ipc.ts';
 import { researchChannels } from '../../research-contracts.ts';
@@ -28,6 +30,20 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
   });
   handle(researchChannels.fromTopic, (id) => research.saveTopic(bounded(id, 24, 'topic identifier')));
   handle(researchChannels.reports, (id) => research.data.reports(id === null ? null : db.open(projectId(id)).id));
+  handle(researchChannels.approvedClaims, (id) => {
+    const script = approvedVersion(db, projectId(id));
+    return script ? { revision: script.revision, claims: approvedResearchClaims(script) } : null;
+  });
+  handle(researchChannels.researchApprovedClaim, (value) => {
+    const input = record(value);
+    const project = projectId(input.project);
+    const script = approvedVersion(db, project);
+    const requested = revision(input.revision);
+    const claim = script?.revision === requested && approvedResearchClaims(script).find(({ id }) => id === input.claim);
+    if (!claim) throw new Error('Select a claim from the current approved script.');
+    const request = researchRequest({ projectId: project, query: claim.query, category: null, urls: input.urls });
+    return research.research({ ...request, urls: [...new Set([...request.urls, ...officialClaimLinks(claim.query)])].slice(0, 6) }, null, false, true);
+  });
   handle(researchChannels.research, (input) => research.research(researchRequest(input)));
   handle(researchChannels.retryResearch, (id) => research.retry(projectId(id)));
   handle(researchChannels.analyzeReport, async (id) => {

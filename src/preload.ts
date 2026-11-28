@@ -57,6 +57,8 @@ const ai: AiApi = {
 contextBridge.exposeInMainWorld('studioAi', ai);
 
 const research: ResearchApi = {
+  approvedClaims: (project) => ipcRenderer.invoke(researchChannels.approvedClaims, project),
+  researchApprovedClaim: (input) => ipcRenderer.invoke(researchChannels.researchApprovedClaim, input),
   topics: (refresh) => ipcRenderer.invoke(researchChannels.topics, refresh),
   fromTopic: (id) => ipcRenderer.invoke(researchChannels.fromTopic, id),
   reports: (id) => ipcRenderer.invoke(researchChannels.reports, id),

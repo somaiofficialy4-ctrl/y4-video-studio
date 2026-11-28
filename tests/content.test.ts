@@ -1,3 +1,4 @@
+import { approvedResearchClaims, productResearchMismatch } from '../src/main/content/claims.ts';
 import { publicationHeadline } from '../src/design/headline.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -298,4 +299,13 @@ test('The approved headline is revisioned separately from exact imported narrati
   assert.throws(() => scripts.review(project, newDraft.revision, 'approved'), /factual/);
   assert.equal(publicationHeadline({ ...approved, publicationHeadline: undefined }, false), 'Waxaan  eegaynaa shaqada.');
   assert.equal(calls.length, 0);
+});
+
+test('approved narration produces feature-specific searches while retaining the spoken claim', () => {
+  const narration = 'Gemini waxaad u diri kartaa sawirro iyo dukumentiyo.';
+  const claims = approvedResearchClaims({ narration: { hook: 'Ma ogtahay?', body: narration, close: 'Mahadsanid.' } } as Parameters<typeof approvedResearchClaims>[0]);
+  assert.deepEqual(claims.map(({ query }) => query), ['Gemini upload files documents', 'Gemini understand uploaded images']);
+  assert.ok(claims.every(({ text }) => text === narration));
+  assert.equal(productResearchMismatch('Google Gemini AI', "How Gemini is changing the game for Golden State's organization and fans."), true);
+  assert.equal(productResearchMismatch('Google Gemini upload files', 'Upload and analyze files in Gemini Apps'), false);
 });

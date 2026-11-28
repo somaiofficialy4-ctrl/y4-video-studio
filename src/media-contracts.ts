@@ -80,7 +80,7 @@ export interface MediaApi {
   importVideo(input: { project: string; title: string; source: string | null; permission: string }): Promise<MediaAsset | null>;
   download(input: { project: string; candidateId?: string; scene?: number; keywords?: string; url?: string; title?: string; permission?: string }): Promise<MediaAsset>;
   cancelRecording(project: string): Promise<void>;
-  record(input: { project: string; url: string; orientation: Orientation; permission: string; captureAllowed: boolean; demo: string; seconds?: number }): Promise<MediaAsset>;
+  record(input: { project: string; url: string; orientation: Orientation; permission: string; captureAllowed: boolean; demo: string; seconds?: number; zoom?: number }): Promise<MediaAsset>;
   review(input: { project: string; id: string; approve: boolean; permission: string }): Promise<MediaAsset>;
 }
 export const mediaChannels = {

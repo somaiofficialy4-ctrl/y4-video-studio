@@ -121,10 +121,12 @@ export function registerMedia(media: MediaService, keys: MediaProviderCredential
     const input = record(value);
     const orientation = orientations.find((item) => item === input.orientation);
     if (!orientation || input.captureAllowed !== true) throw new Error('Confirm permission to capture and choose an orientation.');
+    const zoom = input.zoom ?? 120;
+    if (typeof zoom !== 'number' || !Number.isInteger(zoom) || zoom < 100 || zoom > 160) throw new Error('Choose a page scale of 100–160%.');
     const seconds = input.seconds ?? 8;
     if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 3 || seconds > 12) throw new Error('Choose a recording duration of 3–12 seconds.');
     return media.record(projectId(input.project), publicUrl(bounded(input.url, 2048, 'public URL')).href,
-      orientation, bounded(input.permission, 800, 'reuse permission', true), bounded(input.demo, 100, 'public tab label', true), seconds);
+      orientation, bounded(input.permission, 800, 'reuse permission', true), bounded(input.demo, 100, 'public tab label', true), seconds, zoom);
   });
   handle(mediaChannels.review, (value) => {
     const input = record(value);

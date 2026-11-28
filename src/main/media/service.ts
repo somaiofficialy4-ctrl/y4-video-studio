@@ -41,7 +41,7 @@ const describe = (error: unknown) => connectionError(error) ? 'The connection fa
 
 type SavedScene = SceneTiming & { clips?: SceneClip[]; mode?: 'automatic' | 'manual' };
 type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource' | 'flow'>;
-type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean, progress?: (message: string) => void, options?: { seconds: number; signal: AbortSignal }) => Promise<{ path: string; title: string }>;
+type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean, progress?: (message: string) => void, options?: { seconds: number; zoom?: number; signal: AbortSignal }) => Promise<{ path: string; title: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
 const accepted = /^video\/(?:mp4|quicktime|webm|x-matroska)$/;
@@ -704,7 +704,7 @@ export class MediaService {
   }
   close() { this.recording?.controller.abort(); }
 
-  async record(project: string, url: string, orientation: Orientation, permission: string, demo: string, seconds = 8) {
+  async record(project: string, url: string, orientation: Orientation, permission: string, demo: string, seconds = 8, zoom = 120) {
     this.assertAcquisitionIdle();
     url = publicUrl(url).href;
     const controller = new AbortController();
@@ -715,7 +715,7 @@ export class MediaService {
       return await this.acquire(project, { title: '', source: url, kind: 'recording', rights: permission ? 'user-authorized' : 'unverified', license: permission },
         async (folder, meta) => {
           update('Preparing website recording…');
-          const result = await this.recorder(url, orientation, folder, demo, false, update, { seconds, signal });
+          const result = await this.recorder(url, orientation, folder, demo, false, update, { seconds, zoom, signal });
           signal.throwIfAborted();
           meta.title = result.title.slice(0, 200);
           update('Preparing the Media Library preview…');

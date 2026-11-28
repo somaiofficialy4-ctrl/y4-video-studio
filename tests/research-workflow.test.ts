@@ -32,7 +32,7 @@ function report(query = 'Google Gemini AI'): ResearchReport {
   };
 }
 
-function workflow(t: TestContext, db = new StudioDatabase(':memory:')) {
+function workflow(t: TestContext, db = new StudioDatabase(':memory:'), get?: ConstructorParameters<typeof import('../src/main/research/engine.ts').ResearchEngine>[1]) {
   let requests = 0;
   let webCalls = 0;
   const generated: unknown[] = [];
@@ -53,7 +53,7 @@ function workflow(t: TestContext, db = new StudioDatabase(':memory:')) {
   const data = new ResearchData(db.db);
   const handlers = new Map<string, (argument: unknown) => unknown>();
   registerResearch(db, ai, (channel, action) => handlers.set(channel, action),
-    { get: async () => { webCalls++; throw new Error('Unexpected network lookup'); } });
+    { get: async (url) => { webCalls++; if (get) return get.get(url); throw new Error('Unexpected network lookup'); } });
   const call = async <K extends keyof ResearchApi>(name: K, argument: Parameters<ResearchApi[K]>[0]): Promise<Awaited<ReturnType<ResearchApi[K]>>> =>
     await handlers.get(researchChannels[name])!(argument) as Awaited<ReturnType<ResearchApi[K]>>;
   return { db, ai, data, call, generated, requests: () => requests, webCalls: () => webCalls };
@@ -147,4 +147,29 @@ test('failed draft commit stays unsaved, and retry reuses the project and cached
   assert.equal(success.project?.id, after.targetProject);
   assert.equal(fixture.requests(), 1);
   assert.equal(fixture.webCalls(), 0);
+});
+
+
+test('approved claim search prioritizes the supplied URL and preserves the script revision', async (t) => {
+  const requested = 'https://support.google.com/gemini/answer/fixture';
+  const calls: string[] = [];
+  const f = workflow(t, undefined, { get: async (url) => {
+    calls.push(url);
+    if (url !== requested) throw new Error('Fixture page unavailable');
+    return { url, type: 'text/html', body: '<title>Upload documents in Gemini Apps</title><main><article><h1>Upload documents in Gemini Apps</h1><p>Use Gemini to upload files and documents from your device and ask questions about their contents. Review the file requirements for supported types and sizes before uploading.</p></article></main>' };
+  } });
+  const project = f.db.create({ title: 'Google Gemini AI', category: 'AI', notes: '' }).id;
+  const script = f.data.addVersion(project, 0, { narration: { hook: 'Ma ogtahay?', body: 'Gemini waxaad u diri kartaa dukumentiyo.', close: 'Mahadsanid.' },
+    citations: { hook: [], body: [], close: [] }, onScreen: 'Follow Me' }, 'approved', 'review');
+  const approved = await f.call('approvedClaims', project);
+  const claim = approved?.claims.find(({ query }) => query.includes('upload files documents'));
+  assert.ok(claim);
+  await assert.rejects(f.call('researchApprovedClaim', { project, revision: script.revision + 1, claim: claim.id, urls: [requested] }), /current approved/);
+  assert.equal(calls.length, 0);
+  const result = await f.call('researchApprovedClaim', { project, revision: script.revision, claim: claim.id, urls: [requested] });
+  assert.equal(calls[0], requested);
+  assert.ok(result.sources.some(({ url }) => url === requested));
+  assert.ok(result.claims.every(({ status }) => status !== 'user-verified'));
+  assert.equal(f.data.latest(project)?.revision, script.revision);
+  assert.equal(f.requests(), 0);
 });

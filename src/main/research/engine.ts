@@ -1,4 +1,4 @@
-import { rankClaimSources } from '../content/claims.ts';
+import { officialClaimLinks, productResearchMismatch, rankClaimSources } from '../content/claims.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ResearchReport, ResearchRequest, Source, SourceDiagnostic, Topic, Topics } from '../../research-contracts.ts';
 import type { StudioDatabase } from '../database.ts';
@@ -14,12 +14,22 @@ const hour = 3_600_000;
 const day = hour * 24;
 const tidy = (text: string) => topicTerms(text).join(' ');
 const idFor = (url: string) => createHash('sha256').update(url).digest('hex').slice(0, 24);
+function sourceKey(value: string) {
+  const url = new URL(value);
+  url.hash = '';
+  for (const name of [...url.searchParams.keys()]) {
+    if (/^(?:utm_.*|gclid|fbclid)$/i.test(name)) url.searchParams.delete(name);
+  }
+  url.searchParams.sort();
+  return url.href;
+}
 function distinctSources(sources: Source[]): Source[] {
   const unique = new Map<string, Source>();
   for (const source of sources) {
-    const previous = unique.get(source.url);
+    const key = sourceKey(source.url);
+    const previous = unique.get(key);
     // A community repost must not replace the publisher's evidence for the same URL.
-    if (!previous || (!previous.excerpt && source.excerpt)) unique.set(source.url, source);
+    if (!previous || (!previous.excerpt && source.excerpt)) unique.set(key, source);
   }
   return [...unique.values()];
 }
@@ -93,7 +103,10 @@ export class ResearchEngine {
     const [category, ...originalUrls] = this.data.cached<string[]>('report-input:' + id)?.value ?? [];
     const query = report.query === 'Public links' ? '' : report.query;
     const urls = originalUrls.length || query ? originalUrls : report.sources.slice(0, 3).map(({ url }) => url);
-    return this.research(researchRequest({ projectId: project, query, urls, category: category || null }), conversation, true);
+    const request = researchRequest({ projectId: project, query, urls: urls.slice(0, 3), category: category || null });
+    const claimSearch = report.pipeline === 3;
+    if (claimSearch) request.urls = [...new Set([...request.urls, ...officialClaimLinks(query)])].slice(0, 6);
+    return this.research(request, conversation, true, claimSearch);
   }
 
   async research(input: ResearchRequest, conversation: string | null = null, refresh = false, claimSearch = false): Promise<ResearchReport> {
@@ -134,15 +147,17 @@ export class ResearchEngine {
       visited.add(url);
       try {
         const page = await this.page(url, claimSearch ? input.query : undefined);
-        if (page.source && (claimSearch ? rankClaimSources(input.query, [page.source]).length > 0 : !hasTopic || sourceRelevance(input.query, page.source) !== null)) {
-          if (!sources.some((source) => source.url === page.source?.url)) sources.push(page.source);
+        const irrelevantGeminiAnnouncement = productResearchMismatch(input.query, page.source?.title ?? '');
+        if (page.source && !irrelevantGeminiAnnouncement && (claimSearch ? rankClaimSources(input.query, [page.source]).length > 0 : !hasTopic || sourceRelevance(input.query, page.source) !== null)) {
+          if (!sources.some((source) => sourceKey(source.url) === sourceKey(page.source!.url))) sources.push(page.source);
           diagnostics.push({ url, finalUrl: page.finalUrl, outcome: 'used', detail: 'Retrieved article or product-page text matched the topic.' });
           return;
         }
         const candidates = depth < 2 ? page.links.map((link) => ({ link, score: hasTopic ? linkScore(input.query, link) : 1 }))
           .filter((item) => item.score !== null && !visited.has(item.link.url))
           .sort((a, b) => b.score! - a.score!).slice(0, 3) : [];
-        const reason = page.reason ?? 'The extracted text did not match the topic.';
+        const reason = irrelevantGeminiAnnouncement ? 'The title is an announcement or partnership outside this claim’s subject.' :
+          page.reason ?? 'The extracted text did not match the topic.';
         diagnostics.push({ url, finalUrl: page.finalUrl, outcome: candidates.length ? 'discovered' : 'rejected',
           detail: candidates.length ? `${reason} Trying ${candidates.length} related links.` : reason });
         for (const { link } of candidates) await visit(link.url, 1);
@@ -179,7 +194,9 @@ export class ResearchEngine {
     }
     if (!sources.length) notes.push('No relevant, readable article excerpts were retrieved. Open Retrieval diagnostics to see why each attempted source was excluded.');
     const unique = distinctSources(sources);
-    const evidence = reportEvidence({ query: input.query || 'Public links', sources: unique });
+    const rankedUrls = claimSearch ? new Set(rankClaimSources(input.query, unique).map(({ url }) => url)) : null;
+    const evidence = rankedUrls ? unique.filter(({ url }) => rankedUrls.has(url)) :
+      reportEvidence({ query: input.query || 'Public links', sources: unique });
     const claims = evidence.flatMap((source) => {
       const text = evidenceText(source.excerpt).split(/(?<=[.!?])\s+/).find((sentence) => sentence.length >= 25);
       return text ? [{ text: text.slice(0, 400), sourceUrl: source.url, status: claimStatus(text, source.kind) }] : [];

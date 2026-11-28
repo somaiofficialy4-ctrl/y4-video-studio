@@ -1,3 +1,4 @@
+import { productIntents } from '../product-intents.ts';
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useState } from 'react';
 import type { Project } from '../contracts.ts';
@@ -65,6 +66,7 @@ function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
     {shots.length > 1 && <details><summary>Suggested visual beats ({shots.length})</summary>
       <ol>{shots.map(({ sentence, from, to }) => <li key={from}>
         {(from / fps).toFixed(2)}–{(to / fps).toFixed(2)} s · {sentence}
+        {productIntents(sentence).length > 0 && <p className="muted">Demonstrate {productIntents(sentence).join(' · ')}. Keep the active control readable in both formats.</p>}
       </li>)}</ol><p className="muted">Estimated sentence timing. Confirm the cuts while listening in Timeline Editor.</p>
     </details>}
     <p className={complete ? 'success' : 'muted'}><strong>{coverage}</strong> · {scene.covered.toFixed(2)} / {length.toFixed(2)} s
@@ -227,6 +229,7 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
   const [orientation, setOrientation] = useState<Orientation>('landscape');
   const [demo, setDemo] = useState('');
   const [recordSeconds, setRecordSeconds] = useState(8);
+  const [recordZoom, setRecordZoom] = useState(120);
   useEffect(() => {
     if (!project) return;
     let live = true;
@@ -375,8 +378,10 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
           onClick={() => void run(async () => saved(await media.download({ project, url: source, title, permission })))}>Download video</button>}
         {tab === 'record' && <label>Recording duration (seconds)<input type="number" min={3} max={12} step={1} value={recordSeconds}
           onChange={(event) => setRecordSeconds(Number(event.target.value))} /></label>}
+        {tab === 'record' && <label>Page scale ({recordZoom}%)<input type="range" min={100} max={160} step={5} value={recordZoom}
+          onChange={(event) => setRecordZoom(Number(event.target.value))} /></label>}
         {tab === 'record' && <button className="primary" disabled={!allowed || !source.trim()} onClick={() => void run(async () =>
-          saved(await media.record({ project, url: source, orientation, permission, captureAllowed: allowed, demo, seconds: recordSeconds })))}>Record website</button>}
+          saved(await media.record({ project, url: source, orientation, permission, captureAllowed: allowed, demo, seconds: recordSeconds, zoom: recordZoom })))}>Record website</button>}
       </fieldset>
     </section>}
     {state && !storyboard && <section className="card panel">

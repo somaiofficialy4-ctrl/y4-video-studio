@@ -1,3 +1,4 @@
+import { productIntents } from '../../product-intents.ts';
 import { topicTerms } from '../../research-relevance.ts';
 
 const concepts: [RegExp, string][] = [
@@ -35,7 +36,7 @@ const clean = (value: string) => value.normalize('NFKC').replace(/[^\p{L}\p{N}. 
 const uniq = (values: string[]) => [...new Map(values.filter(Boolean).map((value) => [value.toLowerCase(), value])).values()];
 export const englishVisuals = (text: string) => concepts.flatMap(([pattern, phrase]) => pattern.test(text) ? [phrase] : []);
 
-export interface FootageQuery { text: string; kind: 'exact' | 'broader' | 'manual'; product?: string }
+export interface FootageQuery { text: string; feature?: string; kind: 'exact' | 'broader' | 'manual'; product?: string }
 export function footageQueries(topic: string, narration = '', manual = '', category = ''): FootageQuery[] {
   const explicit = clean(manual).slice(0, 100).trim();
   if (explicit) return [{ text: explicit, kind: 'manual', product: explicit.match(productNames)?.[0] }];
@@ -92,8 +93,12 @@ export function sceneFootageQueries(narration: string, topic: string): FootageQu
       ? interfaceSubject(topic) : undefined);
   const product = interfaceProduct ?? products[0];
   const focused = visuals[0];
-  if (interfaceProduct) return uniq([focused && focused !== 'artificial intelligence' ? interfaceProduct + ' ' + focused + ' interface walkthrough' : '',
-    interfaceProduct + ' demo', interfaceProduct]).map((text) => ({ text, kind: 'exact', product }));
+  if (interfaceProduct) return [
+    ...productIntents(narration).slice(0, 4).map((feature): FootageQuery =>
+      ({ text: interfaceProduct + ' ' + feature + ' demo', feature, kind: 'exact', product })),
+    { text: interfaceProduct + ' demo', kind: 'exact', product },
+    { text: interfaceProduct, kind: 'exact', product },
+  ];
   return [
     ...products.flatMap((name): FootageQuery[] => [
       { text: [name, focused && focused !== 'artificial intelligence' ? focused : '', 'demo'].filter(Boolean).join(' '), kind: 'exact', product: name },
@@ -152,6 +157,7 @@ export function searchRelevance(evidence: string, query: FootageQuery, scene = '
   const digital = visualAliases.some(([, pattern]) => pattern.test(expected)) || !!query.product ||
     englishVisuals(expected).some((visual) => visual !== 'flowers');
   if (digital && conflictingFootage(expected, evidence)) return null;
+  if (query.feature && !productIntents(evidence).includes(query.feature)) return null;
 
   const terms = new Set(searchWords(evidence));
   const keywords = searchWords(query.text);

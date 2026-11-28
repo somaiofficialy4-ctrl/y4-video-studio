@@ -108,6 +108,8 @@ export interface ResearchApi {
   topics(refresh: boolean): Promise<Topics>;
   fromTopic(id: string): Promise<Project>;
   reports(projectId: string | null): Promise<ResearchReport[]>;
+  approvedClaims(project: string): Promise<{ revision: number; claims: { id: string; text: string; query: string }[] } | null>;
+  researchApprovedClaim(input: { project: string; revision: number; claim: string; urls: string[] }): Promise<ResearchReport>;
   research(request: ResearchRequest): Promise<ResearchReport>;
   retryResearch(id: string): Promise<ResearchReport>;
   analyzeReport(id: string): Promise<ResearchReport>;
@@ -122,6 +124,7 @@ export interface ResearchApi {
 
 export const researchChannels = {
   topics: 'research:topics', fromTopic: 'research:topic-project', reports: 'research:reports',
+  approvedClaims: 'research:approved-claims', researchApprovedClaim: 'research:approved-claim-search',
   research: 'research:run', retryResearch: 'research:retry', analyzeReport: 'research:analyze', verifyClaim: 'research:verify-claim', scripts: 'scripts:list', saveScript: 'scripts:save',
   reviewScript: 'scripts:review', restoreScript: 'scripts:restore', generateScript: 'scripts:generate',
   runAction: 'research:run-action',

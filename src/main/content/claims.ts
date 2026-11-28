@@ -1,3 +1,4 @@
+import { productIntents } from '../../product-intents.ts';
 import { createHash } from 'node:crypto';
 import type { ClaimSource, ScriptClaim } from '../../content-contracts.ts';
 import { sections, wordCount, type ScriptVersion, type Source } from '../../research-contracts.ts';
@@ -22,10 +23,18 @@ const concepts: [RegExp, string][] = [
 ];
 const officialHosts = new Set(['support.google.com', 'blog.google', 'deepmind.google', 'ai.google.dev', 'aistudio.google.com']);
 const generic = new Set('google gemini chatgpt openai microsoft apple nvidia samsung maanta tusaale dadka waxaad waxaa waxay awood isticmaali karaa kartaa karnaa'.split(' '));
-const distractor = /\b(?:zodiac|constellation|astrology|horoscope|smartphone launch|spacecraft)\b/i;
+const distractor = /\b(?:zodiac|constellation|astrology|horoscope|smartphone launch|spacecraft|strategic partnership|data cent(?:er|re))\b/i;
 const nonClaim = /^(?:la wadaag|ha iloobin|nala wadaag|raac |fikirkaaga|tell us|watch how|eeg sida|follow |subscribe|share |mahadsanid|waxaan eegaynaa|waad ku mahadsan tahay|hello|welcome|salaan|fadlan)\b/i;
 const product = /\b(?:Google Gemini|Gemini|ChatGPT|Claude|Copilot|Windows|Ubuntu|Android|Firefox|Chrome)\b/i;
 const gemini = /\bgemini\b/i;
+
+export function productResearchMismatch(query: string, title: string): boolean {
+  if (!gemini.test(query)) return false;
+  const offTopic = /\b(?:partners? with|partnership|organization and fans|changing the game for|data cent(?:er|re))\b/i;
+  const release = /\b(?:new era|our next era|what .{0,18} builders are making)\b/i;
+  return (offTopic.test(title) && !offTopic.test(query)) ||
+    (release.test(title) && !/\b(?:release|announcement|model|launch|news|version)\b/i.test(query));
+}
 
 function wording(script: ScriptVersion) {
   return script.imported?.verbatim ?? sections.map((name) => script.narration[name]).join('\n');
@@ -57,6 +66,15 @@ export function extractClaims(script: ScriptVersion): ScriptClaim[] {
   });
 }
 
+export function approvedResearchClaims(script: ScriptVersion): Pick<ScriptClaim, 'id' | 'text' | 'query'>[] {
+  const productName = wording(script).match(product)?.[0];
+  return extractClaims(script).flatMap(({ id, text, query }) => {
+    const intents = productName ? productIntents(text) : [];
+    return intents.length ? intents.map((intent, index) => ({ id: id + '-' + index, text, query: productName + ' ' + intent }))
+      : [{ id, text, query }];
+  }).slice(0, 30);
+}
+
 export function readClaims(db: StudioDatabase, project: string, script: ScriptVersion): ScriptClaim[] {
   if (!script.imported) return [];
   const revision = script.imported.reviewedRevision ?? script.revision;
@@ -80,6 +98,8 @@ export function officialClaimLinks(query: string): string[] {
   if (/deep research/i.test(query)) return [geminiHelp + 'answer/15719111?hl=en',
     'https://blog.google/products-and-platforms/products/gemini/tips-how-to-use-deep-research/'];
   if (/pricing|limits|availability|languages|free|paid|subscription|credits/i.test(query)) return [geminiHelp + 'answer/16275805?hl=en'];
+  if (/upload|documents|uploaded images/i.test(query)) return [geminiHelp + 'answer/14903178?hl=en', geminiHelp + 'answer/13275745?hl=en'];
+  if (/debug|code errors|programming/i.test(query)) return [geminiHelp + 'answer/13275745?hl=en', 'https://ai.google.dev/gemini-api/docs'];
   if (/learning|coding|explanations/i.test(query)) return [
     geminiHelp + 'answer/16448384?hl=en',
     'https://blog.google/products-and-platforms/products/gemini/guided-learning-google-gemini/',
@@ -108,7 +128,7 @@ export function rankClaimSources(query: string, sources: Source[]): ClaimSource[
     const overlap = details.filter((word) => excerptTerms.has(normalize(word))).length;
     const host = new URL(source.url).hostname;
     const official = source.kind === 'official' || (gemini.test(query) && officialHosts.has(host));
-    if (!evidence || source.kind === 'community' || distractor.test(body) ||
+    if (!evidence || source.kind === 'community' || distractor.test(source.title) || productResearchMismatch(query, source.title) ||
       (subject && !words.has(subject)) || (details.length && !overlap)) return [];
     const kind = official ? 'official' : source.kind === 'publication' ? 'publication' : 'web';
     return [{ score: overlap * 3 + (official ? 12 : 0), source: { url: source.url, title: source.title, excerpt: evidence, kind } as ClaimSource }];

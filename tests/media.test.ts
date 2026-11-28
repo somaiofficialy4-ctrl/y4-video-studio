@@ -186,6 +186,8 @@ test('sandboxed Chrome captures a loaded page in native Full HD at 30 FPS', {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const markup = `<!doctype html><title>Native capture fixture</title>
     <link rel="stylesheet" href="/demo.css">
+    <button role="tab" onclick="document.getElementById('probe').src='/tab-probe.png'">Feature</button>
+    <img id="probe" alt="">
     <a href="https://elsewhere.example/demo">External demo</a><a href="/account/demo">Private demo</a>
     <a href="/restricted/demo">Robots-restricted demo</a><a href="/demo">Public demo</a>
     ${Array.from({ length: 10 }, (_, i) => `<section style="background:hsl(${120 + i * 35} 85% 45%)">
@@ -197,6 +199,8 @@ test('sandboxed Chrome captures a loaded page in native Full HD at 30 FPS', {
     },
     response: async (url: string) => {
       visited.push(url);
+      if (url.endsWith('/tab-probe.png')) return { url, status: 200, type: 'image/png', bytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jg1sAAAAASUVORK5CYII=', 'base64') };
       return {
         url, status: 200, csp: undefined, type: url.endsWith('.css') ? 'text/css' : 'text/html',
         bytes: Buffer.from(url.endsWith('.css') ? 'body{margin:0}section{height:90vh;padding:20px}' : markup),
@@ -206,7 +210,9 @@ test('sandboxed Chrome captures a loaded page in native Full HD at 30 FPS', {
   for (const [orientation, width, height] of [['landscape', 1920, 1080], ['portrait', 1080, 1920]] as const) {
     const folder = join(dir, orientation);
     mkdirSync(folder);
-    const result = await capturePage('https://fixture.org/', orientation, folder, '', transport, orientation === 'portrait');
+    const result = await capturePage('https://fixture.org/', orientation, folder, orientation === 'landscape' ? 'Feature' : '', transport,
+      orientation === 'portrait', undefined, orientation === 'landscape' ? { seconds: 8, zoom: 120, signal: new AbortController().signal } : undefined);
+    if (orientation === 'landscape') assert.ok(visited.includes('https://fixture.org/tab-probe.png'), 'The public tab click reached the fixture');
     assert.equal(visited.includes('https://fixture.org/demo'), orientation === 'portrait');
     assert.ok(!visited.some((url) => url.includes('elsewhere.example') || url.includes('/account/') || url.includes('/restricted/')));
     const { stdout } = await run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
@@ -719,6 +725,7 @@ test('website recording reaches the authorized recorder, cancels staging, and pe
   let calls = 0;
   const media = new MediaService(db, directory, async (_url, _orientation, folder, _demo, _navigate, _progress, options) => {
     assert.equal(options?.seconds, 5);
+    assert.equal(options?.zoom, 135);
     if (++calls === 1) {
       entered();
       await new Promise<void>((_resolve, reject) => options?.signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }));
@@ -730,7 +737,7 @@ test('website recording reaches the authorized recorder, cancels staging, and pe
     writeFileSync(preview, 'fixture preview');
     return { width: 1920, height: 1080, duration: 5, codec: 'h264' };
   });
-  const record = () => media.record(project, 'https://fixture.org/demo', 'landscape', 'Authorized demonstration', '', 5);
+  const record = () => media.record(project, 'https://fixture.org/demo', 'landscape', 'Authorized demonstration', '', 5, 135);
   const first = record();
   await ready;
   await assert.rejects(record(), /Wait for/);
@@ -797,4 +804,13 @@ test('public website capture respects robots and verifies native output', {
   assert.ok(lstatSync(result.path).size > 0);
   assert.match(result.title, /GNU General Public License/i);
   assert.ok(progress.some((item) => item.includes('FFprobe')));
+});
+
+test('Gemini feature footage distinguishes document upload, image understanding, debugging and verification', () => {
+  const queries = sceneFootageQueries('Waxaad u diri kartaa sawirro iyo dukumentiyo. Hubi xogta muhiimka ah. Fahamka khaladaadka code-kaaga.', 'What is Google Gemini AI');
+  assert.ok(queries.some(({ text }) => /Gemini upload files documents demo/.test(text)));
+  assert.ok(queries.some(({ text }) => /understand uploaded images/.test(text)));
+  assert.ok(queries.some(({ text }) => /debug code errors/.test(text)));
+  assert.ok(queries.some(({ text }) => /verify inaccurate responses/.test(text)));
+  assert.ok(queries.every(({ text }) => !/data center|image generation/.test(text)));
 });

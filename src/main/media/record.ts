@@ -49,7 +49,7 @@ function recordingError(error: unknown): Error {
   return error instanceof Error ? error : new Error('The website request failed.');
 }
 
-export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }, navigate = false, progress: (message: string) => void = () => {}, options?: { seconds: number; signal: AbortSignal }) {
+export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }, navigate = false, progress: (message: string) => void = () => {}, options?: { seconds: number; zoom?: number; signal: AbortSignal }) {
   const signal = options?.signal;
   signal?.throwIfAborted();
   const requested = publicUrl(value);
@@ -117,12 +117,29 @@ export async function capturePage(value: string, orientation: Orientation, folde
         document.fonts.ready, new Promise<void>((done) => setTimeout(done, 700)),
       ]));
       title = await readablePage(page);
+      if (options?.zoom && options.zoom !== 100) {
+        await page.evaluate((scale) => { document.documentElement.style.zoom = String(scale / 100); }, options.zoom);
+      }
       progress('Recording public page movement…');
       const tab = demo ? page.getByRole('tab', { name: demo, exact: true }) : null;
       if (tab && (await tab.count() !== 1 || !await tab.isVisible())) throw new Error('The requested public tab was not found.');
       recording = await captureFrames(page, size, async () => {
         // Select only an existing visible tab. Network routing still blocks submissions.
-        if (tab) await tab.click({ timeout: 3000, noWaitAfter: true });
+        if (tab) {
+          await tab.scrollIntoViewIfNeeded({ timeout: 3000 });
+          await tab.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            const scale = Number(getComputedStyle(document.documentElement).zoom) || 1;
+            const marker = document.createElement('div');
+            Object.assign(marker.style, { position: 'fixed', zIndex: '2147483647', pointerEvents: 'none',
+              left: rect.x / scale + 'px', top: rect.y / scale + 'px', width: rect.width / scale + 'px', height: rect.height / scale + 'px',
+              border: '3px solid #38bdf8', borderRadius: '8px', boxShadow: '0 0 0 5px #38bdf844' });
+            document.body.append(marker);
+            marker.animate([{ opacity: 0.25 }, { opacity: 1 }, { opacity: 0 }], 1050).onfinish = () => marker.remove();
+          });
+          await page.waitForTimeout(300);
+          await tab.click({ timeout: 3000, noWaitAfter: true });
+        }
         const scroll = (steps: number) => page.evaluate(async (count) => {
           const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
           for (let step = 0; step < count; step++) {
