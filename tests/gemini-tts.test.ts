@@ -329,7 +329,7 @@ test('Local adjustment fits 51.81 seconds to 58 seconds without pitch shift and 
   assert.equal(adjusted.scriptRevision, f.revision);
   assert.equal(adjusted.adjustment?.original, id);
   assert.equal(adjusted.adjustment?.originalDuration, 51.81);
-  assert.ok(adjusted.duration >= 58 && adjusted.duration < 58.04);
+  assert.ok(adjusted.duration >= 57.96 && adjusted.duration <= 58);
   assert.equal((await voice.adjust({ ...request, id: adjusted.id })).id, adjusted.id);
   const custom = await voice.adjust({ ...request, id: adjusted.id, mode: 'speed', value: 1.1 });
   assert.equal(custom.adjustment?.original, id);

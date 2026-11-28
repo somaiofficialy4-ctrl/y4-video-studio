@@ -9,7 +9,7 @@ function master(orientation: Format) {
     streams: [
       { codec_type: 'video', codec_name: 'h264', pix_fmt: 'yuv420p', ...dimensions[orientation],
         avg_frame_rate: '30/1', r_frame_rate: '30/1', nb_read_frames: '1800', duration: '60.000000', start_time: '0.000000' },
-      { codec_type: 'audio', codec_name: 'aac', duration: '59.000000', start_time: '0.000000' },
+      { codec_type: 'audio', codec_name: 'aac', duration: '58.000000', start_time: '0.000000' },
     ],
     format: { format_name: 'mov,mp4,m4a,3gp,3g2,mj2', duration: '60.000000' },
   };
@@ -17,22 +17,25 @@ function master(orientation: Format) {
 
 test('master verification enforces orientation, exact runtime, decoded frames, H.264 and approved AAC duration', () => {
   for (const orientation of ['landscape', 'portrait'] as const) {
-    assert.doesNotThrow(() => checkMaster(master(orientation), orientation, 59));
+    assert.doesNotThrow(() => checkMaster(master(orientation), orientation, 58));
   }
   const fullRange = master('landscape');
   Object.assign(fullRange.streams[0], { pix_fmt: 'yuvj420p' });
-  assert.doesNotThrow(() => checkMaster(fullRange, 'landscape', 59));
-  assert.throws(() => checkMaster(master('landscape'), 'portrait', 59), /video size/);
+  assert.doesNotThrow(() => checkMaster(fullRange, 'landscape', 58));
+  assert.throws(() => checkMaster(master('landscape'), 'portrait', 58), /video size/);
   for (const [key, value] of Object.entries({ r_frame_rate: '60/1', avg_frame_rate: '30000/1001', nb_read_frames: '1799',
     codec_name: 'hevc', pix_fmt: 'yuv422p', duration: '59.999000', start_time: '0.023000' })) {
     const metadata = master('landscape');
     Object.assign(metadata.streams[0], { [key]: value });
-    assert.throws(() => checkMaster(metadata, 'landscape', 59), /video size/);
+    assert.throws(() => checkMaster(metadata, 'landscape', 58), /video size/);
   }
-  assert.throws(() => checkMaster(master('portrait'), 'portrait', 58), /narration duration/);
+  assert.throws(() => checkMaster(master('portrait'), 'portrait', 57.7), /narration duration/);
+  const overlap = master('portrait');
+  overlap.streams[1].duration = '58.008000';
+  assert.throws(() => checkMaster(overlap, 'portrait', 58), /narration duration/);
   const metadata = master('portrait');
   metadata.streams[1].codec_name = 'mp3';
-  assert.throws(() => checkMaster(metadata, 'portrait', 59), /AAC/);
+  assert.throws(() => checkMaster(metadata, 'portrait', 58), /AAC/);
 });
 
 test('queue store permits one outstanding export across projects and retains prior jobs', (t) => {

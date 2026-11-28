@@ -1,7 +1,7 @@
 import { DraftWarning } from './draft-preview.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import { defaultGeminiVoice, geminiTtsModel, geminiVoices, matchingGeminiSettings, maximumRate, minimumRate, maximumTempo, minimumTempo, narrationLimit, narrationTarget, voiceTestText } from '../voice-contracts.ts';
+import { defaultGeminiVoice, geminiTtsModel, geminiVoices, matchingGeminiSettings, maximumRate, minimumRate, maximumTempo, minimumTempo, narrationLimit, narrationMinimum, narrationTarget, voiceTestText } from '../voice-contracts.ts';
 import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceApi, VoiceCheck, VoiceProvider, VoiceState, VoiceVersion } from '../voice-contracts.ts';
 
 declare global { interface Window { studioVoice: VoiceApi } }
@@ -335,9 +335,9 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
           {' · ' + version.voice + ' · script ' + version.scriptRevision + ' · ' + version.duration.toFixed(1) + ' s · ' + (version.outdated ? 'outdated' : version.status)}</option>)}</select></label>}
       {take && <div className="voice-actions">
         <p>{take.duration.toFixed(2)} seconds · {take.voice} · {take.model ?? `Edge TTS · ${percent(take.rate)} rate`} · {take.outdated ? 'Outdated script' : take.status}</p>
-        <p className={take.duration < narrationTarget || take.duration > narrationLimit ? 'error' : 'muted'}>
-          {take.duration < narrationTarget || take.duration > narrationLimit
-            ? 'Final production requires a 58–60 second take. Draft editing can use this take.'
+        <p className={take.duration < narrationMinimum || take.duration > narrationLimit ? 'error' : 'muted'}>
+          {take.duration < narrationMinimum || take.duration > narrationLimit
+            ? 'Final production requires a 57.5–58 second take. Draft editing can use this take.'
             : 'Fits the production window. The branded outro begins at 58 seconds.'}</p>
         {audio && <audio className="voice-player" key={audio} controls preload="metadata" src={audio}
       onPlay={(event) => soloPlayback(event.currentTarget)}
@@ -406,12 +406,12 @@ function DurationControls({ project, take, disabled, apply, restore }: {
   const allowed = (value: number) => Number.isFinite(value) && value >= minimumTempo && value <= maximumTempo;
   const targetRatio = original / Number(target);
   const fitRatio = original / narrationTarget;
-  const eligible = !take.outdated && take.duration >= narrationTarget && take.duration <= narrationLimit;
+  const eligible = !take.outdated && take.duration >= narrationMinimum && take.duration <= narrationLimit;
   return <section className="card panel">
     <h2>Audio Duration &amp; Speed Control</h2>
     <p>Original {original.toFixed(2)} s · Adjusted {adjustment ? `${take.duration.toFixed(2)} s` : '—'} · Speed {adjustment ? adjustment.speed.toFixed(3) : '1.000'}×</p>
-    <p>{eligible ? take.status === 'approved' ? 'Approved and within the 58–60 second production window.'
-      : 'Within the 58–60 second window. Listening review and approval are required.' : 'This take is outside the production window or belongs to an outdated script.'}</p>
+    <p>{eligible ? take.status === 'approved' ? 'Approved and within the 57.5–58 second production window.'
+      : 'Within the 57.5–58 second window. Listening review and approval are required.' : 'This take is outside the production window or belongs to an outdated script.'}</p>
     <p className="muted">Local FFmpeg processing uses the original recording. Changes above 10% can sound less natural.</p>
     {adjustment && Math.abs(adjustment.speed - 1) > .1 && <p role="status">Listen for unnatural pacing before approving this adjustment.</p>}
     <div className="actions">

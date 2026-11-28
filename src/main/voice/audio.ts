@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { maximumTempo, minimumTempo, muuse, narrationLimit, narrationTarget, type TempoRequest } from '../../voice-contracts.ts';
+import { maximumTempo, minimumTempo, muuse, narrationLimit, narrationMinimum, type TempoRequest } from '../../voice-contracts.ts';
 import type { VoiceCheck } from '../../voice-contracts.ts';
 
 const exec = promisify(execFile);
@@ -101,15 +101,15 @@ export async function adjustTempo(source: string, wav: string, mp3: string, requ
     }
     // Atempo uses overlapping windows, so the measured length differs slightly from the ratio.
     // For target mode, fit the measured output from the original with bounded corrective passes.
-    const inProductionWindow = target !== null && target >= narrationTarget && target <= narrationLimit;
-    const aim = inProductionWindow ? Math.max(narrationTarget + .012, Math.min(target, narrationLimit - .012)) : expected;
+    const inProductionWindow = target !== null && target >= narrationMinimum && target <= narrationLimit;
+    const aim = inProductionWindow ? Math.max(narrationMinimum + .012, Math.min(target, narrationLimit - .012)) : expected;
     let duration = 0;
     for (let pass = 0; pass < 3; pass++) {
       await command('ffmpeg', [...options, '-y', '-f', 'wav', '-i', source, '-map', '0:a:0', '-map_metadata', '-1',
         '-af', `atempo=${speed.toFixed(9)}`, '-c:a', 'pcm_s16le', wav], 45_000, signal);
       duration = await inspectDuration(wav, signal);
       if (target === null || (Math.abs(duration - target) <= .04 &&
-          (!inProductionWindow || (duration >= narrationTarget && duration <= narrationLimit)))) break;
+          (!inProductionWindow || (duration >= narrationMinimum && duration <= narrationLimit)))) break;
       speed = Math.max(minimumTempo, Math.min(maximumTempo, speed * duration / aim));
       if (pass === 2) throw new RangeError('FFmpeg could not reach that target within 0.04 seconds. Try a nearby duration.');
     }

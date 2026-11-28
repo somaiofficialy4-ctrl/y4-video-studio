@@ -122,7 +122,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   } : audio, smokeDirectory ? {
     async synthesizeSpeech(_voice, _text, _style, sample) {
       const fixture = join(smokeDirectory, sample ? 'gemini-test.wav' : 'gemini-narration.wav');
-      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `sine=sample_rate=24000:duration=${sample ? 6 : 59}`,
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `sine=sample_rate=24000:duration=${sample ? 6 : 58}`,
         '-ac', '1', '-c:a', 'pcm_s16le', fixture], { timeout: 12_000 });
       return readFileSync(fixture);
     },
@@ -131,7 +131,7 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   registerVoice(voice, handle);
   const providerKeys = new MediaProviderCredentials(dataPath, safeStorage, smoke ? {} : undefined);
   media = new MediaService(db, join(dataPath, 'media'),
-    (url, orientation, folder, demo, navigate, progress) => capturePage(url, orientation, folder, demo, undefined, navigate, progress), undefined,
+    (url, orientation, folder, demo, navigate, progress, options) => capturePage(url, orientation, folder, demo, undefined, navigate, progress, options), undefined,
     smokeDirectory ? {
       search: async (query) => query === 'smartphone' ? [{
         id: 'smoke-smartphone', title: 'Smartphone footage fixture', page: 'https://commons.wikimedia.org/wiki/File:Smoke.webm',
@@ -149,6 +149,10 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine, timeline, typographyFonts);
   const director = new DirectorService(db, design, media, timeline, voice);
   registerDirector(director, handle);
+  const productionTimer = setInterval(() => {
+    try { director.advanceAutomatic(); } catch { /* A workspace can be closed or restored between ticks. */ }
+  }, 3_000).unref();
+  app.once('will-quit', () => clearInterval(productionTimer));
   exportsService = new ExportService(db, design, director, join(__dirname, 'motion'));
   registerExport(exportsService, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
   exportsService.resume();
@@ -708,7 +712,7 @@ app.on('before-quit', (event) => {
     app.quit();
   });
 });
-app.on('will-quit', () => { proofEngine?.close(); voice?.close(); ai?.close(); database?.close(); });
+app.on('will-quit', () => { proofEngine?.close(); media?.close(); voice?.close(); ai?.close(); database?.close(); });
 process.once('exit', () => {
   if (operationsSmoke) rmSync(operationsSmoke, { recursive: true, force: true });
   if (smokeDirectory) rmSync(smokeDirectory, { recursive: true, force: true });

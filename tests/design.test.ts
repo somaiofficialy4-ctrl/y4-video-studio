@@ -63,7 +63,7 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   const voice = new VoiceService(db, join(dir, 'voice'), {
     check: async () => ({ voice: muuse, available: true, ffmpeg: true, ffprobe: true, message: 'fixture' }),
     synthesize: async (_input, output) => { writeFileSync(output, 'voice'); },
-    process: async (_input, wav, mp3) => { writeFileSync(wav, 'voice'); writeFileSync(mp3, 'voice'); return 59.01; },
+    process: async (_input, wav, mp3) => { writeFileSync(wav, 'voice'); writeFileSync(mp3, 'voice'); return 58; },
   });
   const media = new MediaService(db, join(dir, 'clips'), async () => { throw new Error('unexpected recording'); },
     async (_source, preview) => {
@@ -98,7 +98,7 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   media.assign({ project, voice: take.id, scene: 1, assets: [list[2].id] });
   media.assign({ project, voice: take.id, scene: 2, assets: [list[3].id] });
   const sequence = sequenceStoryboard(media.state(project));
-  assert.equal(sequence.narrationFrames, 1770);
+  assert.equal(sequence.narrationFrames, 1740);
   assert.deepEqual(sequence.scenes[0].clips.map(({ id }) => id), [list[1].id, list[0].id]);
   assert.equal(sequence.scenes[0].clips[0].frames, sequence.scenes[0].clips[1].from);
   assert.equal(sequence.scenes[0].clips[1].provenance, 'AI illustration');
@@ -238,10 +238,12 @@ test('draft timing preserves the full take and placed footage and shares the out
   assert.deepEqual(previewTiming(59, []), { outroFrom: 1770, frames: 1830 });
   assert.deepEqual(previewTiming(63, [{ ...coverage[0], frames: 1891 }]), { outroFrom: 1891, frames: 1951 });
   assert.deepEqual(previewTiming(63, [...coverage, { ...cta, frames: 755 }]), { outroFrom: 1135, frames: 1890 });
-  assert.match(narrationTimingIssue(38.6)!, /38.60 s.*58–60/);
-  assert.match(narrationTimingIssue(63)!, /63.00 s.*58–60/);
+  assert.match(narrationTimingIssue(38.6)!, /38.60 s.*57.5–58/);
   assert.equal(narrationTimingIssue(58), null);
-  assert.equal(narrationTimingIssue(60), null);
+  assert.match(narrationTimingIssue(58.01)!, /requires silence/);
+  assert.match(narrationTimingIssue(63)!, /63.00 s.*57.5–58/);
+  assert.equal(narrationTimingIssue(58), null);
+  assert.match(narrationTimingIssue(60)!, /requires silence/);
   assert.ok(narrationTimingIssue(60.001));
   const longPlan = { source: { script: 1, voice: 'voice', storyboard: 'fixture' }, narrationFrames: 1890,
     scenes: [{ index: 0, from: 0, frames: 1890, clips: [], motion: true, narration: 'Example' }] };

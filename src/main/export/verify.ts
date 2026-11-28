@@ -1,3 +1,4 @@
+import { narrationLimit, narrationMinimum } from '../../voice-contracts.ts';
 import { execFile } from 'node:child_process';
 import { open } from 'node:fs/promises';
 import { promisify } from 'node:util';
@@ -34,7 +35,7 @@ export function checkMaster(metadata: { streams: Stream[]; format: { format_name
   }
   const audioSeconds = Number(audio?.duration);
   if (audio?.codec_name !== 'aac' || Number(audio.start_time) !== 0 || !Number.isFinite(audioSeconds) ||
-      audioSeconds < 57.95 || audioSeconds > duration ||
+      audioSeconds < narrationMinimum || audioSeconds > narrationLimit ||
       (narrationSeconds !== undefined && Math.abs(audioSeconds - narrationSeconds) > 0.05)) {
     throw new Error(`The ${orientation} master failed the approved narration duration or AAC check.`);
   }

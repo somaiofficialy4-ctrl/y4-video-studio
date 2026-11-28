@@ -265,7 +265,7 @@ test('Draft Preview enables local production modules while blocking final approv
   assert.equal(imported.content?.source.script, draft.revision);
   assert.equal(imported.content?.narrationFrames, 1158);
   assert.ok(imported.narrationUrl);
-  assert.ok(imported.issues.some(({ message }) => /38.60 s.*58–60/.test(message)));
+  assert.ok(imported.issues.some(({ message }) => /38.60 s.*57.5–58/.test(message)));
   const studio = design.state(project);
   assert.equal(studio.draftPreview, true);
   assert.ok(studio.manifest.narration);

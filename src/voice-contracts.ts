@@ -2,7 +2,8 @@ import { y4Editorial } from './editorial.ts';
 
 export const muuse = 'so-SO-MuuseNeural';
 export const narrationTarget = y4Editorial.narrationSeconds;
-export const narrationLimit = 60;
+export const narrationMinimum = 57.5;
+export const narrationLimit = narrationTarget;
 export const geminiTtsModel = 'gemini-3.8-flash-tts';
 export const geminiVoices = { Charon: 'Informative', Iapetus: 'Clear', Orus: 'Firm', Puck: 'Upbeat' } as const;
 export type GeminiVoice = keyof typeof geminiVoices;

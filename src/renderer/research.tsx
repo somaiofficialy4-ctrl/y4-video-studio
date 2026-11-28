@@ -1,3 +1,4 @@
+import type { DirectorPlan } from '../director-contracts.ts';
 import { ClaimResearch } from './claim-research.tsx';
 import type { ContentResearch } from './content.tsx';
 import { useEffect, useState } from 'react';
@@ -100,6 +101,43 @@ export function ResearchPage({ projects, initialProject, imported, initialTopic,
   </>;
 }
 
+function EditorialReview({ project, reports }: { project: string; reports: ResearchReport[] | null }) {
+  const [plan, setPlan] = useState<DirectorPlan | null>(null);
+  const [reviewed, setReviewed] = useState(false);
+  const { busy, error, run, setError } = useOperation();
+  useEffect(() => {
+    let active = true;
+    void window.studioDirector.state(project).then((result) => { if (active) setPlan(result); })
+      .catch((failure: unknown) => { if (active) setError(plainError(failure)); });
+    return () => { active = false; };
+  }, [project, reports, setError]);
+  const review = plan?.editorial;
+  return <section className="card panel form" aria-label="Editorial review">
+    <h2>Editorial review</h2>
+    <p>{review ? `Approved Somali script revision ${review.revision} · ${review.approved ? 'Editorial approval current' : 'Editorial approval pending'}`
+      : 'Approve the current script and prepare a Director plan to start editorial review.'}</p>
+    {review?.sources.map(({ url, checked }) => <p key={url}>{url} · {checked ? 'Source claims checked' : 'Claims need verification in Saved research'}</p>)}
+    {review && !review.approved && <fieldset key={review.revision} disabled={busy}>
+      <label><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} />
+        I reviewed the Somali wording, grammar, pronunciation, factual support, citation relevance, and source reuse rights.
+        {plan?.factMode === 'no-claims' && ' This narration makes no factual claims requiring citations.'}</label>
+      {plan?.factToken && <button className="primary" disabled={!reviewed} onClick={() => void run(async () => {
+        let current = await window.studioDirector.state(project);
+        if (!current || current.editorial?.revision !== review.revision) throw new Error('The script changed. Reopen and review the new revision.');
+        if (current.status === 'proposed') current = await window.studioDirector.change({ project, revision: current.revision, change: 'approve' });
+        if (!current.factToken) throw new Error('Verify the current source claims before approving.');
+        setPlan(await window.studioDirector.change({ project, revision: current.revision, change: 'confirm-facts', token: current.factToken }));
+        setReviewed(false);
+      })}>Approve editorial review</button>}
+      {!plan?.factToken && <p>Check the cited claims below. Add or correct supporting citations in Script Editor as needed. Approve media reuse separately in Media Library.</p>}
+    </fieldset>}
+    {!!review?.history.length && <details><summary>Editorial review history</summary><ul>
+      {review.history.map(({ revision, at }) => <li key={revision + ':' + at}>Revision {revision} · {new Date(at).toLocaleString()}</li>)}
+    </ul></details>}
+    {error && <p role="alert" className="error">{error}</p>}
+  </section>;
+}
+
 function PublicResearch({ projects, initialProject, imported, initialTopic, initialUrl }: {
   projects: Project[]; initialProject: string; imported?: ContentResearch; initialTopic?: string; initialUrl?: string;
 }) {
@@ -144,6 +182,7 @@ function PublicResearch({ projects, initialProject, imported, initialTopic, init
       </fieldset>
       <Feedback error={error} notice={notice} />
     </form>
+    {scope && <EditorialReview key={scope} project={scope} reports={reports} />}
     <section className="card panel">
       <h2>Saved research</h2>
       {!reports && !error && <p className="muted">Loading research…</p>}

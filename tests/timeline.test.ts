@@ -56,7 +56,11 @@ test('Narration calibration learns from distinct approved Charon takes with comp
   take(similar, 130);
   assert.equal(narrationEstimate(studio, target).basis, 'compatible');
   assert.equal(narrationEstimate(studio, target).wordsPerMinute, 120);
-  take(target, 104);
+  const source = take(target, 104, { approved: false });
+  studio.db.prepare(`INSERT INTO voice_versions(id,project,scriptRevision,asset,rate,status,created)
+    VALUES ('approved-adjusted',?,?,?,0,'approved',101)`).run(target, source.script.revision, source.asset);
+  studio.db.prepare(`INSERT INTO voice_adjustments(take,original,originalDuration,speed,target)
+    VALUES ('approved-adjusted',?,?,1.01,58)`).run('take-' + index, source.duration);
   const calibrated = narrationEstimate(studio, target);
   assert.equal(calibrated.basis, 'project');
   assert.equal(calibrated.samples, 2);

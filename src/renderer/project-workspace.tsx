@@ -30,29 +30,24 @@ export function ProjectControls({ project, state, tool, update, open, save }: {
   useEffect(() => {
     let current = true;
     const refresh = async () => {
-      if (document.hidden || updating.current) return;
-      updating.current = true;
+      if (document.hidden) return;
       try {
-        let next = await window.studioDirector.state(project.id);
-        if (current) setPlan(next);
-        if (current && running && next?.status === 'active' && next.next) {
-          setBusy(true);
-          next = await window.studioDirector.change({ project: project.id, revision: next.revision, change: 'apply', token: next.next.token });
-          if (current) { setPlan(next); setError(''); }
-        }
+        const next = await window.studioDirector.state(project.id);
+        if (current && !updating.current) setPlan(next);
       } catch (failure) {
         if (current) setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, '') :
           'Production status could not be refreshed.');
-      } finally {
-        updating.current = false;
-        setBusy(false);
       }
     };
     void refresh();
     const timer = setInterval(() => void refresh(), 5_000);
     return () => { current = false; clearInterval(timer); };
-  }, [project.id, tool, running]);
+  }, [project.id, tool]);
   const ready = plan?.steps.filter((step) => step.ready).length ?? 0;
+  const waiting = plan?.progress.active ? 'Running' : plan?.status === 'interrupted' ? 'Failed · retry available' :
+    plan?.finalCurrent ? 'Final approval recorded' : plan?.voice ? 'Waiting for voice request authorization' :
+      plan?.factToken ? 'Waiting for editorial approval in Research Center' :
+        plan?.next && running ? 'Local operation queued' : 'Waiting for a dependency or approval';
 
   async function prepare() {
     if (updating.current) return;
@@ -78,7 +73,7 @@ export function ProjectControls({ project, state, tool, update, open, save }: {
 
   function move(index: number) { open(stages[index].tools[0], index); }
   return <section className="card panel project-workflow" aria-label="Production workspace">
-    <div className="panel-heading"><div><h2>{project.title}</h2><p className="muted">{stage.title} · {state.paused ? 'Paused' : plan?.finalCurrent ? 'Production approved' : 'In production'}</p></div>
+    <div className="panel-heading"><div><h2>{project.title}</h2><p className="muted">{stage.title} · {state.paused ? 'Paused' : state.mode === 'Manual' ? 'Manual production' : waiting}</p></div>
       <div>{plan ? <><p>{Math.round(plan.progress.completed / plan.progress.total * 100)}% of production milestones complete</p>
         <p className="muted">{ready}/{plan.steps.length} approval readiness checks ready</p></> : <p>Production checks pending</p>}</div></div>
     {plan && <><progress aria-label="Production milestones complete" max={plan.progress.total} value={plan.progress.completed} />
@@ -106,8 +101,8 @@ export function ProjectControls({ project, state, tool, update, open, save }: {
           onClick={() => update({ ...state, automaticStarted: false })}>Cancel automatic production</button>}
       </>}
     </div>
-    {state.mode === 'Automatic' && <p className="muted">While this workspace is open, AI Director applies eligible local storyboard, timeline and scene look steps. Complete requested approvals in the production tools.</p>}
-    {error && <p role="alert" className="error">{error}</p>}
+    {state.mode === 'Automatic' && <p className="muted">Automatic production prepares eligible storyboards, timelines and scene looks in the background. Review the current dependency or approval below.</p>}
+    {(error || plan?.localError) && <p role="alert" className="error">{error || plan?.localError}</p>}
     <div className="actions"><button className="secondary" disabled={state.stage === 0} onClick={() => move(state.stage - 1)}>Back</button>
       <button className="primary" disabled={state.stage === stages.length - 1} onClick={() => move(state.stage + 1)}>Next</button></div>
   </section>;

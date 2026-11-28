@@ -31,6 +31,9 @@ export interface DirectorPlan {
   factMode?: 'cited' | 'no-claims';
   voice?: { token: string; provider: VoiceProvider };
   running?: boolean;
+  localError?: string;
+  editorial?: { revision: number; approved: boolean; history: { revision: number; at: number }[];
+    sources: { url: string; checked: boolean }[] };
   progress: { completed: number; total: number; active?: string; blockers: string[] };
   steps: { stage: DirectorStage; ready: boolean; detail: string }[];
   issues: string[];

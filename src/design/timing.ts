@@ -1,3 +1,4 @@
+import { narrationLimit, narrationMinimum } from '../voice-contracts.ts';
 import { fps, outroStart, totalFrames, type DesignScene } from './contracts.ts';
 
 export const outroFrames = totalFrames - outroStart;
@@ -13,16 +14,17 @@ export function previewTiming(narrationSeconds: number | null, scenes: readonly 
   const sceneEnd = scenes.reduce((end, scene) => Math.max(end, scene.from + scene.frames), 0);
   // A standalone spoken CTA already has a storyboard scene. Keep the audio intact and
   // use its planned boundary for branding, with at least two seconds of visible outro.
-  const outroFrom = last?.branding ? last.from : Math.max(sceneEnd, narrationEnd);
+  const productionFloor = narrationTimingIssue(narrationSeconds) ? 0 : outroStart;
+  const outroFrom = last?.branding ? last.from : Math.max(productionFloor, sceneEnd, narrationEnd);
   return { outroFrom, frames: Math.max(sceneEnd, narrationEnd, outroFrom + outroFrames) };
 }
 
 export function narrationTimingIssue(seconds: number | null) {
-  if (seconds !== null && Number.isFinite(seconds) && seconds >= outroStart / fps && seconds <= totalFrames / fps) {
+  if (seconds !== null && Number.isFinite(seconds) && seconds >= narrationMinimum && seconds <= narrationLimit) {
     return null;
   }
   const measured = seconds === null ? 'Narration is unavailable.' : `Approved narration is ${seconds.toFixed(2)} s.`;
-  return `${measured} For a 60-second export, approve a 58–60 second take and replan its moving footage. Aim for 58 seconds to leave the branded outro silent.`;
+  return `${measured} For a 60-second export, approve a 57.5–58 second take and replan its moving footage. The branded outro starts at 58 seconds and requires silence.`;
 }
 
 export function productionCoverageIssue(narrationSeconds: number, scenes: readonly DesignScene[]) {

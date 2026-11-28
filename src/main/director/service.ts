@@ -25,6 +25,8 @@ interface Saved {
   reviewed: Partial<Record<Format, string>>;
   final?: string;
   factual?: string;
+  editorialHistory?: { revision: number; at: number }[];
+  localError?: string;
   voiceAttempt?: number;
   pending?: DirectorAction | 'voice';
 }
@@ -95,8 +97,10 @@ export class DirectorService {
     const accepted = notes.flatMap(({ text }) => text.startsWith('Preferred template ') ? [text.slice(19)] : []);
     const proposedLooks = timelineReady ? proposeLooks(timeline, design, saved.format, [...choices.favorites, ...accepted.filter((id): id is TemplateId => catalog.some((entry) => entry.id === id))], choices.recent, rejected) : [];
     const looks = saved.focusScene === undefined ? proposedLooks : proposedLooks.filter(({ scene }) => scene === saved.focusScene);
-    const action: DirectorAction | undefined = !factsReady || durationIssue ? undefined :
-      !media.scenes.length ? 'storyboard' : !footage ? undefined :
+    const workflow = this.studio.db.prepare("SELECT json_extract(state,'$.mode') AS mode,json_extract(state,'$.automaticStarted') AS started FROM project_workflows WHERE project=?").get(project);
+    const automatic = workflow?.mode === 'Automatic' && workflow.started === 1;
+    const action: DirectorAction | undefined = !media.scenes.length && script && media.voice && (automatic || (factsReady && !durationIssue))
+      ? 'storyboard' : !factsReady || durationIssue || !footage ? undefined :
       !timeline.content ? 'timeline' : timelineReady && looks.length ? 'look' : undefined;
     // The approval is bound to the already-approved production revision and validated source set.
     let fingerprint: string | undefined;
@@ -112,6 +116,10 @@ export class DirectorService {
       !!media.voice && !durationIssue, !!media.scenes.length, footage, design.approval === 'approved' && !design.draftPreview,
       timelineReady, finalCurrent];
     const plan: DirectorPlan = {
+      editorial: script ? { revision: script.revision, approved: factsReady, history: saved.editorialHistory ?? [],
+        sources: citations.map((url) => ({ url, checked: claims.some((claim) => claim[2] === url) &&
+          claims.filter((claim) => claim[2] === url).every((claim) => claim[3] === 'user-verified') })) } : undefined,
+      localError: saved.localError,
       progress: {
         completed: productionStages.filter(Boolean).length,
         total: productionStages.length,
@@ -145,6 +153,27 @@ export class DirectorService {
     return { plan, fingerprint, renderFingerprint, factKey, timeline };
   }
 
+  advanceAutomatic(): void {
+    for (const [project, workflow] of Object.entries(this.studio.workflows())) {
+      if (workflow.mode !== 'Automatic' || !workflow.automaticStarted || workflow.paused || workflow.archived) continue;
+      const row = this.row(project);
+      if (!row || row.saved.status !== 'active' || row.saved.pending) continue;
+      try {
+        const plan = this.inspect(project, row.saved, row.revision).plan;
+        if (!plan.next) continue;
+        this.change(project, row.revision, 'apply', plan.next.token);
+      } catch {
+        const latest = this.row(project);
+        if (latest?.saved.status === 'active') {
+          latest.saved.status = 'interrupted';
+          latest.saved.localError = 'Local production stopped. Review the project inputs before retrying.';
+          this.write(project, latest.revision, latest.saved);
+        }
+      }
+      return;
+    }
+  }
+
   exportApproval(project: string) {
     const row = this.row(project);
     if (row) {
@@ -172,7 +201,7 @@ export class DirectorService {
     const sceneMatch = /\b(?:scene|muuqaalka)\s+(\d{1,2})\b/i.exec(request);
     const focusScene = sceneMatch && +sceneMatch[1] > 0 ? +sceneMatch[1] - 1 : undefined;
     this.write(project, revision, { source, language, format, focus, focusScene, history: previous?.saved.history, status: 'proposed', reviewed: previous?.saved.reviewed ?? {},
-      factual: previous?.saved.factual, voiceAttempt: previous?.saved.voiceAttempt });
+      factual: previous?.saved.factual, editorialHistory: previous?.saved.editorialHistory, voiceAttempt: previous?.saved.voiceAttempt });
     return this.state(project)!;
   }
 
@@ -191,9 +220,15 @@ export class DirectorService {
     }
     if (change === 'approve' && saved.status === 'proposed') saved.status = 'active';
     else if (change === 'pause' && saved.status === 'active') saved.status = 'paused';
-    else if (change === 'resume' && ['paused', 'interrupted'].includes(plan.status)) saved.status = 'active';
+    else if (change === 'resume' && ['paused', 'interrupted'].includes(plan.status)) {
+      saved.status = 'active';
+      delete saved.localError;
+    }
     else if (change === 'cancel' && ['proposed', 'active', 'paused', 'interrupted'].includes(saved.status)) saved.status = 'cancelled';
-    else if (change === 'confirm-facts' && saved.status === 'active' && factKey && token && token === plan.factToken) saved.factual = factKey;
+    else if (change === 'confirm-facts' && ['active', 'paused'].includes(saved.status) && factKey && token && token === plan.factToken && plan.editorial) {
+      saved.factual = factKey;
+      saved.editorialHistory = [...(saved.editorialHistory ?? []), { revision: plan.editorial.revision, at: Date.now() }].slice(-100);
+    }
     else if (change === 'review' && renderFingerprint && saved.status === 'active' && fingerprint && format && token === plan.reviewToken &&
       this.design.hasReviewRender(project, format, renderFingerprint)) {
       saved.reviewed[format] = fingerprint;
@@ -214,6 +249,7 @@ export class DirectorService {
       } catch (error) {
         delete saved.pending;
         saved.status = 'interrupted';
+        saved.localError = 'The local ' + plan.next.action + ' step failed. Review its inputs and retry.';
         this.write(project, revision, saved);
         throw error;
       }

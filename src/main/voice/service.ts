@@ -287,7 +287,7 @@ export class VoiceService {
     };
     checkScript();
     const source = this.validateFile(original.asset, 'wav');
-    const hash = hashInput(['voice-tempo-v1', original.id, mode, value]);
+    const hash = hashInput(['voice-tempo-v2', original.id, mode, value]);
     const cached = this.db.db.prepare(`SELECT ${versionColumns} FROM ${versionSource}
       WHERE v.project=? AND a.hash=?`).get(project, hash) as VersionRow | undefined;
     if (cached && this.fileIsAvailable(cached.asset)) return this.version(cached, revision);

@@ -16,7 +16,7 @@ function fixture() {
   const db = new StudioDatabase(':memory:');
   const project = db.create({ title: 'AI news', category: 'AI', notes: '' }).id;
   const research = new ResearchData(db.db);
-  const media = { scenes: [], voice: 'accepted', voiceDuration: 59 } as unknown as MediaState;
+  const media = { scenes: [], voice: 'accepted', voiceDuration: 58 } as unknown as MediaState;
   const timeline = { content: null, epoch: 0, issues: [], previewScenes: [] } as unknown as TimelineState;
   const design = { approval: 'approved', revision: 1, preview: { frames: 1830 }, settings: defaultDesign, issues: [],
     recommendation: 'news', reason: '', manifest: { title: 'Go’aamada AI', scenes: [] } } as unknown as DesignState;
@@ -119,6 +119,38 @@ test('scene proposals use catalog typography and preserve project and scene over
   assert.ok(proposed[0].typography?.animation && proposed[0].typography?.effect && proposed[0].typography?.font);
   assert.deepEqual(proposeLooks(f.timeline, { ...f.design, settings: { ...defaultDesign, template: 'demo',
     typography: { design: 'automatic' } } }, 'portrait', [], []), []);
+});
+
+test('automatic production waits for voice, persists pause, and plans an approved take once without clearing editorial review', (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  script(f);
+  f.media.voice = null;
+  f.media.voiceDuration = null;
+  const director = f.reopen();
+  let plan = director.propose(f.project, 0, 'custom', '', 'landscape');
+  plan = director.change(f.project, plan.revision, 'approve');
+  const workflow = { stage: 2, mode: 'Automatic', automaticStarted: true, paused: false, archived: false, format: 'landscape' } as const;
+  f.db.saveWorkflow(f.project, workflow);
+  director.advanceAutomatic();
+  assert.equal(f.runs(), 0);
+  f.media.voice = 'approved-voice';
+  f.media.voiceDuration = 58.008;
+  f.db.saveWorkflow(f.project, { ...workflow, paused: true });
+  f.reopen().advanceAutomatic();
+  assert.equal(f.runs(), 0);
+  f.db.saveWorkflow(f.project, workflow);
+  const resumed = f.reopen();
+  resumed.advanceAutomatic();
+  resumed.advanceAutomatic();
+  assert.equal(f.runs(), 1);
+  plan = resumed.state(f.project)!;
+  assert.equal(plan.editorial?.approved, false);
+  assert.equal(plan.steps.find(({ stage }) => stage === 'narration')?.ready, false);
+  assert.throws(() => resumed.exportApproval(f.project), /factual claims/);
+  plan = resumed.change(f.project, plan.revision, 'confirm-facts', plan.factToken);
+  assert.equal(plan.editorial?.approved, true);
+  assert.deepEqual(plan.editorial?.history.map(({ revision }) => revision), [1]);
 });
 
 test('explicit Director narration authorization is scoped and replay-safe through the shared provider service', async (t) => {

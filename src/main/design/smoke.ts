@@ -186,7 +186,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       await waitFor(() => document.body.textContent.includes('this project’s preferred voice'), 'Gemini preference');
       if ((await voice.state(options.project)).preferredGemini?.voice !== 'Charon') throw new Error('Gemini preference did not persist.');
       const result = await voice.generate({ ...options, confirmed: true });
-      if (result.provider !== 'gemini' || Math.abs(result.duration - 59) > 0.03 || result.status !== 'preview') {
+      if (result.provider !== 'gemini' || Math.abs(result.duration - 58) > 0.03 || result.status !== 'preview') {
         throw new Error('Gemini narration metadata failed: ' + JSON.stringify(result));
       }
       return result;
@@ -233,7 +233,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         return adjusted.duration;
       })()
     `);
-    assert.ok(timing >= 58 && timing <= 58.04);
+    assert.ok(timing >= 57.96 && timing <= 58);
     console.log('Voice tempo smoke verified local fitting, both previews, explicit review, and restoring the original.');
   }
   media.plan(motionProject.id);
@@ -539,7 +539,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         for (const [format, width, height] of [['landscape', 1920, 1080], ['portrait', 1080, 1920]] as const) {
           const master = join(output, `${format}.mp4`);
           verifyMotion(master, width, height, 60);
-          verifyNarration(master, 59);
+          verifyNarration(master, 58);
           verifyOutro(master, 59.8);
           verifyMotionSamples(master);
         }
@@ -637,7 +637,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     outputLocation: join(directory, 'invalid-production.mp4'), cancelSignal: makeCancelSignal().cancelSignal, profile: 'production',
   });
   for (const narrationSeconds of [38.6, 63]) {
-    await assert.rejects(() => checkExport({ ...state, narrationSeconds }), /approve a 58–60 second take/);
+    await assert.rejects(() => checkExport({ ...state, narrationSeconds }), /approve a 57.5–58 second take/);
   }
   const [firstScene, ...rest] = state.manifest.scenes;
   await assert.rejects(() => checkExport({
@@ -876,7 +876,8 @@ function verifyMotion(path: string, width: number, height: number, seconds: numb
 function verifyNarration(path: string, expectedSeconds: number) {
   const duration = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0',
     '-show_entries', 'stream=duration', '-of', 'csv=p=0', path], { encoding: 'utf8', timeout: 9000 });
-  assert.ok(Math.abs(Number(duration) - expectedSeconds) < .05, 'The native master narration duration changed.');
+  assert.ok(Math.abs(Number(duration) - expectedSeconds) < .05 && Number(duration) <= 58,
+    'The native master narration duration changed or overlaps the outro.');
   const audio = spawnSync('ffmpeg', ['-nostdin', '-hide_banner', '-i', path, '-vn',
     '-af', 'silencedetect=noise=-45dB:d=0.04', '-f', 'null', '-'], { timeout: 20_000, encoding: 'utf8' });
   assert.equal(audio.status, 0, 'Could not analyze native master narration.');

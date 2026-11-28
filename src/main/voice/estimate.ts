@@ -19,7 +19,10 @@ export function narrationEstimate(db: StudioDatabase, project: string): Narratio
   const rows = db.db.prepare(`SELECT v.project,a.asset,a.hash,a.calibrationProfile,a.duration,s.payload
     FROM voice_versions v JOIN voice_assets a ON v.asset=a.asset
     JOIN script_versions s ON v.project=s.project AND v.scriptRevision=s.revision
-    WHERE v.calibrationApprovedAt IS NOT NULL AND v.status!='rejected' AND a.model=? AND a.voice='Charon' AND a.provider='gemini'
+    WHERE (v.calibrationApprovedAt IS NOT NULL OR EXISTS (
+      SELECT 1 FROM voice_adjustments j JOIN voice_versions tuned ON tuned.id=j.take
+      WHERE j.original=v.id AND tuned.project=v.project AND tuned.scriptRevision=v.scriptRevision AND tuned.status='approved'
+    )) AND v.status!='rejected' AND a.model=? AND a.voice='Charon' AND a.provider='gemini'
     ORDER BY (v.project=?) DESC,v.calibrationApprovedAt DESC,v.rowid DESC LIMIT 100`).all(geminiTtsModel, project) as unknown as Recording[];
   const style = speechStyle(settings, false);
   const profile = speechHash(settings.voice, '', style, false);
