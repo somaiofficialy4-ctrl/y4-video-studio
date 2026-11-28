@@ -159,7 +159,12 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         [...node.options].some(option => option.value === 'gemini')), 'Provider selection');
       provider.value = 'gemini';
       provider.dispatchEvent(new Event('change', { bubbles: true }));
-      (await waitFor(() => button('Generate Gemini test'), 'Gemini test control')).click();
+      const authorizeSpeech = () => [...document.querySelectorAll('input[type="checkbox"]')].find(node =>
+        node.closest('label')?.textContent.includes('authorize one Gemini speech request'));
+      const authorization = await waitFor(authorizeSpeech, 'One-request authorization');
+      if (!button('Generate Gemini test')?.disabled) throw new Error('Gemini generation enabled without permission.');
+      authorization.click();
+      (await waitFor(() => !button('Generate Gemini test')?.disabled && button('Generate Gemini test'), 'Gemini test control')).click();
       const audio = await waitFor(() => document.querySelector('audio[aria-label="Charon voice test"]'), 'Gemini audition audio');
       audio.muted = true;
       await audio.play();
@@ -170,7 +175,14 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       let denied = false;
       try { await voice.generate({ ...options, confirmed: true }); } catch { denied = true; }
       if (!denied) throw new Error('Gemini sample approval was bypassed.');
-      (await waitFor(() => button('Approve Gemini test and prefer voice'), 'Gemini audition approval')).click();
+      await tool('Script Editor');
+      await tool('Voice Studio');
+      await waitFor(authorizeSpeech, 'Restored Gemini provider');
+      if (authorizeSpeech().checked) throw new Error('Speech authorization survived workspace navigation.');
+      (await waitFor(() => {
+        const approve = button('Approve Gemini test and prefer voice');
+        return approve && !approve.disabled && approve;
+      }, 'Gemini cached audition approval')).click();
       await waitFor(() => document.body.textContent.includes('this project’s preferred voice'), 'Gemini preference');
       if ((await voice.state(options.project)).preferredGemini?.voice !== 'Charon') throw new Error('Gemini preference did not persist.');
       const result = await voice.generate({ ...options, confirmed: true });

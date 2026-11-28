@@ -155,13 +155,20 @@ test('Gemini auditions, cache, MP3/WAV, reopening, provider failure and storyboa
   media.review(f.project, asset.id, true, '');
   media.assign({ project: f.project, voice: edge.id, scene: 0, assets: [asset.id] });
   await assert.rejects(voice.generateSelected({ ...options, confirmed: true }), /approve a Gemini test/);
-  const sample = await voice.sample(f.project, 'gemini', settings);
+  await assert.rejects(voice.sample(f.project, 'gemini', settings), /Authorize one Gemini request/);
+  const sample = await voice.sample(f.project, 'gemini', settings, false, true);
+  const recovered = new VoiceService(f.db, join(f.folder, 'audio'), audio);
+  assert.equal(recovered.state(f.project).provider, 'gemini');
+  assert.deepEqual(recovered.state(f.project).geminiSettings, settings);
+  assert.equal(recovered.state(f.project).busy, false);
+  assert.ok(recovered.sampleBytes(f.project, sample.id).byteLength > 1000);
   assert.ok(Math.abs(sample.duration - 6) < 0.02);
   assert.ok(voice.sampleBytes(f.project, sample.id).byteLength > 1000);
   assert.throws(() => voice.review(f.project, sample.id, 'approved'), /not be found/);
   assert.equal((await voice.sample(f.project, 'gemini', settings)).id, sample.id);
   assert.equal(requests, 1);
-  assert.deepEqual(voice.reviewSample(f.project, sample.id, true).preferredGemini, settings);
+  assert.deepEqual(recovered.reviewSample(f.project, sample.id, true).preferredGemini, settings);
+  assert.equal(requests, 1);
   await assert.rejects(voice.generateSelected(options), /Explicitly approve/);
   const take = await voice.generateSelected({ ...options, confirmed: true });
   assert.equal(take.provider, 'gemini');
@@ -201,7 +208,7 @@ test('A test rendition outside the short duration window cannot establish a Gemi
     synthesizeSpeech: async () => fixtureWav(26),
     noteSpeechCache: () => { throw new Error('An invalid audition must not enter the cache.'); },
   });
-  await assert.rejects(voice.sample(f.project, 'gemini', defaultGeminiVoice), /expected 1–25 seconds/);
+  await assert.rejects(voice.sample(f.project, 'gemini', defaultGeminiVoice, false, true), /expected 1–25 seconds/);
   assert.deepEqual(voice.state(f.project).samples, []);
   assert.equal(voice.state(f.project).preferredGemini, null);
 });

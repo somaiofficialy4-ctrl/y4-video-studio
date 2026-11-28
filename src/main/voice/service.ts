@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import type { StudioDatabase } from '../database.ts';
 import { ResearchData } from '../research/data.ts';
 import { projectId } from '../validation.ts';
-import { geminiTtsModel, muuse, voiceTestText } from '../../voice-contracts.ts';
+import { defaultGeminiVoice, geminiTtsModel, matchingGeminiSettings, muuse, voiceTestText } from '../../voice-contracts.ts';
 import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceGeneration, VoiceProvider, VoiceSample, VoiceState, VoiceVersion, VoiceAdjustment, TempoRequest } from '../../voice-contracts.ts';
 import { applyPronunciation, pronunciationEntry, pronunciationTerm, spokenNarration } from './pronunciation.ts';
 import { adjustTempo, type VoiceAudio } from './audio.ts';
@@ -31,7 +31,7 @@ export function savedRate(db: StudioDatabase, project: string): number {
 }
 
 export class VoiceService {
-  private job?: { project: string; controller: AbortController };
+  private job?: { project: string; controller: AbortController; startedAt: number };
   private probing?: ReturnType<VoiceAudio['check']>;
   constructor(private readonly db: StudioDatabase, private readonly folder: string, private readonly audio: VoiceAudio,
     private readonly gemini?: GeminiSpeech) {
@@ -73,15 +73,31 @@ export class VoiceService {
     this.db.db.prepare('INSERT INTO voice_settings VALUES (?,?) ON CONFLICT(project) DO UPDATE SET rate=excluded.rate').run(project, rate);
     return this.state(project);
   }
+  setPreferences(project: string, provider: VoiceProvider, settings: GeminiVoiceSettings): VoiceState {
+    this.db.open(project);
+    if (this.job?.project === project) throw new Error('Wait for voice generation before changing its settings.');
+    this.db.db.prepare(`INSERT INTO voice_preferences VALUES (?,?,?)
+      ON CONFLICT(project) DO UPDATE SET provider=excluded.provider,settings=excluded.settings`)
+      .run(project, provider, JSON.stringify(settings));
+    return this.state(project);
+  }
   state(project: string): VoiceState {
     this.db.open(project);
     const approved = workingVersion(this.db, project);
+    const samples = this.samples(project).map((row) => this.sampleVersion(row));
+    const preferredGemini = this.preferred(project);
+    const cached = samples.find((sample) => sample.provider === 'gemini')?.settings;
+    const saved = this.db.db.prepare('SELECT provider, settings FROM voice_preferences WHERE project=?').get(project);
     return {
+      provider: saved?.provider === 'edge' ? 'edge' : saved || preferredGemini || cached ? 'gemini' : 'edge',
+      geminiSettings: typeof saved?.settings === 'string' ? JSON.parse(saved.settings) as GeminiVoiceSettings :
+        preferredGemini ?? cached ?? defaultGeminiVoice,
+      startedAt: this.job?.project === project ? this.job.startedAt : undefined,
       ...(draftPreviewVersion(this.db, project) ? { draftPreview: true } : {}),
       approved: approved ? { revision: approved.revision, narration: spokenNarration(approved) } : null,
       rate: savedRate(this.db, project), busy: this.job?.project === project,
       versions: this.rows(project).map((row) => this.version(row, approved?.revision)),
-      preferredGemini: this.preferred(project), samples: this.samples(project).map((row) => this.sampleVersion(row)),
+      preferredGemini, samples,
     };
   }
   cancel(project: string): void {
@@ -114,14 +130,18 @@ export class VoiceService {
     this.transaction(() => {
       this.db.db.prepare('UPDATE voice_samples SET status=? WHERE project=? AND provider=?')
         .run(approve ? 'approved' : 'rejected', project, 'gemini');
-      if (approve) this.db.db.prepare(`INSERT INTO preferred_gemini_voice VALUES (?,?)
-        ON CONFLICT(project) DO UPDATE SET settings=excluded.settings`).run(project, sample.settings);
+      if (approve) {
+        this.db.db.prepare(`INSERT INTO preferred_gemini_voice VALUES (?,?)
+          ON CONFLICT(project) DO UPDATE SET settings=excluded.settings`).run(project, sample.settings);
+        this.db.db.prepare(`INSERT INTO voice_preferences VALUES (?,'gemini',?)
+          ON CONFLICT(project) DO UPDATE SET provider=excluded.provider,settings=excluded.settings`).run(project, sample.settings);
+      }
       else this.db.db.prepare('DELETE FROM preferred_gemini_voice WHERE project=? AND settings=?').run(project, sample.settings);
     });
     return this.state(project);
   }
 
-  async sample(project: string, provider: VoiceProvider, settings?: GeminiVoiceSettings, fresh = false) {
+  async sample(project: string, provider: VoiceProvider, settings?: GeminiVoiceSettings, fresh = false, confirmed = false) {
     this.db.open(project);
     if (provider === 'gemini' && !settings) throw new Error('Choose a Gemini test voice.');
     const useGemini = provider === 'gemini' ? settings! : null;
@@ -136,7 +156,7 @@ export class VoiceService {
         ON CONFLICT(project,provider) DO UPDATE SET asset=excluded.asset,settings=excluded.settings,status=excluded.status`)
         .run(project, provider, asset.asset, serialized, status);
       return { id: asset.asset, provider, settings: useGemini, status, voice: asset.voice, duration: asset.duration } satisfies VoiceSample;
-    });
+    }, confirmed);
   }
 
   async generateSelected(input: VoiceGeneration) {
@@ -144,7 +164,9 @@ export class VoiceService {
     if (provider !== 'gemini') return this.generateTake(project, scriptRevision, forceReview, null, false, undefined, undefined, true);
     if (confirmed !== true) throw new Error('Explicitly approve this Gemini narration request first.');
     const settings = this.preferred(project);
-    if (!settings) throw new Error('Generate, review, and approve a Gemini test before full narration.');
+    if (!settings || !matchingGeminiSettings(settings, this.state(project).geminiSettings)) {
+      throw new Error('Generate, review, and approve a Gemini test matching the current settings before full narration.');
+    }
     return this.generateTake(project, scriptRevision, forceReview, settings, fresh === true, undefined, undefined, true);
   }
 
@@ -180,7 +202,7 @@ export class VoiceService {
     });
   }
 
-  private async makeAudio<T>(project: string, spec: VoiceSpec, fresh: boolean, save: (asset: Asset) => T): Promise<T> {
+  private async makeAudio<T>(project: string, spec: VoiceSpec, fresh: boolean, save: (asset: Asset) => T, confirmed = true): Promise<T> {
     if (this.job) throw new Error('Another voiceover is running. Wait or cancel it first.');
     const { settings, rate, text, sample } = spec;
     const style = settings ? speechStyle(settings, sample) : '';
@@ -197,11 +219,12 @@ export class VoiceService {
       });
     }
 
+    if (sample && settings && !confirmed) throw new Error('Authorize one Gemini request to generate a new test.');
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
     this.assertDirectory(this.folder);
     const staging = mkdtempSync(join(this.folder, '.work-'));
     const controller = new AbortController();
-    this.job = { project, controller };
+    this.job = { project, controller, startedAt: Date.now() };
     const { signal } = controller;
     const format = settings ? 'wav' : 'mp3';
     const raw = join(staging, 'raw.' + format);
@@ -272,7 +295,7 @@ export class VoiceService {
     const staging = mkdtempSync(join(this.folder, '.work-'));
     const controller = new AbortController();
     const { signal } = controller;
-    this.job = { project, controller };
+    this.job = { project, controller, startedAt: Date.now() };
     let published: string | undefined;
     try {
       const wav = join(staging, 'voice.wav');

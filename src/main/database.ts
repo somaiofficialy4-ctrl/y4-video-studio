@@ -16,7 +16,7 @@ import { migrateFlow } from './flow/schema.ts';
 import { migrateMedia } from './media/schema.ts';
 import type { Brief, Project, Settings, Workflow } from '../contracts.ts';
 
-export const studioSchemaVersion = 22;
+export const studioSchemaVersion = 23;
 
 export class StudioDatabase {
   readonly db: DatabaseSync;
@@ -100,6 +100,16 @@ export class StudioDatabase {
         ) STRICT;
         CREATE INDEX IF NOT EXISTS publishing_due ON publishing_queue(status,scheduledAt);
         PRAGMA user_version = 22;
+        COMMIT;
+      `);
+      if (version < 23) this.db.exec(`
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS voice_preferences (
+          project TEXT PRIMARY KEY REFERENCES projects(id),
+          provider TEXT NOT NULL CHECK(provider IN ('edge','gemini')),
+          settings TEXT NOT NULL
+        ) STRICT;
+        PRAGMA user_version = 23;
         COMMIT;
       `);
     } catch (error) {

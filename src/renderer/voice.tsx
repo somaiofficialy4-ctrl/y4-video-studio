@@ -1,7 +1,7 @@
 import { DraftWarning } from './draft-preview.tsx';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../contracts.ts';
-import { defaultGeminiVoice, geminiTtsModel, geminiVoices, maximumRate, minimumRate, maximumTempo, minimumTempo, narrationLimit, narrationTarget, voiceTestText } from '../voice-contracts.ts';
+import { defaultGeminiVoice, geminiTtsModel, geminiVoices, matchingGeminiSettings, maximumRate, minimumRate, maximumTempo, minimumTempo, narrationLimit, narrationTarget, voiceTestText } from '../voice-contracts.ts';
 import type { AudioFormat, GeminiVoiceSettings, Pronunciation, VoiceApi, VoiceCheck, VoiceProvider, VoiceState, VoiceVersion } from '../voice-contracts.ts';
 
 declare global { interface Window { studioVoice: VoiceApi } }
@@ -59,6 +59,15 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   const [check, setCheck] = useState<VoiceCheck | null>(null);
   const [running, setRunning] = useState(false);
   const [working, setWorking] = useState(false);
+  const operation = useRef(false);
+  const [localStarted, setLocalStarted] = useState<number>();
+  const [now, setNow] = useState(Date.now);
+  const started = localStarted ?? state?.startedAt;
+  useEffect(() => {
+    if (started === undefined) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [started]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -69,15 +78,17 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
     if (!project) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
+    let initialized = false;
     async function load() {
       try {
         const next = await api.state(project);
         if (!alive) return;
         setState(next);
-        setRate(next.rate);
-        if (!next.busy) {
-          setProvider(next.preferredGemini ? 'gemini' : 'edge');
-          setGemini(next.preferredGemini ?? defaultGeminiVoice);
+        if (!initialized) {
+          initialized = true;
+          setRate(next.rate);
+          setProvider(next.provider);
+          setGemini(next.geminiSettings);
         }
         setSelected((current) => current || next.versions[0]?.id || '');
         if (next.busy) timer = setTimeout(() => void load(), 850);
@@ -103,12 +114,14 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   }, [project, selected]);
 
   async function run(action: () => Promise<void>) {
+    if (operation.current) return;
+    operation.current = true;
     setWorking(true);
     setError('');
     setNotice('');
     try { await action(); }
     catch (failure) { setError(errorText(failure)); }
-    finally { setWorking(false); }
+    finally { operation.current = false; setWorking(false); }
   }
 
   function choose(id: string) {
@@ -129,32 +142,41 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   const rejectReason = reviewReason ?? (take?.status === 'rejected' ? 'This take is already rejected.' : null);
   const exportReason = busyReason ?? (state?.draftPreview
     ? 'Audio export requires factual and rights verification and approval of the imported script.' : null);
-  const geminiReady = !!state?.preferredGemini && JSON.stringify(state.preferredGemini) === JSON.stringify(gemini);
+  const geminiReady = matchingGeminiSettings(state?.preferredGemini, gemini);
   const canGenerate = provider === 'gemini' ? geminiReady && confirmed : rate === state?.rate;
+  const settingsChanged = !!state && (provider !== state.provider || !matchingGeminiSettings(state.geminiSettings, gemini));
+
+  async function synthesize(action: () => Promise<void>) {
+    setRunning(true);
+    setLocalStarted(Date.now());
+    setNow(Date.now());
+    try { await action(); }
+    finally {
+      setRunning(false);
+      setLocalStarted(undefined);
+      setConfirmed(false);
+      setState(await api.state(project).catch(() => null));
+    }
+  }
+
   function generate(forceReview: boolean, fresh = false) {
     const revision = state?.approved?.revision;
     if (!revision || !canGenerate) return;
-    void run(async () => {
-      setRunning(true);
-      try {
-        const generated = await api.generate({ project, scriptRevision: revision, forceReview, provider, confirmed, fresh });
-        setState(await api.state(project));
-        choose(generated.id);
-        setNotice(generated.status === 'approved' ? 'The matching approved take is ready.' : 'Voiceover ready for review.');
-      } finally { setRunning(false); setConfirmed(false); }
-    });
+    void run(() => synthesize(async () => {
+      if (settingsChanged) await api.preferences({ project, provider, settings: gemini });
+      const generated = await api.generate({ project, scriptRevision: revision, forceReview, provider, confirmed, fresh });
+      choose(generated.id);
+      setNotice(generated.status === 'approved' ? 'The matching approved take is ready.' : 'Voiceover ready for review.');
+    }));
   }
 
   function generateSample(selectedProvider: VoiceProvider, fresh = false) {
-    void run(async () => {
-      setRunning(true);
-      try {
-        const sample = await api.sample({ project, provider: selectedProvider, settings: selectedProvider === 'gemini' ? gemini : undefined, fresh });
-        setState(await api.state(project));
-        if (sample.settings) setGemini(sample.settings);
-        setNotice(`Test audio ready · ${sample.duration.toFixed(2)} seconds.`);
-      } finally { setRunning(false); }
-    });
+    void run(() => synthesize(async () => {
+      if (settingsChanged) await api.preferences({ project, provider, settings: gemini });
+      const sample = await api.sample({ project, provider: selectedProvider, settings: selectedProvider === 'gemini' ? gemini : undefined, fresh, confirmed });
+      if (sample.settings) setGemini(sample.settings);
+      setNotice(`Test audio ready · ${sample.duration.toFixed(2)} seconds.`);
+    }));
   }
 
   function updateVoice(update: Partial<GeminiVoiceSettings>) {
@@ -229,6 +251,12 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
           <label>Pronunciation instructions<textarea maxLength={500} value={gemini.pronunciation}
             onChange={(event) => updateVoice({ pronunciation: event.target.value })} placeholder="Example: pronounce GitHub in English; preserve the glottal stop in da’da" /></label>
         </>}
+        {settingsChanged && <button className="secondary" onClick={() => void run(async () => {
+          const next = await api.preferences({ project, provider, settings: gemini });
+          setState(next);
+          setGemini(next.geminiSettings);
+          setNotice('Voice preferences saved.');
+        })}>Save voice preferences</button>}
         {provider === 'edge' && state && <label>Speaking rate ({percent(rate)})
           <input className="voice-rate" type="range" min={minimumRate} max={maximumRate} step={1} value={rate}
             onChange={(event) => setRate(Number(event.target.value))} /></label>}
@@ -237,24 +265,27 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
         })}>Save speaking rate</button>}
       </fieldset>
       {state && <section className="voice-actions">
+        {provider === 'gemini' && <label><input type="checkbox" checked={confirmed} disabled={busy}
+          onChange={(event) => setConfirmed(event.target.checked)} /> I authorize one Gemini speech request.</label>}
         <details open={provider === 'gemini'}>
           <summary>Short voice tests</summary>
           <p>{voiceTestText}</p>
           <div className="actions">
-            {provider === 'gemini' && <button className="secondary" disabled={busy}
+            {provider === 'gemini' && <button className="secondary" disabled={busy || !confirmed}
               onClick={() => generateSample('gemini')}>Generate Gemini test</button>}
             {provider === 'gemini' && state.samples.some((sample) => sample.provider === 'gemini') &&
-              <button className="secondary" disabled={busy} onClick={() => generateSample('gemini', true)}>Generate new Gemini test · 1 request</button>}
+              <button className="secondary" disabled={busy || !confirmed} onClick={() => generateSample('gemini', true)}>Generate new Gemini test · 1 request</button>}
             <button className="secondary" disabled={busy} onClick={() => generateSample('edge')}>Generate Muuse test</button>
           </div>
           {state.samples.map((sample) => <div className="research-row" key={sample.id}>
             <p>{sample.voice} · {sample.duration.toFixed(2)} s · {sample.status}</p>
             <Listen project={project} id={sample.id} label={sample.voice + ' voice test'} sample />
             {sample.provider === 'gemini' && <div className="actions">
-              <button className="primary" disabled={busy || sample.status === 'approved' || JSON.stringify(gemini) !== JSON.stringify(sample.settings)}
+              <button className="primary" disabled={busy || sample.status === 'approved' && matchingGeminiSettings(state.preferredGemini, gemini)}
                 onClick={() => void run(async () => {
                   setState(await api.reviewSample({ project, id: sample.id, approve: true }));
-                  setProvider('gemini'); setNotice('Gemini test approved and saved as this project’s preferred voice.');
+                  if (sample.settings) setGemini(sample.settings);
+                  setProvider('gemini'); setConfirmed(false); setNotice('Gemini test approved and saved as this project’s preferred voice.');
                 })}>Approve Gemini test and prefer voice</button>
               <button className="secondary" disabled={busy || sample.status === 'rejected'}
                 onClick={() => void run(async () => {
@@ -271,9 +302,6 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
       {state?.approved && <div className="voice-actions">
         <details open><summary>{state.draftPreview ? 'Draft preview narration' : 'Approved narration'} · script version {state.approved.revision}</summary>
           <p className="user-text">{state.approved.narration}</p></details>
-        {provider === 'gemini' && (geminiReady ? <label><input type="checkbox" checked={confirmed} disabled={busy}
-          onChange={(event) => setConfirmed(event.target.checked)} /> I authorize one Gemini request if a matching take is unavailable or I select a new take.</label> :
-          <p className="muted">Listen to and approve a Gemini test with these settings before generating narration.</p>)}
         {!canGenerate && <p className="muted">{provider === 'gemini'
           ? 'Approve a matching Gemini voice test and authorize one request to enable generation.'
           : 'Save the speaking rate to enable generation.'}</p>}
@@ -284,7 +312,7 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
         </div>
         <p className="muted">Target about 58 seconds. Matching narration and settings reuse local audio when you choose Generate.</p>
       </div>}
-      {(adjusting || running || state?.busy) && <div className="actions"><p className="muted" role="status">{adjusting ? 'Adjusting and measuring audio locally…' : 'Processing audio…'}</p>
+      {(adjusting || running || state?.busy) && <div className="actions"><p className="muted" role="status">{adjusting ? 'Adjusting and measuring audio locally…' :  'Processing audio…'}{started !== undefined && ` · ${Math.max(0, Math.floor((now - started) / 1000))} s elapsed`}</p>
         <button className="secondary" onClick={() => {
           void api.cancel(project).catch((failure: unknown) => setError(errorText(failure)));
         }}>{adjusting ? 'Cancel adjustment' : 'Cancel synthesis'}</button></div>}

@@ -11,6 +11,17 @@ function provider(value: unknown): VoiceProvider {
   throw new Error('Choose a supported narration provider.');
 }
 
+function geminiSettings(value: unknown) {
+  const settings = record(value);
+  if (typeof settings.voice !== 'string' || !Object.hasOwn(geminiVoices, settings.voice)) {
+    throw new Error('Choose an available Gemini voice.');
+  }
+  return {
+    voice: settings.voice as GeminiVoice, style: bounded(settings.style, 500, 'style', true).trim(),
+    pronunciation: bounded(settings.pronunciation, 500, 'pronunciation', true).trim(),
+  };
+}
+
 export function registerVoice(service: VoiceService, handle: (channel: string, action: (input: unknown) => unknown) => void): void {
   handle(voiceChannels.state, (id) => service.state(projectId(id)));
   handle(voiceChannels.check, () => service.check());
@@ -20,6 +31,10 @@ export function registerVoice(service: VoiceService, handle: (channel: string, a
     return service.savePronunciation(pronunciationEntry(input.term, input.spoken));
   });
   handle(voiceChannels.removePronunciation, (term) => service.removePronunciation(pronunciationEntry(term, 'valid').term));
+  handle(voiceChannels.preferences, (value) => {
+    const input = record(value);
+    return service.setPreferences(projectId(input.project), provider(input.provider), geminiSettings(input.settings));
+  });
   handle(voiceChannels.rate, (value) => {
     const input = record(value);
     if (typeof input.rate !== 'number') throw new Error('Choose a numeric speaking rate.');
@@ -44,14 +59,7 @@ export function registerVoice(service: VoiceService, handle: (channel: string, a
     const selected = provider(input.provider);
     const project = projectId(input.project);
     if (selected === 'edge') return service.sample(project, selected);
-    const settings = record(input.settings);
-    if (typeof settings.voice !== 'string' || !Object.hasOwn(geminiVoices, settings.voice)) {
-      throw new Error('Choose an available Gemini voice.');
-    }
-    return service.sample(project, selected, {
-      voice: settings.voice as GeminiVoice, style: bounded(settings.style, 500, 'style', true).trim(),
-      pronunciation: bounded(settings.pronunciation, 500, 'pronunciation', true).trim(),
-    }, input.fresh === true);
+    return service.sample(project, selected, geminiSettings(input.settings), input.fresh === true, input.confirmed === true);
   });
   handle(voiceChannels.sampleAudio, (value) => {
     const input = record(value);

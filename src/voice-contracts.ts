@@ -1,12 +1,18 @@
+import { y4Editorial } from './editorial.ts';
+
 export const muuse = 'so-SO-MuuseNeural';
-export const narrationTarget = 58;
+export const narrationTarget = y4Editorial.narrationSeconds;
 export const narrationLimit = 60;
 export const geminiTtsModel = 'gemini-3.8-flash-tts';
 export const geminiVoices = { Charon: 'Informative', Iapetus: 'Clear', Orus: 'Firm', Puck: 'Upbeat' } as const;
 export type GeminiVoice = keyof typeof geminiVoices;
 export type VoiceProvider = 'edge' | 'gemini';
 export interface GeminiVoiceSettings { voice: GeminiVoice; style: string; pronunciation: string }
-export const defaultGeminiVoice: GeminiVoiceSettings = { voice: 'Charon', style: '', pronunciation: '' };
+export const defaultGeminiVoice: GeminiVoiceSettings = { voice: y4Editorial.preferredVoice, style: '', pronunciation: '' };
+export function matchingGeminiSettings(a: GeminiVoiceSettings | null | undefined, b: GeminiVoiceSettings | null | undefined): boolean {
+  return !!a && !!b && a.voice === b.voice && a.style.trim() === b.style.trim() &&
+    a.pronunciation.trim() === b.pronunciation.trim();
+}
 export interface VoiceSample {
   id: string; provider: VoiceProvider; voice: string; duration: number;
   settings: GeminiVoiceSettings | null; status: 'preview' | 'approved' | 'rejected';
@@ -41,6 +47,9 @@ export interface VoiceState {
   approved: { revision: number; narration: string } | null;
   rate: number;
   versions: VoiceVersion[];
+  provider: VoiceProvider;
+  geminiSettings: GeminiVoiceSettings;
+  startedAt?: number;
   preferredGemini: GeminiVoiceSettings | null;
   samples: VoiceSample[];
   busy: boolean;
@@ -61,7 +70,8 @@ export interface VoiceApi {
   rate(input: { project: string; rate: number }): Promise<VoiceState>;
   adjust(input: TempoRequest): Promise<VoiceVersion>;
   generate(input: VoiceGeneration): Promise<VoiceVersion>;
-  sample(input: { project: string; provider: VoiceProvider; settings?: GeminiVoiceSettings; fresh?: boolean }): Promise<VoiceSample>;
+  preferences(input: { project: string; provider: VoiceProvider; settings: GeminiVoiceSettings }): Promise<VoiceState>;
+  sample(input: { project: string; provider: VoiceProvider; settings?: GeminiVoiceSettings; fresh?: boolean; confirmed?: boolean }): Promise<VoiceSample>;
   sampleAudio(input: { project: string; id: string }): Promise<Uint8Array>;
   reviewSample(input: { project: string; id: string; approve: boolean }): Promise<VoiceState>;
   cancel(project: string): Promise<void>;
@@ -72,6 +82,6 @@ export interface VoiceApi {
 export const voiceChannels = {
   state: 'voice:state', check: 'voice:check', dictionary: 'voice:dictionary',
   savePronunciation: 'voice:pronunciation-save', removePronunciation: 'voice:pronunciation-remove',
-  rate: 'voice:rate', adjust: 'voice:adjust', generate: 'voice:generate', sample: 'voice:sample', sampleAudio: 'voice:sample-audio', reviewSample: 'voice:sample-review', cancel: 'voice:cancel', review: 'voice:review',
+  preferences: 'voice:preferences', rate: 'voice:rate', adjust: 'voice:adjust', generate: 'voice:generate', sample: 'voice:sample', sampleAudio: 'voice:sample-audio', reviewSample: 'voice:sample-review', cancel: 'voice:cancel', review: 'voice:review',
   audio: 'voice:audio', saveAudio: 'voice:save-audio',
 } as const satisfies Record<keyof VoiceApi, string>;
