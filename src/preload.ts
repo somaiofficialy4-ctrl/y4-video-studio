@@ -110,6 +110,7 @@ const media: MediaApi = {
   importVideo: (input) => ipcRenderer.invoke(mediaChannels.importVideo, input),
   download: (input) => ipcRenderer.invoke(mediaChannels.download, input),
   record: (input) => ipcRenderer.invoke(mediaChannels.record, input),
+  cancelRecording: (project) => ipcRenderer.invoke(mediaChannels.cancelRecording, project),
   review: (input) => ipcRenderer.invoke(mediaChannels.review, input),
 };
 contextBridge.exposeInMainWorld('studioMedia', media);

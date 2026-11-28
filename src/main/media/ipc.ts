@@ -116,12 +116,15 @@ export function registerMedia(media: MediaService, keys: MediaProviderCredential
       candidate ? '' : bounded(input.title, 200, 'title'),
       candidate ? '' : bounded(input.permission, 800, 'reuse permission'), sceneIndex(input.scene), searchKeywords(input.keywords));
   });
+  handle(mediaChannels.cancelRecording, (value) => media.cancelRecording(projectId(value)));
   handle(mediaChannels.record, (value) => {
     const input = record(value);
     const orientation = orientations.find((item) => item === input.orientation);
     if (!orientation || input.captureAllowed !== true) throw new Error('Confirm permission to capture and choose an orientation.');
+    const seconds = input.seconds ?? 8;
+    if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 3 || seconds > 12) throw new Error('Choose a recording duration of 3–12 seconds.');
     return media.record(projectId(input.project), publicUrl(bounded(input.url, 2048, 'public URL')).href,
-      orientation, bounded(input.permission, 800, 'reuse permission', true), bounded(input.demo, 100, 'public tab label', true));
+      orientation, bounded(input.permission, 800, 'reuse permission', true), bounded(input.demo, 100, 'public tab label', true), seconds);
   });
   handle(mediaChannels.review, (value) => {
     const input = record(value);

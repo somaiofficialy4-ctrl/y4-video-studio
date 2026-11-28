@@ -79,12 +79,13 @@ export interface MediaApi {
   progress(project: string): Promise<MediaProgress | null>;
   importVideo(input: { project: string; title: string; source: string | null; permission: string }): Promise<MediaAsset | null>;
   download(input: { project: string; candidateId?: string; scene?: number; keywords?: string; url?: string; title?: string; permission?: string }): Promise<MediaAsset>;
-  record(input: { project: string; url: string; orientation: Orientation; permission: string; captureAllowed: boolean; demo: string }): Promise<MediaAsset>;
+  cancelRecording(project: string): Promise<void>;
+  record(input: { project: string; url: string; orientation: Orientation; permission: string; captureAllowed: boolean; demo: string; seconds?: number }): Promise<MediaAsset>;
   review(input: { project: string; id: string; approve: boolean; permission: string }): Promise<MediaAsset>;
 }
 export const mediaChannels = {
   state: 'media:state', plan: 'media:plan', assign: 'media:assign', findAll: 'media:find-all', reviewBatch: 'media:review-batch', discover: 'media:discover', progress: 'media:progress', providerLink: 'media:provider-link',
   providers: 'media:providers', saveProviderKey: 'media:provider-save',
   removeProviderKey: 'media:provider-remove', testProvider: 'media:provider-test', importVideo: 'media:import',
-  download: 'media:download', record: 'media:record', review: 'media:review',
+  download: 'media:download', record: 'media:record', cancelRecording: 'media:record-cancel', review: 'media:review',
 } as const satisfies Record<keyof MediaApi, string>;

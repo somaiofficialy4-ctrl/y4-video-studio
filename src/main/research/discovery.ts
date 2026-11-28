@@ -10,6 +10,8 @@ const official = [
   { term: 'artcraft', url: 'https://github.com/storytold/artcraft', title: 'ArtCraft upstream repository' },
   { term: 'firefly', url: 'https://www.adobe.com/products/firefly.html', title: 'Adobe Firefly official product page' },
   { term: 'adobe', url: 'https://blog.adobe.com/', title: 'Adobe official blog' },
+  { term: 'gemini', url: 'https://support.google.com/gemini/', title: 'Official Google Gemini Help' },
+  { term: 'gemini', url: 'https://gemini.google.com/overview/', title: 'Official Gemini product overview' },
   { term: 'gemini', url: 'https://blog.google/products/gemini/', title: 'Google Gemini official articles' },
   { term: 'gemini', url: 'https://ai.google.dev/gemini-api/docs', title: 'Google Gemini API documentation' },
   { term: 'github', url: 'https://github.blog/', title: 'GitHub official blog' },

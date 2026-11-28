@@ -49,7 +49,9 @@ function recordingError(error: unknown): Error {
   return error instanceof Error ? error : new Error('The website request failed.');
 }
 
-export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }, navigate = false, progress: (message: string) => void = () => {}) {
+export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }, navigate = false, progress: (message: string) => void = () => {}, options?: { seconds: number; signal: AbortSignal }) {
+  const signal = options?.signal;
+  signal?.throwIfAborted();
   const requested = publicUrl(value);
   const publicPath = (candidate: URL) => !/\/(?:login|signin|account|checkout|oauth|register|signup|payment|logout)(?:\/|$)/i.test(candidate.pathname);
   if (!publicPath(requested)) throw new Error('Sign-in and payment pages cannot be recorded.');
@@ -60,6 +62,7 @@ export async function capturePage(value: string, orientation: Orientation, folde
     first = await transport.response(requested.href, 3 * 1024 * 1024,
       (candidate) => publicPath(candidate) && candidate.origin === requested.origin, (mime) => mime === 'text/html');
   } catch (error) { throw recordingError(error); }
+  signal?.throwIfAborted();
   progress('Opening an isolated Chrome window…');
   const url = publicUrl(first.url);
   if (url.origin !== requested.origin || !publicPath(url)) throw new Error('The website redirects outside the permitted public page.');
@@ -69,10 +72,13 @@ export async function capturePage(value: string, orientation: Orientation, folde
     args: ['--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>',
       '--disable-background-networking', '--disable-gpu', '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
   }).catch(() => { throw new Error('Playwright could not start sandboxed Chrome. Check the Chrome installation and sandbox support.'); });
-  const deadline = setTimeout(() => { void browser.close().catch(() => undefined); }, 35_000);
+  const stop = () => { void browser.close().catch(() => undefined); };
+  signal?.addEventListener('abort', stop, { once: true });
+  const deadline = setTimeout(stop, 35_000);
   let recording: Awaited<ReturnType<typeof captureFrames>>;
   let title: string;
   try {
+    signal?.throwIfAborted();
     const context = await browser.newContext({ viewport: size, serviceWorkers: 'block', acceptDownloads: false,
       deviceScaleFactor: 1, reducedMotion: 'no-preference' });
     await context.routeWebSocket('**/*', (socket) => { void socket.close(); });
@@ -124,6 +130,14 @@ export async function capturePage(value: string, orientation: Orientation, folde
             await delay(1350);
           }
         }, steps);
+        if (options && !navigate) {
+          const duration = options.seconds * 1000;
+          const begin = performance.now();
+          await scroll(Math.max(1, Math.floor((duration - 650) / 1350)));
+          await page.waitForTimeout(Math.max(0, duration - (performance.now() - begin)));
+          await readablePage(page);
+          return;
+        }
         await scroll(navigate ? 2 : 5);
         if (navigate) {
           const links = await page.locator('a[href]:visible').evaluateAll((anchors) => anchors.slice(0, 100)
@@ -159,10 +173,11 @@ export async function capturePage(value: string, orientation: Orientation, folde
     const message = error instanceof Error && /^(The requested|The website|This website|Chrome did not|The website recording)/.test(error.message)
       ? error.message : 'The public page could not be recorded. Check the URL and Chrome.';
     throw new Error(message);
-  } finally { clearTimeout(deadline); await browser.close(); }
+  } finally { clearTimeout(deadline); signal?.removeEventListener('abort', stop); await browser.close(); }
+  signal?.throwIfAborted();
   progress('Encoding and checking the recording with FFmpeg and FFprobe…');
   const path = join(folder, 'source.mp4');
-  try { await encodeCapture(path, size, recording); }
+  try { await encodeCapture(path, size, recording, signal); }
   catch (error) {
     if (error instanceof Error && /^(?:Chrome did not|FFmpeg could not)/.test(error.message)) throw error;
     throw new Error('The recording could not be encoded or verified. Check FFmpeg, FFprobe, and free disk space.');

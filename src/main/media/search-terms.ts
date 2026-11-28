@@ -87,8 +87,13 @@ export function sceneFootageQueries(narration: string, topic: string): FootageQu
     'microphone recording': 'microphone', 'image generation': 'image generator', 'web browsing': 'browser',
     'artificial intelligence': 'AI',
   };
-  const product = products[0];
+  const interfaceProduct = interfaceSubject('', narration) ??
+    (visuals.some((visual) => visual !== 'microphone recording') || /\b(?:gemini|su'aal|jawaab|qorista|falanqayn|barnaamijka)\b/i.test(narration)
+      ? interfaceSubject(topic) : undefined);
+  const product = interfaceProduct ?? products[0];
   const focused = visuals[0];
+  if (interfaceProduct) return uniq([focused && focused !== 'artificial intelligence' ? interfaceProduct + ' ' + focused + ' interface walkthrough' : '',
+    interfaceProduct + ' demo', interfaceProduct]).map((text) => ({ text, kind: 'exact', product }));
   return [
     ...products.flatMap((name): FootageQuery[] => [
       { text: [name, focused && focused !== 'artificial intelligence' ? focused : '', 'demo'].filter(Boolean).join(' '), kind: 'exact', product: name },
@@ -121,6 +126,26 @@ const supportTerms = new Set(['video', 'recording', 'interface', 'generation', '
   'assistant', 'intelligence', 'artificial', 'business', 'technology']);
 export const conflictingFootage = (expected: string, evidence: string) =>
   conflictingContext.some((pattern) => pattern.test(evidence) && !pattern.test(expected));
+
+const prohibitedVisual = /\b(?:keynote|conference|panel discussion|interview|presenter|people|person|woman|women|man|men|portrait|avatar|human character|server room|server warehouse|server racks?|data cent(?:er|re))\b/i;
+const productInterface = /\b(?:screen recording|screen capture|interface|walkthrough|demo|app demo|website demo|product demo|tutorial|gameplay)\b/i;
+const softwareSubject = /\b(?:gemini|chatgpt|claude|copilot|firefly|midjourney|notion|canva|photoshop|capcut|deepseek|perplexity)\b/i;
+
+export function interfaceSubject(topic: string, scene = ''): string | undefined {
+  return namedProducts(scene + ' ' + topic).filter((name) => softwareSubject.test(name))
+    .sort((a, b) => b.length - a.length)[0];
+}
+
+export function footageExclusion(evidence: string, product?: string, expected = ''): string | null {
+  const nature = /\b(?:forest|rainforest|river|waterfall|nature landscape)\b/i;
+  const context = cleanTitle(evidence);
+  if (prohibitedVisual.test(context) || (nature.test(context) && !nature.test(expected))) return 'Metadata describes people, unrelated scenery, or generic infrastructure.';
+  if (product && interfaceSubject(product) && (!productInterface.test(context) ||
+      !searchRelevance(context, { text: product, kind: 'exact', product })?.product)) {
+    return 'No matching product interface demonstration in the available metadata.';
+  }
+  return null;
+}
 
 export function searchRelevance(evidence: string, query: FootageQuery, scene = '') {
   const expected = query.text + ' ' + scene;

@@ -41,7 +41,7 @@ const describe = (error: unknown) => connectionError(error) ? 'The connection fa
 
 type SavedScene = SceneTiming & { clips?: SceneClip[]; mode?: 'automatic' | 'manual' };
 type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource' | 'flow'>;
-type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean, progress?: (message: string) => void) => Promise<{ path: string; title: string }>;
+type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean, progress?: (message: string) => void, options?: { seconds: number; signal: AbortSignal }) => Promise<{ path: string; title: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
 const accepted = /^video\/(?:mp4|quicktime|webm|x-matroska)$/;
@@ -86,8 +86,8 @@ export class MediaService {
     if (!original) return null;
     const durations = new Map(this.db.db.prepare("SELECT id,json_extract(payload,'$.duration') AS duration FROM media_items WHERE project=?")
       .all(project).map(({ id, duration }) => [String(id), Number(duration)]));
-    return original.map((scene) => ({
-      ...scene, start: scene.start * ratio, end: scene.end * ratio,
+    return original.map((scene, index) => ({
+      ...scene, start: scene.start * ratio, end: index === original.length - 1 ? Number(adjustment.duration) : scene.end * ratio,
       clips: scene.clips?.flatMap((clip) => {
         const duration = Math.min(clip.duration * ratio, (durations.get(clip.assetId) ?? 0) - clip.sourceIn);
         return duration > 0 ? [{ ...clip, duration }] : [];
@@ -126,7 +126,7 @@ export class MediaService {
   }
 
   state(project: string): MediaState {
-    this.db.open(project);
+    const { title } = this.db.open(project);
     const available = new Set<string>();
     const revision = workingVersion(this.db, project)?.revision;
     const assets = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? ORDER BY rowid DESC')
@@ -145,7 +145,7 @@ export class MediaService {
         const asset = byId.get(assetId);
         return asset && (mode === 'manual' || asset.flow || sceneMatchScore(narration, [asset.title, asset.description].filter(Boolean).join(' ')));
       });
-      const proposal = suggestClips(timing, eligible);
+      const proposal = suggestClips(timing, eligible, undefined, title);
       const suggestions = JSON.stringify(current) === JSON.stringify(proposal) ? [] : proposal;
       return { ...timing, clips: current, suggestions, mode: mode ?? 'automatic' as const,
         covered: branding ? end - start : current.reduce((sum, clip) => sum + clip.duration, 0) };
@@ -156,7 +156,7 @@ export class MediaService {
     const scenesPending = scenes.filter(({ mode, branding }) => mode !== 'manual' && !branding).map((scene) => {
       const key = sceneKey(scene);
       const clips = suggestClips(scene, [...eligible, ...pending.filter(({ batchTargets }) =>
-        batchTargets?.includes(key)).map((asset) => ({ ...asset, status: 'approved' as const }))]);
+        batchTargets?.includes(key)).map((asset) => ({ ...asset, status: 'approved' as const }))], undefined, title);
       for (const { assetId } of clips.filter(({ assetId }) => pendingIds.has(assetId))) {
         review.set(assetId, [...(review.get(assetId) ?? []), scene.index]);
       }
@@ -178,7 +178,7 @@ export class MediaService {
     const used = new Set<string>();
     this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration).map((timing) => {
       const prior = current.get(sceneKey(timing));
-      const clips = prior?.mode === 'manual' ? prior.clips : suggestClips(timing, eligible, used);
+      const clips = prior?.mode === 'manual' ? prior.clips : suggestClips(timing, eligible, used, this.db.open(project).title);
       for (const clip of clips) used.add(clip.assetId);
       return { ...timing, clips, mode: prior?.mode ?? 'automatic' };
     }));
@@ -204,7 +204,7 @@ export class MediaService {
       target.mode = 'manual';
     } else {
       const { assets, assignable } = this.state(project);
-      target.clips = suggestClips(target, assets.filter(({ id }) => assignable.includes(id)));
+      target.clips = suggestClips(target, assets.filter(({ id }) => assignable.includes(id)), undefined, this.db.open(project).title);
       target.mode = 'automatic';
     }
     this.savePlan(project, voice, plan);
@@ -289,9 +289,12 @@ export class MediaService {
         }
 
         const tried = new Set<string>();
+        const descriptions = new Set<string>();
         const stage = async (candidate: MediaCandidate) => {
-          if (tried.has(candidate.id) || full()) return;
+          const titleKey = candidate.title.normalize('NFKC').trim().toLowerCase();
+          if (tried.has(candidate.id) || descriptions.has(titleKey) || full()) return;
           tried.add(candidate.id);
+          descriptions.add(titleKey);
           if (!downloaded.has(candidate.id)) {
             if (!canAcquire()) return;
             reserveAcquisition();
@@ -369,7 +372,7 @@ export class MediaService {
     const { assets, assignable } = this.state(project);
     const eligible = assets.filter(({ id }) => assignable.includes(id));
     this.savePlan(project, voice, plan.map((scene) => scene.mode === 'manual' ? scene :
-      { ...scene, clips: suggestClips(scene, eligible), mode: 'automatic' }));
+      { ...scene, clips: suggestClips(scene, eligible, undefined, this.db.open(project).title), mode: 'automatic' }));
     return this.state(project);
   }
 
@@ -397,7 +400,7 @@ export class MediaService {
     const rejectedSources = new Set(assets.flatMap((asset) => asset.status === 'rejected' && asset.source ? [asset.source] : []));
     const report = this.cache.reports(project).find(({ query }) => query && query !== 'Public links');
     const topic = commonsTerms(title).length ? title : report?.query ?? title;
-    const key = (narration = '') => 'commons-video:v3:' +
+    const key = (narration = '') => 'commons-video:v4:' +
       createHash('sha256').update(JSON.stringify([project, topic, narration])).digest('hex');
     return { topic, scenes, key, category, rejectedSources };
   }
@@ -407,7 +410,7 @@ export class MediaService {
     if (scene !== undefined && !selected) throw new Error('Plan scenes before requesting footage for this scene.');
     if (selected?.branding) throw new Error('The branded Follow Me outro needs no external footage.');
     const narration = selected?.narration ?? '';
-    return { rejectedSources, narration, queries: footageQueries(topic, narration, keywords, category), duration: selected ? selected.end - selected.start : 0,
+    return { rejectedSources, narration, queries: selected && !keywords.trim() ? sceneFootageQueries(narration, topic) : footageQueries(topic, narration, keywords, category), duration: selected ? selected.end - selected.start : 0,
       cacheKey: keywords ? key(narration + '\0' + keywords) : key(narration), sceneTarget: selected ? sceneKey(selected) : undefined };
   }
   assertProviderIdle(provider: string) {
@@ -694,20 +697,34 @@ export class MediaService {
     this.cache.cache(cacheKey, asset.id, Date.now());
     return asset;
   }
-  async record(project: string, url: string, orientation: Orientation, permission: string, demo: string) {
+  private recording?: { project: string; controller: AbortController };
+
+  cancelRecording(project: string) {
+    if (this.recording?.project === project) this.recording.controller.abort();
+  }
+  close() { this.recording?.controller.abort(); }
+
+  async record(project: string, url: string, orientation: Orientation, permission: string, demo: string, seconds = 8) {
     this.assertAcquisitionIdle();
     url = publicUrl(url).href;
+    const controller = new AbortController();
+    const signal = controller.signal;
     const update = (message: string) => { this.transfer = { project, progress: { message, received: 0, total: null } }; };
-    update('Preparing website recording…');
+    this.recording = { project, controller };
     try {
       return await this.acquire(project, { title: '', source: url, kind: 'recording', rights: permission ? 'user-authorized' : 'unverified', license: permission },
         async (folder, meta) => {
-          const result = await this.recorder(url, orientation, folder, demo, false, update);
+          update('Preparing website recording…');
+          const result = await this.recorder(url, orientation, folder, demo, false, update, { seconds, signal });
+          signal.throwIfAborted();
           meta.title = result.title.slice(0, 200);
           update('Preparing the Media Library preview…');
           return result.path;
-        });
-    } finally { this.transfer = null; }
+        }, false, () => signal.throwIfAborted());
+    } catch (error) {
+      if (signal.aborted) throw new Error('Website recording cancelled. No new asset was saved.');
+      throw error;
+    } finally { this.recording = undefined; this.transfer = null; }
   }
   review(project: string, id: string, approve: boolean, permission: string): MediaAsset {
     if (this.batch) throw new Error('Wait for the footage search to finish.');

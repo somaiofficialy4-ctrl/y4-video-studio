@@ -53,7 +53,7 @@ export async function captureFrames(page: Page, size: { width: number; height: n
 }
 
 export async function encodeCapture(path: string, size: { width: number; height: number },
-  { frames, count }: Awaited<ReturnType<typeof captureFrames>>) {
+  { frames, count }: Awaited<ReturnType<typeof captureFrames>>, signal?: AbortSignal) {
   function* timeline() {
     let frame = frames.get(0)!;
     for (let i = 0; i < count; i++) {
@@ -64,11 +64,11 @@ export async function encodeCapture(path: string, size: { width: number; height:
   const encoder = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-n', '-threads', '1', '-f', 'image2pipe',
     '-framerate', String(fps), '-c:v', 'mjpeg', '-i', 'pipe:0', '-an', '-filter_threads', '1',
     '-c:v', 'libx264', '-threads', '1', '-preset', 'ultrafast', '-crf', '21', '-pix_fmt', 'yuv420p',
-    '-movflags', '+faststart', path], { stdio: ['pipe', 'ignore', 'ignore'], timeout: 90_000 });
+    '-movflags', '+faststart', path], { stdio: ['pipe', 'ignore', 'ignore'], timeout: 90_000, signal });
   const [exit] = await Promise.all([once(encoder, 'close'), pipeline(Readable.from(timeline()), encoder.stdin)]);
   if (exit[0] !== 0) throw new Error('FFmpeg could not encode the website recording.');
   const { stdout } = await exec('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
-    'stream=width,height,r_frame_rate', '-of', 'json', path], { timeout: 10_000 });
+    'stream=width,height,r_frame_rate', '-of', 'json', path], { timeout: 10_000, signal });
   const stream = JSON.parse(stdout).streams?.[0];
   if (stream?.width !== size.width || stream.height !== size.height || stream.r_frame_rate !== '30/1') {
     throw new Error('Chrome did not capture the requested Full HD dimensions at 30 FPS.');

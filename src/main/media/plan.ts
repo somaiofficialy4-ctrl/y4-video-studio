@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import { sections, wordCount } from '../../research-contracts.ts';
 import { isFollowMe, maxSceneClips, type MediaAsset, type SceneClip, type SceneTiming } from '../../media-contracts.ts';
-import { conflictingFootage, englishVisuals, namedProducts, sceneProducts, searchRelevance, cleanTitle, searchWords } from './search-terms.ts';
+import { conflictingFootage, footageExclusion, englishVisuals, namedProducts, sceneProducts, sceneFootageQueries, searchRelevance, cleanTitle, searchWords } from './search-terms.ts';
 
 export function planScenes(script: ScriptVersion, duration: number): SceneTiming[] {
   const texts = sections.flatMap((key) => {
@@ -37,6 +37,7 @@ const generic = new Set(['background', 'abstract', 'demo', 'tutorial', 'clip', '
 const terms = (text: string) => searchWords(text).filter((term) => !generic.has(term) && !/^\d+$/.test(term));
 
 export function sceneMatchScore(narration: string, evidenceText: string): number {
+  if (footageExclusion(evidenceText, undefined, narration)) return 0;
   const products = sceneProducts(narration).map((name) => name.toLowerCase());
   if ((products.length || englishVisuals(narration).length) && conflictingFootage(narration, evidenceText)) return 0;
   const explicitAI = /\b(?:ai|artificial intelligence|caqliga macmalka|garaadka macmalka|sirdoonka macmalka)\b/i.test(narration);
@@ -57,12 +58,18 @@ export function sceneMatchScore(narration: string, evidenceText: string): number
     sum + (phrase === 'artificial intelligence' ? 2 : 5), 0) + overlap;
 }
 
-export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: ReadonlySet<string> = new Set()): SceneClip[] {
+export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: ReadonlySet<string> = new Set(), topic = ''): SceneClip[] {
   if (scene.branding) return [];
+  const required = sceneFootageQueries(scene.narration, topic).find(({ kind }) => kind === 'exact')?.product;
   const candidates = assets.flatMap((asset) => {
     if (!eligibleClip(asset)) return [];
-    if (asset.flow) return asset.flow.sceneKey === sceneKey(scene) ? [{ asset, score: -1 }] : [];
-    const relevance = sceneMatchScore(scene.narration, [asset.title, asset.description].filter(Boolean).join(' '));
+    const evidence = [asset.title, asset.description].filter(Boolean).join(' ');
+    if (asset.flow) return !footageExclusion(evidence, undefined, scene.narration) &&
+      asset.flow.sceneKey === sceneKey(scene) ? [{ asset, score: -1 }] : [];
+    const isRecording = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' || asset.kind === 'recording';
+    if (footageExclusion(evidence, isRecording ? undefined : required, scene.narration)) return [];
+    const relevance = sceneMatchScore(required ? scene.narration + ' ' + required : scene.narration,
+      evidence + (required && isRecording ? ' interface screen recording' : ''));
     if (!relevance) return [];
     const priority = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' ? 60 :
       asset.footageKind === 'product-demo' ? 40 : asset.footageKind === 'product-related' ? 15 : 0;
@@ -71,8 +78,13 @@ export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: Rea
   }).sort((a, b) => b.score - a.score || b.asset.duration - a.asset.duration || a.asset.id.localeCompare(b.asset.id));
   let remaining = scene.end - scene.start;
   const selected = [];
-  for (const { asset } of candidates.slice(0, maxSceneClips)) {
-    if (remaining <= 0.000001) break;
+  const seen = new Set<string>();
+  for (const { asset } of candidates) {
+    if (remaining <= 0.000001 || selected.length >= maxSceneClips) break;
+    const label = cleanTitle(asset.title);
+    if (seen.has(label) || (asset.source && seen.has(asset.source))) continue;
+    seen.add(label);
+    if (asset.source) seen.add(asset.source);
     selected.push(asset);
     remaining -= asset.duration;
   }

@@ -28,6 +28,18 @@ function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
   const assigned = scene.clips.map(({ assetId }) => assetId);
   const approved = assets.filter(({ id, flow }) => assignable.includes(id) && (!flow || flow.scene === scene.index));
   const title = (id: string) => assets.find((asset) => asset.id === id)?.title ?? 'Unavailable clip';
+  const sentences = scene.narration.split(/(?<=[.!?])\s+/).filter(Boolean).slice(0, 20);
+  const weights = sentences.map((sentence) => sentence.trim().split(/\s+/).length);
+  const totalWeight = weights.reduce((sum, count) => sum + count, 0);
+  const firstFrame = Math.round(scene.start * fps);
+  const lastFrame = Math.round(scene.end * fps);
+  let spoken = 0;
+  const shots = sentences.map((sentence, index) => {
+    const from = firstFrame + Math.round((lastFrame - firstFrame) * spoken / totalWeight);
+    spoken += weights[index];
+    const to = firstFrame + Math.round((lastFrame - firstFrame) * spoken / totalWeight);
+    return { sentence, from, to };
+  }).filter(({ from, to }) => to > from);
   const complete = length - scene.covered <= 0.000001;
   const coverage = complete ? 'Assigned' : scene.clips.length ? 'Partially covered' : 'Missing approved moving footage';
 
@@ -50,6 +62,11 @@ function SceneFootage({ scene, assets, assignable, busy, storyboard, assign }: {
   return <article className="research-row">
     <h3>Scene {scene.index + 1} · {scene.start.toFixed(2)}–{scene.end.toFixed(2)} s</h3>
     <p>{scene.narration}</p>
+    {shots.length > 1 && <details><summary>Suggested visual beats ({shots.length})</summary>
+      <ol>{shots.map(({ sentence, from, to }) => <li key={from}>
+        {(from / fps).toFixed(2)}–{(to / fps).toFixed(2)} s · {sentence}
+      </li>)}</ol><p className="muted">Estimated sentence timing. Confirm the cuts while listening in Timeline Editor.</p>
+    </details>}
     <p className={complete ? 'success' : 'muted'}><strong>{coverage}</strong> · {scene.covered.toFixed(2)} / {length.toFixed(2)} s
       {scene.mode === 'manual' && ' · Manual'}</p>
     {!!scene.clips.length && storyboard && <label>Preview framing<select value={format}
@@ -209,6 +226,7 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
   const [allowed, setAllowed] = useState(false);
   const [orientation, setOrientation] = useState<Orientation>('landscape');
   const [demo, setDemo] = useState('');
+  const [recordSeconds, setRecordSeconds] = useState(8);
   useEffect(() => {
     if (!project) return;
     let live = true;
@@ -273,6 +291,7 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
       {storyboard && project && openTimeline && <div className="actions">
         <button className="secondary" onClick={() => openTimeline(project)}>Open Timeline Editor</button>
       </div>}
+      {busy && tab === 'record' && <button className="secondary" onClick={() => void media.cancelRecording(project)}>Cancel recording</button>}
       {busy && <p className="muted" role="status"> {progress?.message ?? 'Working on media…'}
         {!!progress?.received && ` ${(progress.received / 1048576).toFixed(1)} MiB`}
         {!!progress?.total && ` of ${(progress.total / 1048576).toFixed(1)} MiB`}</p>}
@@ -326,7 +345,7 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
       {providers.map((provider) => <button key={provider} className="secondary" disabled={busy}
         onClick={() => void run(() => media.providerLink(provider))}>Footage provided by {provider}</button>)}
       {items.map((item) => <article className="research-row" key={item.id}>
-        <h3>{item.title}</h3>{item.footageKind && <p>{footageLabel[item.footageKind]}</p>}<p>{item.license} · {item.attribution}</p><p className="source-url">{item.page}</p>
+        <h3>{item.title}</h3>{item.footageKind && <p>{footageLabel[item.footageKind]} · metadata relevance {item.relevance ?? 0}. Review the actual footage before approving.</p>}<p>{item.license} · {item.attribution}</p><p className="source-url">{item.page}</p>
         <button className="secondary" disabled={busy} onClick={() => void run(async () =>
           saved(await media.download({ project, candidateId: item.id, scene, keywords: keywords.trim() }), item))}>Download for review</button>
       </article>)}
@@ -354,8 +373,10 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
           saved(await media.importVideo({ project, title, source: source.trim() || null, permission })))}>Import video</button>}
         {tab === 'download' && <button className="primary" disabled={!source.trim() || !title.trim() || !permission.trim()}
           onClick={() => void run(async () => saved(await media.download({ project, url: source, title, permission })))}>Download video</button>}
+        {tab === 'record' && <label>Recording duration (seconds)<input type="number" min={3} max={12} step={1} value={recordSeconds}
+          onChange={(event) => setRecordSeconds(Number(event.target.value))} /></label>}
         {tab === 'record' && <button className="primary" disabled={!allowed || !source.trim()} onClick={() => void run(async () =>
-          saved(await media.record({ project, url: source, orientation, permission, captureAllowed: allowed, demo })))}>Record website</button>}
+          saved(await media.record({ project, url: source, orientation, permission, captureAllowed: allowed, demo, seconds: recordSeconds })))}>Record website</button>}
       </fieldset>
     </section>}
     {state && !storyboard && <section className="card panel">
@@ -376,7 +397,7 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
         {clip.flow && clip.flow.purpose !== 'video' ?
           <img className="media-preview" alt="Generated illustration" src={`y4-media://preview/${clip.id}`}
             onError={() => setError('The stored image preview could not be displayed.')} /> :
-          <video className="media-preview" key={clip.id} controls muted preload="metadata" src={`y4-media://preview/${clip.id}`}
+          <video className="media-preview" key={clip.id} controls muted preload="none" src={`y4-media://preview/${clip.id}`}
             onError={() => setError('The stored video preview could not be played.')} />}
         {clip.rights === 'unverified' && <label>Verified reuse permission<input maxLength={800} value={reuse}
           onChange={(event) => setReuse(event.target.value)} /></label>}

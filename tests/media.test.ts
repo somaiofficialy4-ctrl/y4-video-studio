@@ -491,13 +491,13 @@ test('search keeps product evidence distinct from generic stock and skips thrott
     response: async () => { throw new Error('Unexpected download request'); },
   });
   const result = await media.discover(project.id);
-  assert.deepEqual(calls, ['Commons:Google Gemini', 'Pixabay:Google Gemini', 'Pixabay:artificial intelligence']);
-  assert.deepEqual(result.items.map(({ footageKind }) => footageKind), ['product-related', 'stock']);
-  assert.equal(result.diagnostics[1].rejected['Exact product absent from metadata'], 2);
+  assert.deepEqual(calls, ['Commons:Google Gemini', 'Pixabay:Google Gemini', 'Pixabay:artificial intelligence', 'Pixabay:chatbot']);
+  assert.deepEqual(result.items, []);
+  assert.equal(result.diagnostics[1].rejected['No matching product interface demonstration in the available metadata.'], 3);
   assert.ok(result.diagnostics[1].rejectedClips?.some(({ title }) => title === 'Gemini constellation'));
   assert.match(result.diagnostics[0].message ?? '', /HTTP 429/);
   assert.equal((await media.discover(project.id)).diagnostics[1].status, 'cached');
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   const manual = await media.discover(project.id, undefined, 'computer background');
   assert.equal(manual.items[0]?.footageKind, 'stock');
   assert.equal(manual.diagnostics.at(-1)?.tier, 'manual');
@@ -514,7 +514,7 @@ test('local scene matching combines shorter relevant stock clips and ignores unr
     license: 'Pixabay Content License', footageKind: 'stock' as const, status: 'approved' as const,
     width: 1280, height: 720, duration: 15, codec: 'h264', sceneTargets: [sceneKey(scene)] };
   const unrelated = { ...asset, id: 'unrelated', title: 'Forest and river' };
-  const related = { ...asset, id: 'microphone', title: 'Studio footage', description: 'Microphone recording', duration: 5 };
+  const related = { ...asset, source: 'https://pixabay.com/videos/id-126/', id: 'microphone', title: 'Studio footage', description: 'Microphone recording', duration: 5 };
   assert.deepEqual(suggestClips(scene, [{ ...asset, status: 'pending' }, unrelated]), []);
   assert.deepEqual(suggestClips(scene, [asset]).map(({ duration }) => duration), [15]);
   const clips = suggestClips(scene, [asset, unrelated, related]);
@@ -599,7 +599,7 @@ test('all-scenes discovery stages relevant footage, honors source permission, an
   assert.ok(requests.includes('Pexels:microphone recording'));
   assert.ok(discovered.scenes[2].notes.some((note) => /still need/.test(note)));
   assert.deepEqual(discovered.state.scenes.map(({ covered }) => covered), [0, 0, 0]);
-  assert.equal(discovered.state.assets.length, 3);
+  assert.equal(discovered.state.assets.length, 2);
   assert.ok(discovered.state.assets.every(({ status }) => status === 'pending'));
   const demo = discovered.state.assets.find(({ footageKind }) => footageKind === 'product-demo');
   assert.ok(demo);
@@ -610,25 +610,26 @@ test('all-scenes discovery stages relevant footage, honors source permission, an
   const rejected = media.reviewBatch(project.id, take.id, [demo.id], false);
   assert.equal(rejected.assets.find(({ id }) => id === demo.id)?.status, 'rejected');
 
-  const authorized = await media.findAll(project.id, take.id, choices.map(({ id, url }) => ({
+  const authorized = await media.findAll(project.id, take.id, choices.filter(({ url }) => /blog.google|ai.google.dev/.test(url)).map(({ id, url }) => ({
     sourceId: id, permission: 'Publisher permission and attribution fixture', allowPromo: url.includes('/products/gemini/'),
   })));
   assert.equal(recordings.length, 1);
   assert.ok(requests.includes('https://blog.google/promo.mp4'));
   assert.ok(!requests.some((request) => request.includes('other.example')));
   const staged = authorized.state.reviewClips.map(({ id }) => id);
-  assert.equal(staged.length, 4);
+  assert.equal(staged.length, 3);
   assert.throws(() => media.reviewBatch(project.id, take.id, [...staged, demo.id], true), /recommendations/);
   assert.ok(staged.every((id) => media.state(project.id).assets.find((asset) => asset.id === id)?.status === 'pending'));
   const final = media.reviewBatch(project.id, take.id, staged, true);
-  assert.ok(final.scenes.slice(0, 2).every((scene) => Math.abs(scene.covered - (scene.end - scene.start)) < 0.000001));
+  assert.ok(Math.abs(final.scenes[0].covered - (final.scenes[0].end - final.scenes[0].start)) < 0.000001);
+  assert.ok(final.scenes[1].covered < final.scenes[1].end - final.scenes[1].start);
   assert.equal(final.scenes[2].clips.length, 0);
   assert.equal(final.reviewClips.length, 0);
   assert.equal(final.scenes[0].clips.length, 2);
   assert.deepEqual(final.scenes[0].clips.map(({ assetId }) => final.assets.find(({ id }) => assetId === id)?.footageKind).sort(),
     ['authorized-promo', 'official-recording']);
   assert.deepEqual(final.scenes[0].clips[0].framing, { landscape: 'cover', portrait: 'contain' });
-  assert.equal(final.scenes[1].clips.length, 2);
+  assert.equal(final.scenes[1].clips.length, 1);
   assert.deepEqual(media.state(project.id).scenes, final.scenes);
   media.assign({ project: project.id, voice: take.id, scene: 1, assets: [] });
   const manual = (await media.findAll(project.id, take.id, [])).state.scenes[1];
@@ -690,6 +691,54 @@ test('AI scenes reject underwater and military clips even with copied topic keyw
   const military = { ...base, id: 'army', title: 'Military classroom AI briefing, Google Gemini business' };
   const product = { ...base, id: 'demo', title: 'Google Gemini screen recording demo', footageKind: 'product-demo' as const };
   assert.deepEqual(suggestClips(scene, [fish, military, product]).map(({ assetId }) => assetId), ['demo']);
+});
+
+test('software footage rejects the live regression categories before download and deduplicates viable demos', () => {
+  const base = { page: 'https://fixture.org/clip', download: 'https://fixture.org/clip.mp4', license: 'Fixture reuse', attribution: 'Fixture' };
+  const subjects = [
+    'Google Gemini AI conference 2016 with people', 'Google Gemini demo aerial forest and river',
+    'Gemini AI data center servers', 'Gemini demo AI-generated server warehouse',
+    'Google Gemini AI demo with a woman in a futuristic city', 'Gemini abstract AI background',
+    'Google Gemini interface screen recording', 'Google Gemini interface screen recording',
+  ];
+  const items = subjects.map((title, i) => ({ ...base, title, id: String(i) }));
+  const ranked = rankFootage({ items, received: items.length, rejected: {} },
+    { text: 'Google Gemini demo', kind: 'exact', product: 'Google Gemini' }, 12);
+  assert.deepEqual(ranked.items.map(({ id, footageKind }) => [id, footageKind]), [['6', 'product-demo']]);
+  assert.equal(ranked.rejectedClips.length, 7);
+  assert.equal(ranked.rejected['Duplicate candidate title'], 1);
+});
+
+test('website recording reaches the authorized recorder, cancels staging, and permits a successful retry', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'y4-record-workflow-'));
+  const db = new StudioDatabase(':memory:');
+  t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
+  const project = db.create({ title: 'Google Gemini', category: 'AI', notes: '' }).id;
+  let entered!: () => void;
+  const ready = new Promise<void>((resolve) => { entered = resolve; });
+  let calls = 0;
+  const media = new MediaService(db, directory, async (_url, _orientation, folder, _demo, _navigate, _progress, options) => {
+    assert.equal(options?.seconds, 5);
+    if (++calls === 1) {
+      entered();
+      await new Promise<void>((_resolve, reject) => options?.signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }));
+    }
+    const path = join(folder, 'source.mp4');
+    writeFileSync(path, 'fixture recording');
+    return { path, title: 'Google Gemini screen recording' };
+  }, async (_source, preview) => {
+    writeFileSync(preview, 'fixture preview');
+    return { width: 1920, height: 1080, duration: 5, codec: 'h264' };
+  });
+  const record = () => media.record(project, 'https://fixture.org/demo', 'landscape', 'Authorized demonstration', '', 5);
+  const first = record();
+  await ready;
+  await assert.rejects(record(), /Wait for/);
+  media.cancelRecording(project);
+  await assert.rejects(first, /No new asset was saved/);
+  assert.equal(media.state(project).assets.length, 0);
+  assert.equal((await record()).status, 'pending');
+  assert.equal(media.state(project).assets.length, 1);
 });
 
 test('HTTP parser rejects the default-sized header overflow, accepts 26 KiB within the media limit, and rejects excessive headers', async () => {
