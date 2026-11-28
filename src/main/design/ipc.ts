@@ -103,8 +103,9 @@ export function registerDesign(design: DesignService, handle: (channel: string, 
     return design.renderHyperFramesPreview(projectId(project), revisionNumber(revision), format);
   });
   handle(designChannels.renderProof, (input) => {
-    const { project, revision, format } = record(input);
+    const { project, revision, format, segment } = record(input);
     if (format !== 'landscape' && format !== 'portrait') throw new Error('Choose a supported video orientation.');
-    return design.renderProof(projectId(project), revisionNumber(revision), format);
+    if (segment !== undefined && segment !== 'opening' && segment !== 'outro') throw new Error('Choose opening or outro proof.');
+    return design.renderProof(projectId(project), revisionNumber(revision), format, segment);
   });
 }

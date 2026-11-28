@@ -45,7 +45,7 @@ const names: Record<DirectorStage, string> = {
 const sources: Record<DirectorSource, string> = {
   custom: 'Custom topic', trending: 'Trending topic', 'imported-content': 'Imported content', 'provided-script': 'Complete provided script',
 };
-const actionNames = { storyboard: 'Build Storyboard locally', timeline: 'Import Storyboard into Timeline', look: 'Apply proposed scene looks' };
+const actionNames = { storyboard: 'Build Storyboard locally', timeline: 'Import Storyboard into Timeline', reconcile: 'Fill untouched timeline slots', look: 'Apply proposed scene looks' };
 
 export function DirectorPage({ projects, initialProject, openModule, correction }: {
   projects: Project[]; initialProject: string; correction?: string; openModule: (page: Module, id: string) => void;
@@ -153,6 +153,10 @@ function DirectorWorkspace({ project, projects, openModule, correction }: { proj
         </button>
         {stage === 'script' && <button type="button" className="secondary" onClick={() => openModule('Script Editor', project)}>Script Editor</button>}
       </li>)}</ol>
+      {!!plan.activity?.length && <details><summary>Recent production activity</summary><ul>
+        {plan.activity.map(({ action, at, status }, index) => <li key={at + ':' + index}>
+          {actionNames[action]} · {status} · {new Date(at).toLocaleString()}</li>)}
+      </ul></details>}
       {!!plan.issues.length && <details><summary>Production blockers</summary><ul>{plan.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul></details>}
       {plan.next?.looks && <details open><summary>Proposed scene looks</summary>
         <ul>{plan.next.looks.map(({ scene, template, typography }) => <li key={scene}>

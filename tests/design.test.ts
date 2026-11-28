@@ -84,6 +84,10 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   assert.equal(saved.settings.template, 'demo');
   assert.throws(() => design.save(project, 0, defaultDesign), /changed/);
   const plan = media.plan(project);
+  const draftTimeline = new TimelineService(db, media, voice);
+  const draft = draftTimeline.change(project, 0, 'import');
+  assert.ok(draft.content?.scenes.every(({ clips, fillFromStoryboard }) => clips.length === 0 && fillFromStoryboard));
+  const customized = draftTimeline.change(project, draft.epoch, { kind: 'design', scene: 0, template: 'demo' });
   assert.ok(design.state(project).issues.some((issue) => /more approved moving footage/.test(issue)));
   const list: MediaAsset[] = [];
   for (let i = 0; i < 4; i++) {
@@ -97,6 +101,13 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   media.assign({ project, voice: take.id, scene: 0, assets: [list[1].id, list[0].id] });
   media.assign({ project, voice: take.id, scene: 1, assets: [list[2].id] });
   media.assign({ project, voice: take.id, scene: 2, assets: [list[3].id] });
+  assert.equal(draftTimeline.state(project).canReconcile, true);
+  const filled = draftTimeline.change(project, customized.epoch, 'reconcile');
+  assert.ok(filled.content?.scenes.every(({ clips }) => clips.length));
+  assert.equal(filled.content?.scenes[0].template, 'demo');
+  assert.equal(filled.canReconcile, false);
+  const undone = draftTimeline.change(project, filled.epoch, 'undo');
+  assert.ok(undone.canRedo && undone.content?.scenes.every(({ clips }) => !clips.length));
   const sequence = sequenceStoryboard(media.state(project));
   assert.equal(sequence.narrationFrames, 1740);
   assert.deepEqual(sequence.scenes[0].clips.map(({ id }) => id), [list[1].id, list[0].id]);
@@ -132,8 +143,8 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
   const baseline = design.approve(project, approved.revision);
   const timeline = new TimelineService(db, media, voice);
   const timelineDesign = new DesignService(db, media, voice, brand, undefined, timeline);
-  assert.equal(timelineDesign.state(project).approval, 'approved');
-  const imported = timeline.change(project, 0, 'import');
+  assert.equal(timelineDesign.state(project).approval, 'outdated');
+  const imported = timeline.change(project, undone.epoch, 'import');
   const [first, second] = imported.content!.scenes;
   assert.deepEqual(first.clips.map(({ asset }) => asset), [list[1].id, list[0].id]);
   assert.equal(timelineDesign.state(project).approval, 'outdated');

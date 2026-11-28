@@ -82,7 +82,7 @@ function renderProps(state: DesignState, format: Format, url: (id: string) => st
   if (isHyperFramesTemplate(selected)) throw new Error('HyperFrames templates require the HyperFrames renderer.');
   return {
     manifest: { ...state.manifest, ...(state.manifest.importedFonts ? { importedFonts: state.manifest.importedFonts.map((font) =>
-      ({ ...font, url: url(font.id) })) } : {}), logo: url('logo'), narration: undefined,
+      ({ ...font, url: url(font.id) })) } : {}), logo: state.manifest.logo ? url('logo') : undefined, narration: undefined,
       scenes: state.manifest.scenes.map((scene) => ({ ...scene, clips: scene.clips.map((clip) => ({ ...clip, url: url(clip.id) })) })) },
     settings: state.settings, format,
     template: selected === 'automatic' ? state.recommendation : selected, renderSources: true,
@@ -125,8 +125,9 @@ export function reserveMotionRender() {
 export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0, proofFrames = 3 * fps, onProgress }: RenderRequest) {
   if (activeRender) throw new Error('Wait for the current local render to complete.');
   if (profile === 'preview' && !needsEncodedPreview(state)) throw new Error('The current design uses the live Remotion preview.');
-  if (profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
-  if (profile !== 'preview' && (state.approval !== 'approved' || state.draftPreview)) throw new Error('Approve the current, complete design before rendering.');
+  const designProof = profile === 'proof' || profile === 'outro-proof';
+  if (!designProof && profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
+  if (!designProof && profile !== 'preview' && (state.approval !== 'approved' || state.draftPreview)) throw new Error('Approve the current, complete design before rendering.');
   if (profile === 'production' || profile === 'review') {
     const issue = narrationTimingIssue(state.narrationSeconds) ??
       productionCoverageIssue(state.narrationSeconds!, state.manifest.scenes);
@@ -157,7 +158,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
       throw new Error('Insufficient temporary disk space for the selected render.');
     }
     const narration = files.get('narration');
-    if (!narration || !files.has('logo')) throw new Error('The approved narration or logo is unavailable.');
+    if (!designProof && (!narration || !files.has('logo'))) throw new Error('The approved narration or logo is unavailable.');
     staging = await mkdtemp(join(tmpdir(), 'y4-motion-encode-'));
     if (!proof) {
       onProgress?.(0, 'Checking source footage frame rates');
@@ -166,7 +167,9 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
     const outputs: string[] = [];
     for (const run of runs) {
       controller.signal.throwIfAborted();
-      const segmentState = { ...state, settings: { ...state.settings, template: run.template } };
+      const segmentState = { ...state, manifest: { ...state.manifest,
+        scenes: state.manifest.scenes.map((scene) => ({ ...scene, clips: scene.clips.filter(({ id }) => files.has(id)) })),
+      }, settings: { ...state.settings, template: run.template } };
       const output = join(staging, `visuals-${outputs.length}.mp4`);
       outputs.push(output);
       const engine = isHyperFramesTemplate(run.template) ? 'HyperFrames' : 'Remotion';
@@ -241,8 +244,9 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
     // extending the container beyond the frame-exact duration.
     await exec('ffmpeg', ['-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,pipe',
       '-i', silentVideo, '-protocol_whitelist', 'file,pipe',
-      '-ss', String(from / fps), '-i', narration.path,
-      '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000',
+      ...(narration ? ['-ss', String(from / fps), '-i', narration.path] : []),
+      '-map', '0:v:0', '-c:v', 'copy',
+      ...(narration ? ['-map', '1:a:0', '-c:a', 'aac', '-ar', '48000'] : []),
       '-threads', '2', '-t', String(frameCount / fps), '-movflags', '+faststart', outputLocation],
     { timeout: 35_000, signal: controller.signal });
   } catch (error) {
@@ -287,7 +291,7 @@ export class ProofEngine {
 
   cancel() { this.running?.cancel(); }
 
-  async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void, profile: 'proof' | 'preview' | 'review' = 'proof', cacheKey?: string) {
+  async proof(state: DesignState, files: ReadonlyMap<string, LocalMedia>, format: Format, revalidate: () => void, profile: 'proof' | 'outro-proof' | 'preview' | 'review' = 'proof', cacheKey?: string) {
     if (this.running || this.closed) throw new Error('A motion proof is already running or the application is closing.');
     const cached = cacheKey && (profile === 'review' ? this.reviews.get(cacheKey) : this.current?.cacheKey === cacheKey ? this.current : undefined);
     if (cached) {
@@ -296,7 +300,7 @@ export class ProofEngine {
     }
     const job = makeCancelSignal();
     this.running = job;
-    const timeout = setTimeout(job.cancel, profile === 'review' ? 45 * 60_000 : profile === 'proof' ? 120_000 : 600_000);
+    const timeout = setTimeout(job.cancel, profile === 'review' ? 45 * 60_000 : (profile === 'proof' || profile === 'outro-proof') ? 120_000 : 600_000);
     let folder: string | undefined;
     try {
       folder = await mkdtemp(join(tmpdir(), 'y4-motion-'));

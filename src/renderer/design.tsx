@@ -166,9 +166,9 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
   return <>
     <section className="card panel">
       <div className="panel-heading"><h2>Design templates</h2>
-        <button className="secondary" disabled={busy || settings.template === 'automatic'} onClick={() => set('template', 'automatic')}>
-          Use automatic recommendation
-        </button>
+        {settings.template === 'automatic' ? <span role="status">Automatic recommendation applied</span> :
+          <button className="secondary" disabled={busy} title={busy ? 'Wait for the current design operation.' : undefined}
+            onClick={() => set('template', 'automatic')}>Use automatic recommendation</button>}
       </div>
       <p><strong>{templates[state.recommendation].name}</strong> · {state.reason}</p>
       <TemplateGallery selected={selected} favorite={preferences.favorites} recent={preferences.recent}
@@ -189,12 +189,16 @@ function DesignWorkspace({ project, openStoryboard }: { project: string; openSto
           </select></label>
         </div>
         <DesignPlayer key={format} project={project} state={state} settings={settings} format={format} />
-        <div className="actions"><button className="secondary" disabled={busy || dirty || state.approval !== 'approved'}
+        <div className="actions"><button className="secondary" disabled={busy || dirty} title={dirty ? 'Save design settings to render this draft.' : busy ? 'Wait for the current render.' : undefined}
           onClick={() => void run(async () => {
             const result = await api.renderProof({ ...revision, format });
-            setProof({ ...result, format }); setNotice('Three-second motion proof rendered locally.');
-          })}>Render three-second proof</button></div>
-        {state.draftPreview && <p>Approve a verified script and design to enable proof rendering.</p>}
+            setProof({ ...result, format }); setNotice('Three-second design proof rendered locally. Missing footage uses draft visuals.');
+          })}>Render three-second proof</button>
+          <button className="secondary" disabled={busy || dirty} onClick={() => void run(async () => {
+            setProof({ ...await api.renderProof({ ...revision, format, segment: 'outro' }), format });
+            setNotice('Draft outro proof rendered locally.');
+          })}>Render outro proof</button></div>
+        <p className="muted">{dirty ? 'Save design settings before rendering a proof.' : 'Draft proofs can show placeholder visuals where footage or the official logo is missing.'}</p>
         {proof?.format === format && <video className="media-preview" controls preload="metadata" src={proof.url} />}
       </section>
       <section className="card panel">

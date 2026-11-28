@@ -8,7 +8,7 @@ export interface TimelineClip {
   id: string; asset: string; from: number; frames: number; trim: number; framing: SceneClip['framing'];
 }
 export interface TimelineScene {
-  index: number; from: number; frames: number; narration: string; motion: boolean; template?: TemplateId; typography?: TypographySettings; clips: TimelineClip[];
+  index: number; from: number; frames: number; narration: string; motion: boolean; fillFromStoryboard?: boolean; template?: TemplateId; typography?: TypographySettings; clips: TimelineClip[];
 }
 export interface TimelineContent {
   source: { script: number; voice: string; storyboard: string };
@@ -28,6 +28,7 @@ export interface TimelineState {
   canImport: boolean;
   importBlocker: string | null;
   storyboardChanged: boolean;
+  canReconcile?: boolean;
   content: TimelineContent | null;
   preview: PreviewTiming;
   previewScenes: DesignScene[];

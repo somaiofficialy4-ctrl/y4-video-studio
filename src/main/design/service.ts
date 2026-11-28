@@ -265,10 +265,14 @@ export class DesignService {
     return { ...result, findings };
   }
 
-  async renderProof(project: string, revision: number, format: Format) {
+  async renderProof(project: string, revision: number, format: Format, segment: 'opening' | 'outro' = 'opening') {
     if (!this.engine) throw new Error('The proof encoder is unavailable.');
-    const { state, files, revalidate } = this.productionInputs(project, revision);
-    return this.engine.proof(state, files, format, revalidate);
+    this.checkedRow(project, revision);
+    const { state, files, fingerprint } = this.inspect(project);
+    return this.engine.proof(state, files, format, () => {
+      this.checkedRow(project, revision);
+      if (this.inspect(project).fingerprint !== fingerprint) throw new Error('The proof inputs changed. Render the current saved design.');
+    }, segment === 'outro' ? 'outro-proof' : 'proof', hash(['design-proof', project, revision, format, segment, fingerprint]));
   }
 
   async renderHyperFramesPreview(project: string, revision: number, format: Format) {

@@ -6,7 +6,7 @@ import type { TypographySettings } from './typography/settings.ts';
 export const directorSources = ['custom', 'trending', 'imported-content', 'provided-script'] as const;
 export type DirectorSource = typeof directorSources[number];
 export type DirectorStage = 'topic' | 'script' | 'narration' | 'storyboard' | 'footage' | 'timeline' | 'look' | 'design' | 'preview';
-export type DirectorAction = 'storyboard' | 'timeline' | 'look';
+export type DirectorAction = 'storyboard' | 'timeline' | 'reconcile' | 'look';
 export type DirectorStatus = 'proposed' | 'active' | 'paused' | 'cancelled' | 'interrupted' | 'approved';
 export type DirectorChange = 'approve' | 'pause' | 'resume' | 'cancel' | 'apply' | 'review' | 'finalize' | 'confirm-facts';
 export interface SceneLook {
@@ -32,6 +32,7 @@ export interface DirectorPlan {
   voice?: { token: string; provider: VoiceProvider };
   running?: boolean;
   localError?: string;
+  activity?: { action: DirectorAction; at: number; status: 'completed' | 'failed' }[];
   editorial?: { revision: number; approved: boolean; history: { revision: number; at: number }[];
     sources: { url: string; checked: boolean }[]; attachedSources: string[]; acceptsEvidence: boolean };
   progress: { completed: number; total: number; active?: string; blockers: string[] };

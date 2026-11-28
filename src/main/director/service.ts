@@ -29,6 +29,7 @@ interface Saved {
   editorialEvidence?: { revision: number; urls: string[] };
   editorialHistory?: { revision: number; at: number }[];
   localError?: string;
+  activity?: DirectorPlan['activity'];
   voiceAttempt?: number;
   pending?: DirectorAction | 'voice';
 }
@@ -99,13 +100,18 @@ export class DirectorService {
     const notes = this.memory.memories().filter((note) => note.enabled && note.approved && note.projectId === project && note.topic === 'Visuals');
     const rejected = notes.flatMap(({ text }) => text.startsWith('Rejected template ') ? [text.slice(18)] : []);
     const accepted = notes.flatMap(({ text }) => text.startsWith('Preferred template ') ? [text.slice(19)] : []);
-    const proposedLooks = timelineReady ? proposeLooks(timeline, design, saved.format, [...choices.favorites, ...accepted.filter((id): id is TemplateId => catalog.some((entry) => entry.id === id))], choices.recent, rejected) : [];
+    const draftTimeline = !!timeline.content && !timeline.issues.some(({ code }) => code === 'source' || code === 'narration');
+    const proposedLooks = draftTimeline ? proposeLooks(timeline, design, saved.format, [...choices.favorites, ...accepted.filter((id): id is TemplateId => catalog.some((entry) => entry.id === id))], choices.recent, rejected) : [];
     const looks = saved.focusScene === undefined ? proposedLooks : proposedLooks.filter(({ scene }) => scene === saved.focusScene);
     const workflow = this.studio.db.prepare("SELECT json_extract(state,'$.mode') AS mode,json_extract(state,'$.automaticStarted') AS started FROM project_workflows WHERE project=?").get(project);
     const automatic = workflow?.mode === 'Automatic' && workflow.started === 1;
     const action: DirectorAction | undefined = !media.scenes.length && script && media.voice && (automatic || (factsReady && !durationIssue))
-      ? 'storyboard' : !factsReady || durationIssue || !footage ? undefined :
-      !timeline.content ? 'timeline' : timelineReady && looks.length ? 'look' : undefined;
+      ? 'storyboard'
+      : automatic && !timeline.canRedo && timeline.canImport && !timeline.content ? 'timeline'
+      : automatic && !timeline.canRedo && timeline.canReconcile ? 'reconcile'
+      : automatic && !timeline.canRedo && draftTimeline && looks.length ? 'look'
+      : (automatic && timeline.canRedo) || !factsReady || durationIssue || !footage ? undefined
+      : !timeline.content ? 'timeline' : timelineReady && looks.length ? 'look' : undefined;
     // The approval is bound to the already-approved production revision and validated source set.
     let fingerprint: string | undefined;
     if (factsReady && timelineReady && design.approval === 'approved' && !design.draftPreview) {
@@ -125,6 +131,7 @@ export class DirectorService {
         sources: citations.map((url) => ({ url, checked: claims.some((claim) => claim[2] === url) &&
           claims.filter((claim) => claim[2] === url).every((claim) => claim[3] === 'user-verified') })) } : undefined,
       localError: saved.localError,
+      activity: saved.activity,
       progress: {
         completed: productionStages.filter(Boolean).length,
         total: productionStages.length,
@@ -144,7 +151,7 @@ export class DirectorService {
           ? 'Review the prepared narration take in Voice Studio.' : durationIssue) : 'Accepted narration is within the production duration range.' },
         { stage: 'storyboard', ready: !!media.scenes.length, detail: media.scenes.length ? `${media.scenes.length} storyboard scenes` : 'Propose scenes from the accepted narration.' },
         { stage: 'footage', ready: footage, detail: footage ? 'Storyboard has approved moving footage coverage.' : 'Find, verify rights and assign relevant moving footage in Storyboard.' },
-        { stage: 'timeline', ready: timelineReady, detail: timelineReady ? `Timeline revision ${timeline.version}` : 'Import or reconcile the reviewed Storyboard in Timeline Editor.' },
+        { stage: 'timeline', ready: timelineReady, detail: timelineReady ? `Timeline revision ${timeline.version}` : timeline.content ? 'Draft timeline saved. Review footage and timing in Timeline Editor.' : 'Create a draft timeline from the accepted narration and storyboard.' },
         { stage: 'look', ready: timelineReady && !looks.length, detail: looks.length ? `${looks.length} scene look proposals` : 'Project and scene overrides are retained.' },
         { stage: 'design', ready, detail: ready ? 'Current design and production inputs are approved.' : 'Review the current design, original logo and production blockers.' },
         { stage: 'preview', ready: reviewed.length === 2, detail: `${reviewed.length}/2 orientations reviewed for the current revision.` },
@@ -154,7 +161,8 @@ export class DirectorService {
       ...(action ? { next: { action, token: digest([revision, action, script?.revision, media.voice, media.scenes, timeline.epoch, design.revision, looks]),
         ...(action === 'look' ? { looks } : {}) } } : {}),
     };
-    plan.progress.blockers = plan.steps.filter((step) => !step.ready).map(({ detail }) => detail);
+    plan.issues = plan.issues.filter((issue) => Boolean(issue?.trim()));
+    plan.progress.blockers = plan.steps.filter((step) => !step.ready).map(({ detail }) => detail).filter((detail) => Boolean(detail?.trim()));
     return { plan, fingerprint, renderFingerprint, factKey, timeline };
   }
 
@@ -228,7 +236,7 @@ export class DirectorService {
     const sceneMatch = /\b(?:scene|muuqaalka)\s+(\d{1,2})\b/i.exec(request);
     const focusScene = sceneMatch && +sceneMatch[1] > 0 ? +sceneMatch[1] - 1 : undefined;
     this.write(project, revision, { source, language, format, focus, focusScene, history: previous?.saved.history, status: 'proposed', reviewed: previous?.saved.reviewed ?? {},
-      factual: previous?.saved.factual, editorialEvidence: previous?.saved.editorialEvidence, editorialHistory: previous?.saved.editorialHistory, voiceAttempt: previous?.saved.voiceAttempt });
+      factual: previous?.saved.factual, editorialEvidence: previous?.saved.editorialEvidence, editorialHistory: previous?.saved.editorialHistory, activity: previous?.saved.activity, voiceAttempt: previous?.saved.voiceAttempt });
     return this.state(project)!;
   }
 
@@ -272,15 +280,18 @@ export class DirectorService {
       try {
         if (plan.next.action === 'storyboard') this.media.plan(project);
         else if (plan.next.action === 'timeline') this.timeline.change(project, timeline.epoch, 'import');
+        else if (plan.next.action === 'reconcile') this.timeline.change(project, timeline.epoch, 'reconcile');
         else this.timeline.change(project, timeline.epoch, { kind: 'director-look', looks: plan.next.looks! });
       } catch (error) {
         delete saved.pending;
         saved.status = 'interrupted';
+        saved.activity = [...(saved.activity ?? []), { action: plan.next.action, at: Date.now(), status: 'failed' as const }].slice(-24);
         saved.localError = 'The local ' + plan.next.action + ' step failed. Review its inputs and retry.';
         this.write(project, revision, saved);
         throw error;
       }
       delete saved.pending;
+      saved.activity = [...(saved.activity ?? []), { action: plan.next.action, at: Date.now(), status: 'completed' as const }].slice(-24);
     } else throw new Error('Review and approve the current step before continuing.');
     this.write(project, revision, saved);
     return this.state(project)!;

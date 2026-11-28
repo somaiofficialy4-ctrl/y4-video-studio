@@ -105,6 +105,7 @@ export class TimelineService {
       preview: previewTiming(media.voiceDuration, previewScenes),
       canUndo: saved?.parent != null, canRedo: !!head && (JSON.parse(head.redo) as number[]).length > 0,
       canImport: importBlocker === null, importBlocker,
+      canReconcile: !!content && content.source.script === script && this.reconcile(content, media) !== null,
       storyboardChanged: !!content && storyboardDigest(media) !== content.source.storyboard,
       narrationUrl,
       hasLogo: typeof this.studio.db.prepare('SELECT logo FROM project_designs WHERE project=?').get(project)?.logo === 'string',
@@ -117,7 +118,7 @@ export class TimelineService {
     };
   }
 
-  change(project: string, expected: number, edit: TimelineEdit | 'import' | 'undo' | 'redo') {
+  change(project: string, expected: number, edit: TimelineEdit | 'import' | 'reconcile' | 'undo' | 'redo') {
     this.studio.open(project);
     const db = this.studio.db;
     db.exec('BEGIN IMMEDIATE');
@@ -138,14 +139,16 @@ export class TimelineService {
         else redo.pop();
         version = target;
       } else {
-        const content = edit === 'import' ? this.import(project, saved?.content) : this.edit(project, saved ? structuredClone(saved.content) : undefined, edit);
+        const content = edit === 'reconcile' ? saved && this.reconcile(saved.content, this.media.state(project)) :
+          edit === 'import' ? this.import(project, saved?.content) : this.edit(project, saved ? structuredClone(saved.content) : undefined, edit);
+        if (!content) throw new Error('No untouched footage slots can be reconciled.');
         if (saved && JSON.stringify(saved.content) === JSON.stringify(content)) {
           const state = this.state(project);
           db.exec('COMMIT');
           return state;
         }
         db.prepare('INSERT INTO timeline_versions VALUES (?,?,?,?,?,?)')
-          .run(project, version, parent, Date.now(), edit === 'import' ? 'Storyboard import' : edit.kind, JSON.stringify(content));
+          .run(project, version, parent, Date.now(), edit === 'import' ? 'Storyboard import' : edit === 'reconcile' ? 'Fill available footage slots' : edit.kind, JSON.stringify(content));
       }
       db.prepare(`INSERT INTO timeline_heads VALUES (?,?,?,?) ON CONFLICT(project)
         DO UPDATE SET version=excluded.version,epoch=excluded.epoch,redo=excluded.redo`)
@@ -175,11 +178,28 @@ export class TimelineService {
       scenes: scenes.map((scene, index) => ({
         index: scene.index, from: scene.from, frames: scene.frames, narration: media.scenes[index].narration, motion: true,
         ...overrides.get(sceneKey(media.scenes[index])),
+        ...(!scene.clips.length && !scene.branding && media.scenes[index].mode !== 'manual' ? { fillFromStoryboard: true } : {}),
         clips: scene.clips.map(({ id, from, frames, trim, framing }, slot) => ({
           id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing,
         })),
       })),
     };
+  }
+
+  private reconcile(content: TimelineContent, media: MediaState): TimelineContent | null {
+    if (content.source.voice !== media.voice || content.source.storyboard === storyboardDigest(media)) return null;
+    const current = sequenceStoryboard(media).scenes;
+    if (current.length !== content.scenes.length || current.some((scene, index) =>
+      scene.index !== content.scenes[index].index || scene.from !== content.scenes[index].from ||
+      scene.frames !== content.scenes[index].frames || media.scenes[index].narration !== content.scenes[index].narration)) return null;
+    let changed = false;
+    const scenes = content.scenes.map((scene, index) => {
+      if (!scene.fillFromStoryboard || scene.clips.length || !current[index].clips.length) return scene;
+      changed = true;
+      return { ...scene, fillFromStoryboard: false, clips: current[index].clips.map(({ id, from, frames, trim, framing }, slot) =>
+        ({ id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing })) };
+    });
+    return changed ? { ...content, source: { ...content.source, storyboard: storyboardDigest(media) }, scenes } : null;
   }
 
   private applySceneRecommendations(project: string, content: TimelineContent, media: MediaState,
@@ -253,6 +273,7 @@ export class TimelineService {
     } else if (edit.kind !== 'remove' && isBrandingScene(content, scene.index)) {
       throw new Error('The branded Follow Me outro needs no external footage.');
     } else if (edit.kind === 'add') {
+      delete scene.fillFromStoryboard;
       const asset = this.assets(media).get(edit.asset);
       if (!asset || (asset.flow && asset.flow.sceneKey !== sceneKey(scene))) throw new Error('Choose approved footage for this scene.');
       this.media.approvedSource(project, asset.id);
@@ -264,6 +285,7 @@ export class TimelineService {
     } else {
       const index = scene.clips.findIndex(({ id }) => id === edit.clip);
       if (index === -1) throw new Error('Choose a saved timeline clip.');
+      delete scene.fillFromStoryboard;
       if (edit.kind === 'remove') scene.clips.splice(index, 1);
       else Object.assign(scene.clips[index], { from: edit.from, frames: edit.frames, trim: edit.trim });
     }

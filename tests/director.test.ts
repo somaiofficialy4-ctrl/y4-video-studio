@@ -22,6 +22,7 @@ function fixture() {
     recommendation: 'news', reason: '', manifest: { title: 'Go’aamada AI', scenes: [] } } as unknown as DesignState;
   const renders = new Set<Format>();
   let runs = 0;
+  let imports = 0;
   let fingerprint = 'inputs-1';
   const reopen = (voice?: VoiceService) => new DirectorService(db, {
     state: () => design, gallery: () => ({ favorites: [], recent: [] }), productionReviewInputs: () => ({ fingerprint }),
@@ -33,8 +34,8 @@ function fixture() {
       media.scenes.push({ index: 0, start: 0, end: 59, narration: 'Wararka AI', clips: [], covered: 0,
         mode: 'automatic', suggestions: [] });
     },
-  } as unknown as MediaService, { state: () => timeline } as unknown as TimelineService, voice);
-  return { db, project, research, media, timeline, design, renders, reopen, runs: () => runs, revise: () => { fingerprint += 'new'; } };
+  } as unknown as MediaService, { state: () => timeline, change: () => { imports++; timeline.content = { source: { script: 1, voice: 'accepted', storyboard: 'fixture' }, narrationFrames: 1740, scenes: [] }; } } as unknown as TimelineService, voice);
+  return { db, project, research, media, timeline, design, renders, reopen, runs: () => runs, imports: () => imports, revise: () => { fingerprint += 'new'; } };
 }
 
 function script(f: ReturnType<typeof fixture>) {
@@ -142,9 +143,14 @@ test('automatic production waits for voice, persists pause, and plans an approve
   f.db.saveWorkflow(f.project, workflow);
   const resumed = f.reopen();
   resumed.advanceAutomatic();
+  f.timeline.canImport = true;
+  resumed.advanceAutomatic();
   resumed.advanceAutomatic();
   assert.equal(f.runs(), 1);
+  assert.equal(f.imports(), 1);
+  assert.ok(f.timeline.content);
   plan = resumed.state(f.project)!;
+  assert.deepEqual(plan.activity?.map(({ action, status }) => [action, status]), [['storyboard', 'completed'], ['timeline', 'completed']]);
   assert.equal(plan.editorial?.approved, false);
   assert.equal(plan.steps.find(({ stage }) => stage === 'narration')?.ready, false);
   assert.throws(() => resumed.exportApproval(f.project), /factual claims/);

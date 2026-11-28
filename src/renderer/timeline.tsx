@@ -133,7 +133,10 @@ function Editor({ project }: { project: string }) {
         <div className="timeline-tracks">
           <div className="timeline-marker-column" aria-hidden="true"><span style={{ left: segment(position, 0).left }} /></div>
           <b>Narration</b><div className="timeline-lane"><span className="timeline-segment" style={segment(0, content.narrationFrames)}>Approved take</span></div>
-          <b>Video footage</b><div className="timeline-lane">{content.scenes.flatMap((item) => item.clips.map((part, index) =>
+          <b>Video footage</b><div className="timeline-lane">{content.scenes.filter((item) => item.fillFromStoryboard && !item.clips.length)
+            .map((item) => <span key={'pending-' + item.index} className="timeline-segment" style={segment(item.from, item.frames)}
+              title="Approval required before footage can appear in the final export.">Scene {item.index + 1} · footage pending</span>)}
+            {content.scenes.flatMap((item) => item.clips.map((part, index) =>
             <button key={part.id} type="button" className="timeline-segment" style={segment(part.from, part.frames)}
               title={state.assets.find(({ id }) => id === part.asset)?.title ?? 'Missing footage'}
               aria-label={`Scene ${item.index + 1} clip ${index + 1}`} aria-pressed={part.id === clip?.id} onClick={() => {

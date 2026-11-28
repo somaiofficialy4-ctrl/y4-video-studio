@@ -1,3 +1,4 @@
+import { hyperframesEditions, remotionEditions } from '../src/design/catalog-editions.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -119,5 +120,12 @@ test('Authored editorial layouts have distinct geometry and bounded, non-overlap
         }
       }
     }
+  }
+});
+
+test('catalog edition geometry and motion signatures are unique after removing names and labels', () => {
+  for (const editions of [remotionEditions, hyperframesEditions]) {
+    const signatures = editions.map(({ recipe }) => JSON.stringify(Object.entries(recipe).filter(([key]) => !['name', 'label', 'category'].includes(key))));
+    assert.equal(new Set(signatures).size, editions.length);
   }
 });

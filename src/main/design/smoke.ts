@@ -100,7 +100,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
             document.querySelector('#timeline-import-reason')?.textContent.includes('Accept a take'), 'Draft import prerequisite');
         }
         if (pageName === 'Design Studio') {
-          await waitFor(() => button('Approve design')?.disabled && button('Render three-second proof')?.disabled, 'Draft render gate');
+          await waitFor(() => button('Approve design')?.disabled && button('Render three-second proof')?.disabled === false, 'Draft proof available while final approval is gated');
         }
         if (pageName === 'Video Preview') await waitFor(() => document.querySelector('.design-screen'), 'Draft local playback');
         if (pageName === 'Export Center') {
@@ -193,6 +193,12 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     })()
   `);
   voice.review(motionProject.id, take.id, 'approved');
+  const draftDesign = design.state(motionProject.id);
+  assert.ok(draftDesign.issues.length);
+  const draftProof = await design.renderProof(motionProject.id, draftDesign.revision, 'landscape');
+  verifyMotion(proofEngine.file(draftProof.url.split('/').at(-1)!).path, 768, 432, 3);
+  assert.throws(() => design.productionInputs(motionProject.id, draftDesign.revision));
+  console.log('Draft design proof rendered without complete footage or final approval.');
   console.log('Gemini TTS smoke verified audition, explicit approval, measured local WAV and archived narration via mocked synthesis');
   if (process.env.Y4_VERIFY_VOICE_TEMPO === '1') {
     const timing = await window.webContents.executeJavaScript(`

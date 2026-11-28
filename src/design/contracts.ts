@@ -97,7 +97,7 @@ export interface DesignApi {
   renderProductionReview(input: { project: string; revision: number; format: Format }): Promise<{ url: string; findings?: QualityFinding[] }>;
   renderHyperFramesPreview(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
   cancelRender(): Promise<void>;
-  renderProof(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
+  renderProof(input: { project: string; revision: number; format: Format; segment?: 'opening' | 'outro' }): Promise<{ url: string }>;
 }
 export const designChannels = {
   importedFonts: 'design:imported-fonts', importFont: 'design:import-font',
