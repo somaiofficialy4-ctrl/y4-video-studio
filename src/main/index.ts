@@ -339,14 +339,17 @@ async function launch(): Promise<void> {
         }
         edit(document.querySelector('.workflow-mode select'), 'Automatic');
         document.querySelector('.workflow-mode select').dispatchEvent(new Event('change', { bubbles: true }));
-        (await waitFor(() => button('Run available local steps'), 'Automatic mode')).click();
-        await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'AI Director', 'Embedded Director');
+        (await waitFor(() => button('Start automatic production'), 'Automatic mode')).click();
+        await waitFor(() => button('Cancel automatic production'), 'Started automatic production');
         if (!(await window.studioDirector.state(productionId))?.steps.length) throw new Error('Automatic mode did not create a real Director plan');
         button('Pause workspace').click();
         await waitFor(() => button('Resume workspace'));
         button('My Projects').click();
         (await waitFor(() => document.querySelector('.project-list button'))).click();
-        await waitFor(() => button('Resume workspace'), 'Persisted pause');
+        (await waitFor(() => button('Resume workspace'), 'Persisted pause')).click();
+        await waitFor(() => button('Pause workspace'), 'Resumed workspace');
+        (await waitFor(() => button('Cancel automatic production'), 'Persisted automatic production')).click();
+        await waitFor(() => button('Start automatic production'), 'Cancellation');
         document.querySelector('.production-steps button').click();
         await waitFor(() => document.querySelector('textarea')?.value === 'Verified', 'Saved brief');
         const settings = await window.studio.getSettings();

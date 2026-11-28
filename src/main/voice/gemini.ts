@@ -24,10 +24,10 @@ export function speechDeadline(sample: boolean, configured = process.env.Y4_GEMI
 }
 
 function transportCodes(error: unknown, depth = 0): string[] {
-  if (!(error instanceof Error) || depth >= 4) return [];
-  const code = (error as NodeJS.ErrnoException).code;
+  if (!error || typeof error !== 'object' || depth >= 4) return [];
+  const { code, cause } = error as NodeJS.ErrnoException;
   const causes = error instanceof AggregateError ? error.errors.slice(0, 4) : [];
-  return [typeof code === 'string' ? code : '', ...transportCodes(error.cause, depth + 1),
+  return [typeof code === 'string' ? code : '', ...transportCodes(cause, depth + 1),
     ...causes.flatMap((cause) => transportCodes(cause, depth + 1))];
 }
 
