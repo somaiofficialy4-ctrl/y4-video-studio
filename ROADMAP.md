@@ -1,24 +1,27 @@
 # Y4 Video Studio development roadmap
 
-Phases 7A and 7B.1 are implemented. Phase 7B.2, Phase 7B.3 and later phases each require authorization. Provider source review dates from November 25, 2026. Provider documentation describes public eligibility and limits. No account access, Gemini generation, or Flow credit use was part of this review.
+## Current checkpoint
 
-## Existing repository audit
+Development is paused at source commit `a2aba713b1eff162819fd3ce76d7c3dd754abb96`. [HANDOVER.md](HANDOVER.md) records the evidence, recovery instructions and resume boundary. The phase sections below preserve the requirements and acceptance criteria. Resume only with explicit authorization for a named phase and scope.
 
-| Phase | Status | Shipped scope and remaining gaps |
+| Phase | Implemented | Open |
 | --- | --- | --- |
-| 1 | Complete | Sandboxed Electron shell, local projects/settings, project editor, lightweight navigation, System Health, production build and desktop tests. |
-| 2 | Complete | Gemini text streaming, encrypted credentials, constrained project context, persistent memory, request accounting, cache and Strict Free Mode. Assistant proposes typed actions. General media uploads and an autonomous director remain planned. |
-| 3 | Complete for current scope | Public-source research, trends, cited analysis, claim review and versioned approved Somali scripts. Deep Research handoff and mandatory production verification remain planned. Phase 7A adds calibrated duration estimates. |
-| 4 | Complete | Edge TTS Muuse, pronunciation dictionary, measured local WAV/MP3, preview, review, export and recovery. |
-| 5 | Complete for current scope | Approved-narration storyboard, word-count scene boundaries, local/authorized media, provider discovery, sandboxed website capture, clip sequencing, provenance and review. Timing boundaries are estimates. Google Flow Studio adds browser handoff, prompt preparation, manual local credit accounting and scene-linked media import. |
-| 6 | Complete | Six motion templates, saved designs and approvals, branded outro, paired Remotion/FFmpeg compositions and short design proofs. A full landscape fixture was verified previously. Full project preview, durable render queue and final publishing packages remain planned. |
-| 6.1 | Implemented and user-tested | Somali Gemini TTS on `gemini-3.8-flash-tts`, user-approved Charon preference, saved project style/pronunciation, measured take history, fallback to Muuse, cache and shared API limits. User reports successful testing. Phase 7A reuses measured Charon takes without provider requests. |
-| 7A | Implemented | Charon duration calibration, versioned SQLite timeline, scene and clip timing, local proxy seek and approval invalidation. Automatic editing remains in Phase 7B. |
-| 7B.1 | Implemented | Content Import, source provenance, verbatim script path, opt-in Somali rewrites, translation and summary, version-bound factual and rights review, production handoff and playback of approved compositions. |
-
-Electron main services use validated allowlisted IPC behind a sandboxed renderer with a typed preload. SQLite opens in WAL mode with foreign keys enabled. Schema v13 adds persisted claim checks and revision-bound Draft Preview access to the original content and review records. Existing projects, research, scripts, voice records, storyboard history, Flow credit tracking and design approvals retain their original tables. Media and normalized audio remain on disk. Credentials use the OS-backed secure store separately from SQLite. This audit inspected source and migrations without opening or modifying live project data. Timeline Editor and approved-composition playback are available. Phase 8 provides formal production preview review. Phase 9A adds local two-master export. Thumbnail Studio and publishing packages remain planned. Growth, analytics, cloud backup and subscription management are absent today.
-
-Phase 7A provides the shared edit and timing foundation. Phase 7B.1 adds a zero-text-request script import path. Phase 7B.2 plans automatic editing proposals and Phase 7B.3 covers the Design Gallery. Phase 8 adds production review, advanced research and quality gates. Phase 9 delivers manual publishing packages before advanced director, research, cloud or analytics features become dependencies. Each phase ships with tested offline or manual paths. Recheck provider access at each integration checkpoint.
+| 1 | Sandboxed Electron shell, local projects and settings, editor, navigation and System Health. | Release and upgrade verification belongs to Phase 12. |
+| 2 | Gemini text, encrypted credentials, scoped context, editable memory, request accounting, caching and Strict Free Mode. | General media uploads and full orchestration remain approval-gated future scope. |
+| 3 | Public research, trends, citations, reviewed claims and versioned Somali scripts. | Advanced Deep Research and richer verification under Phase 8. |
+| 4 | Edge Muuse, pronunciation, normalization, measured audio, review and export. | Provider availability remains conditional. |
+| 5 | Storyboard, media import and provenance, bounded public website capture, Flow browser handoff and local credit accounting. | Shot-specific matching and placement, capture overlays and authenticated interactions remain open. Scene boundaries start as estimates. |
+| 6 / 6.1 | Original design templates, branded ending, paired render engines, design proofs and Gemini Charon with explicit Muuse fallback. | Full release verification under Phase 12. |
+| 7A / 7B.1 | Measured calibration, versioned timeline, import, fact and rights review, and Draft Preview. | Preserve existing approvals and zero-request original-script path. |
+| 7B.2 | Reversible local storyboard, timeline and scene-look proposals. | Complete automatic editing acceptance and human-reviewed overlays and shot placement. |
+| 7B.3 | 1,000 registrations and gallery workflows with historical opening-poster evidence and mixed-engine editing. | Prove 1,000 genuinely distinct designs. Later recipe analysis found 462 Remotion and 467 HyperFrames signatures when names, labels and categories were excluded. Full-duration coverage and resource benchmarking remain open. |
+| 7C | Bundled and imported fonts, shared title styling, project and scene settings, representative dual-engine checks. | Full-duration typography and target-device profiling. |
+| 8 | Approval-bound Director checkpoints, draft preparation, local quality gates and two-orientation review. | Complete orchestration, assisted Deep Research, timestamped analysis, and expanded quality and relevance review. |
+| 9 | Durable two-master export, four covers and manual packages, publication history. | Retain the manual path as the baseline. Connector work is tracked in Phase 11B. |
+| 10 | Local archives, staged restore, Drive workflows, subscription and quota ledgers, provider controls. | Complete operational acceptance, including edge cases and native relaunch verification. |
+| 11 | Manual and CSV analytics, reporting, unified owner dashboard, growth tools and read-only provider adapters. | Richer growth/retention/revenue coverage, provider eligibility and long-history acceptance. |
+| 11B | Separate owner-authorized YouTube upload queue and local scheduling groundwork. | Live verification, remaining provider integrations, processing status, scheduling and explicit owner-approved rollout. |
+| 12 | Prior fixtures demonstrate parts of the local workflow. | Clean install, migrations, benchmarks and Kali x86_64 release package. |
 
 ## Google integration decisions
 
@@ -146,6 +149,14 @@ Use system-browser OAuth with state, provider-required PKCE and exact registered
 - Launch with local trend/source lists, content and public competitor observations, topic/hook experiments and Performance Memory. Then add evidence-linked audience interest, posting-time/retention suggestions and strategy. Store recommendation, source, sample size/time span, actual outcome and user verdict. Require adequate comparable observations in the chosen time zone before making a posting-time recommendation. Text models are optional and must not receive restricted API data without a policy check and user approval.
 - **Acceptance.** Fixtures exercise one original with four posts, duplicate imports/URLs, re-render and repost, time zone boundaries, late corrections, both monthly-view definitions, incomplete observations, revoked access, zero denominators, incompatible definitions, split currency and cross-owner separation. The dashboard produces daily/weekly/monthly/yearly charts and a monthly report with only actual observed/imported values. CSV/manual remains usable regardless of OAuth access. Demonstrate read-only authority and deletion/retention compliance per released adapter. Main risks are scopes/app review, metric changes, delayed/suppressed data, retention policies and inaccurate cross-platform comparisons.
 
+## Phase 11B — Automatic Publishing and Scheduling · authorization required
+
+**Existing foundation.** A separate, explicit YouTube publishing grant, persistent queue, resumable byte-range upload, duplicate prevention, and local scheduling for private uploads while Y4 is open. Missed or interrupted items require review after restart. Processing and public release are handled in YouTube Studio. Live upload and scheduling acceptance remain open. See [Phase 11 progress](PHASE_11_PROGRESS.md#unified-production-and-publishing-upgrade).
+
+**Planned requirements.** Preserve manual packages for TikTok, YouTube, Facebook and Instagram. Add supported official publishing integrations only where account, app and scope eligibility are verified. Track TikTok Content Posting or inbox review, Facebook Page publishing, and Instagram professional-account publishing separately. Evaluate native scheduling per provider. Preserve planned versus actual timestamps, per-destination state and errors, verified destination and post IDs, processing and visibility tracking, explicit per-destination approval, and recoverable partial success for any future multi-platform publishing action.
+
+**Acceptance.** Automatic or scheduled publication requires separate phase authorization and a recorded owner decision on allowed destinations and scheduling behavior. Approval binds to the account, exact approved master and cover, metadata, visibility and disclosure settings, and requested schedule. Changed inputs require review. Demonstrate cancellation, restart and missed-job review, expiry, throttling, partial transfer reconciliation, duplicate prevention and isolated grants. Keep analytics read-only and separate from publishing credentials. Until the owner reconciles this planned scope with the master specification, the specification's manual publication boundary remains the baseline and the existing YouTube capability stays approval-gated.
+
 ## Phase 12 — Complete Integration, Final Testing, Performance Optimization, and Linux Installer
 
 **Dependencies**
@@ -157,4 +168,4 @@ Stable Phase 7–11 contracts, migration and backup recovery. External capabilit
 
 **Recommended next step**
 
-Review the Phase 7B.1 path with an imported ready script. After authorization, start Phase 7B.2 with local, reviewable sequencing proposals on the persisted timeline.
+Verify the recovery checkpoint, then obtain explicit authorization for a specific outstanding phase and scope. Preserve every open requirement above.

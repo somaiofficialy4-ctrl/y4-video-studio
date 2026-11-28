@@ -8,3 +8,6 @@ coverage/
 *.credential*
 
 .voice-venv/
+
+# Private local checkpoint artifacts
+/.y4-checkpoint-*/
