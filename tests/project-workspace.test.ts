@@ -19,7 +19,7 @@ test('workspace migration and restart preserve project stage, mode, archive stat
   assert.deepEqual(migrated.open(original.id), original);
   assert.deepEqual(migrated.workflows(), {});
   const other = migrated.create({ title: 'Another project', category: 'AI', notes: '' });
-  const saved = workflow({ ...newWorkflow, format: 'portrait', mode: 'Automatic', stage: 7, paused: true });
+  const saved = workflow({ ...newWorkflow, format: 'portrait', mode: 'Automatic', stage: 7, paused: true, automaticStarted: true });
   migrated.saveWorkflow(original.id, saved);
   migrated.saveWorkflow(other.id, { ...newWorkflow, archived: true });
   migrated.close();
@@ -30,5 +30,6 @@ test('workspace migration and restart preserve project stage, mode, archive stat
     assert.deepEqual(reopened.open(original.id), original);
     assert.throws(() => workflow({ ...newWorkflow, stage: 9 }), /Invalid workspace/);
     assert.throws(() => workflow({ ...newWorkflow, paused: 'true' }), /Invalid workspace/);
+    assert.throws(() => workflow({ ...newWorkflow, automaticStarted: 'true' }), /automatic production state/);
   } finally { reopened.close(); }
 });

@@ -16,6 +16,13 @@ export class SpeechFailure extends Error {
 // A model-catalog check has a separate timeout and does not run speech inference.
 export const speechTimeoutMs = { sample: 80_000, narration: 180_000 };
 
+export function speechDeadline(sample: boolean, configured = process.env.Y4_GEMINI_NARRATION_TIMEOUT_MS): number {
+  if (sample) return speechTimeoutMs.sample;
+  const requested = Number(configured);
+  return Number.isInteger(requested) && requested >= 90_000 && requested <= 300_000
+    ? requested : speechTimeoutMs.narration;
+}
+
 function transportCodes(error: unknown, depth = 0): string[] {
   if (!(error instanceof Error) || depth >= 4) return [];
   const code = (error as NodeJS.ErrnoException).code;

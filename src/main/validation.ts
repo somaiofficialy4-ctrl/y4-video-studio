@@ -46,12 +46,13 @@ export function workflowSource(value: unknown) {
 }
 
 export function workflow(value: unknown): Workflow {
-  const { stage, mode, paused, format, archived, sourceUrl } = record(value);
+  const { stage, mode, paused, format, archived, sourceUrl, automaticStarted } = record(value);
   if (typeof stage !== 'number' || !Number.isInteger(stage) || stage < 0 || stage > 8 ||
       (mode !== 'Automatic' && mode !== 'Manual') || (format !== 'landscape' && format !== 'portrait') ||
       typeof paused !== 'boolean' || typeof archived !== 'boolean') throw new Error('Invalid workspace settings.');
   const source = workflowSource(sourceUrl);
-  return { stage, mode, paused, format, archived, ...(source ? { sourceUrl: source } : {}) };
+  if (automaticStarted !== undefined && typeof automaticStarted !== 'boolean') throw new Error('Choose a valid automatic production state.');
+  return { stage, mode, paused, format, archived, ...(automaticStarted === true ? { automaticStarted } : {}), ...(source ? { sourceUrl: source } : {}) };
 }
 
 export function settings(value: unknown): Settings {

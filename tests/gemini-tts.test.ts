@@ -9,7 +9,7 @@ import { AiService } from '../src/main/ai-service.ts';
 import { ResearchData } from '../src/main/research/data.ts';
 import { VoiceService } from '../src/main/voice/service.ts';
 import { edgeAudio, type VoiceAudio } from '../src/main/voice/audio.ts';
-import { decodeGeminiSpeech } from '../src/main/voice/gemini.ts';
+import { decodeGeminiSpeech, speechDeadline } from '../src/main/voice/gemini.ts';
 import { TimelineService } from '../src/main/timeline/service.ts';
 import { MediaService } from '../src/main/media/service.ts';
 import { sequenceStoryboard } from '../src/design/planning.ts';
@@ -57,6 +57,13 @@ function setup() {
   }, () => now);
   return { folder, path, db, project, revision, ai, advance: (milliseconds: number) => { now += milliseconds; }, now: () => now };
 }
+
+test('Gemini narration deadline accepts a bounded override and keeps the audition deadline separate', () => {
+  assert.equal(speechDeadline(false, '240000'), 240_000);
+  assert.equal(speechDeadline(false, '600000'), 180_000);
+  assert.equal(speechDeadline(false, '8000'), 180_000);
+  assert.equal(speechDeadline(true, '240000'), 80_000);
+});
 
 test('Gemini WAV parsing rejects malformed, incomplete, and unsupported audio', () => {
   const wav = fixtureWav(2);
@@ -127,6 +134,7 @@ test('Gemini auditions, cache, MP3/WAV, reopening, provider failure and storyboa
     assert.match(text, /Google Gemini/);
     assert.match(annotations[0].style, /pronounce GitHub/i);
     if (requests === 3) return Response.json({ error: { message: key } }, { status: 404 });
+    if (requests === 4) throw new TypeError('fixture timeout', { cause: { code: 'ETIMEDOUT' } });
     return Response.json(fixtureResponse(fixtureWav(requests === 1 ? 6 : 59)));
   };
   const audio: VoiceAudio = { ...edgeAudio(''), async synthesize(_input, output) {
@@ -190,6 +198,11 @@ test('Gemini auditions, cache, MP3/WAV, reopening, provider failure and storyboa
   assert.equal(fallback.id, edge.id);
   assert.equal(requests, 3);
   assert.equal(media.state(f.project).voice, take.id);
+  await assert.rejects(voice.generateSelected({ ...options, confirmed: true, fresh: true }), /network timed out/);
+  assert.equal(requests, 4);
+  assert.equal(voice.state(f.project).busy, false);
+  await assert.rejects(voice.generateSelected({ ...options, fresh: true }), /Explicitly approve/);
+  assert.equal(requests, 4);
   const reopened = new StudioDatabase(f.path);
   try {
     const restored = new VoiceService(reopened, join(f.folder, 'audio'), audio);

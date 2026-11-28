@@ -1,4 +1,5 @@
 import { readImportReview } from '../content/review.ts';
+import { matchingGeminiSettings } from '../../voice-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { catalog, type TemplateId } from '../../design/catalog.ts';
 import type { DirectorAction, DirectorChange, DirectorPlan, DirectorSource, DirectorStage, DirectorStatus } from '../../director-contracts.ts';
@@ -63,7 +64,8 @@ export class DirectorService {
   private inspect(project: string, saved: Saved, revision: number) {
     const script = approvedVersion(this.studio, project);
     const citations = [...new Set(Object.values(script?.citations ?? {}).flat())].sort();
-    const claims = script && !script.imported && citations.length ? new ResearchData(this.studio.db).reports(project)
+    const research = new ResearchData(this.studio.db).reports(project);
+    const claims = script && !script.imported && citations.length ? research
       .flatMap((report) => report.claims.filter(({ sourceUrl }) => !!sourceUrl && citations.includes(sourceUrl))
         .map(({ text, sourceUrl, status }) => [report.id, text, sourceUrl, status] as const)) : [];
     const sourcesReviewed = citations.every((url) => {
@@ -77,10 +79,12 @@ export class DirectorService {
     const media = this.media.state(project);
     const timeline = this.timeline.state(project);
     const voiceState = this.voice?.state(project);
-    const voiceCandidate = !!script && saved.voiceAttempt !== script.revision && factsReady && voiceState?.approved?.revision === script.revision &&
+    const selectedVoiceReady = voiceState?.provider === 'edge' ||
+      matchingGeminiSettings(voiceState?.preferredGemini, voiceState?.geminiSettings);
+    const voiceCandidate = selectedVoiceReady && !!script && saved.voiceAttempt !== script.revision && factsReady && voiceState?.approved?.revision === script.revision &&
       !voiceState.busy && !voiceState.versions.some((item) => item.scriptRevision === script.revision && item.status !== 'rejected')
-      ? { provider: voiceState.preferredGemini ? 'gemini' as const : 'edge' as const,
-        token: digest([project, revision, script.revision, voiceState.preferredGemini, voiceState.rate, factKey]) } : undefined;
+      ? { provider: voiceState.provider,
+        token: digest([project, revision, script.revision, voiceState.provider, voiceState.preferredGemini, voiceState.rate, factKey]) } : undefined;
     const durationIssue = narrationTimingIssue(media.voiceDuration);
     const footage = media.scenes.length > 0 && media.scenes.every((scene) => scene.branding ||
       scene.clips.length > 0 && scene.covered + 1 / fps >= scene.end - scene.start);
@@ -104,7 +108,16 @@ export class DirectorService {
     const reviewed = (['landscape', 'portrait'] as const).filter((format) => fingerprint && saved.reviewed[format] === fingerprint);
     const ready = !!fingerprint;
     const finalCurrent = ready && saved.final === fingerprint;
+    const productionStages = [true, research.some((report) => report.sources.length > 0), !!script,
+      !!media.voice && !durationIssue, !!media.scenes.length, footage, design.approval === 'approved' && !design.draftPreview,
+      timelineReady, finalCurrent];
     const plan: DirectorPlan = {
+      progress: {
+        completed: productionStages.filter(Boolean).length,
+        total: productionStages.length,
+        active: saved.pending ?? (voiceState?.busy ? 'voice' : undefined),
+        blockers: [],
+      },
       project, revision, source: saved.source, language: saved.language, focus: saved.focus, focusScene: saved.focusScene, format: saved.format,
       status: saved.status === 'approved' && !finalCurrent ? 'paused' : saved.status,
       reviewed, finalCurrent, history: (saved.history ?? []).map(({ at, kind, fingerprint: savedFingerprint, findings }) =>
@@ -128,6 +141,7 @@ export class DirectorService {
       ...(action ? { next: { action, token: digest([revision, action, script?.revision, media.voice, media.scenes, timeline.epoch, design.revision, looks]),
         ...(action === 'look' ? { looks } : {}) } } : {}),
     };
+    plan.progress.blockers = plan.steps.filter((step) => !step.ready).map(({ detail }) => detail);
     return { plan, fingerprint, renderFingerprint, factKey, timeline };
   }
 

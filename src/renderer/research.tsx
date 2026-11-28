@@ -216,6 +216,7 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice, 
   const [loaded, setLoaded] = useState<ScriptState | null>(null);
   const [draft, setDraft] = useState<ScriptContent>(initialContent);
   const [instruction, setInstruction] = useState('');
+  const [authorized, setAuthorized] = useState(false);
   const [preview, setPreview] = useState<ScriptVersion | null>(null);
   const { busy, error, notice, run, setNotice, setError } = useOperation();
 
@@ -243,8 +244,9 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice, 
   }
 
   async function generate(section: (typeof sections)[number] | null) {
-    if (latest?.imported && !window.confirm('Send the imported draft and these editing instructions to Gemini? This can use a Strict Free Mode request.')) return;
-    changed(await api.generateScript({ ...request, instruction, section, content: draft, confirmed: !!latest?.imported }));
+    if (!authorized) return;
+    setAuthorized(false);
+    changed(await api.generateScript({ ...request, instruction, section, content: draft, confirmed: true }));
   }
 
   return <div className="ai-stack">
@@ -256,6 +258,7 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice, 
         setLoaded(null);
         setDraft(initialContent);
         setInstruction('');
+        setAuthorized(false);
         setPreview(null);
       }} />
       <Feedback error={error} notice={notice} />
@@ -265,10 +268,13 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice, 
         <p className="muted">{latest ? `Version ${latest.revision} · ${latest.state}` : 'No saved draft'} · {words} words · ~{estimatedSeconds(full, loaded.timing.wordsPerMinute)} seconds estimated · 58-second narration target</p>
         <label>AI editing instructions<textarea rows={2} maxLength={1500} value={instruction}
           onChange={(event) => setInstruction(event.target.value)} placeholder="Example: Qoraalka ka dhig mid kooban." /></label>
-        <button className="secondary" type="button" onClick={() => void run(() => generate(null))}>{words ? 'Rewrite draft with Gemini' : 'Draft with Gemini'}</button>
+        <label className="check"><input type="checkbox" checked={authorized}
+          onChange={(event) => setAuthorized(event.target.checked)} /> I authorize one Gemini script request.</label>
+        <button className="secondary" type="button" disabled={!authorized} onClick={() => void run(() => generate(null))}>{words ? 'Rewrite draft with Gemini' : 'Draft with Gemini'}</button>
         {sections.map((key) => <div key={key} className="script-section">
           <label>{labels[key]}<textarea maxLength={3000} rows={key === 'body' ? 7 : 3} value={draft.narration[key]}
-            onChange={(event) => setDraft({ ...draft, narration: { ...draft.narration, [key]: event.target.value } })} /></label>
+            onChange={(event) => setDraft({ ...draft, narration: { ...draft.narration, [key]: event.target.value },
+              citations: { ...draft.citations, [key]: [] } })} /></label>
           <details><summary>Citations ({draft.citations[key].length})</summary>
             {!loaded.sources.length && <p className="muted">No research sources saved for this project.</p>}
             {loaded.sources.map((source) => <label className="check" key={source.url}>
@@ -280,7 +286,7 @@ export function ScriptPage({ projects, initialProject, openResearch, openVoice, 
               }} />{source.title}
             </label>)}
           </details>
-          <button className="secondary" type="button" disabled={!words}
+          <button className="secondary" type="button" disabled={!words || !authorized}
             onClick={() => void run(() => generate(key))}>Regenerate {labels[key].toLowerCase()}</button>
         </div>)}
         <label>Publication headline<input value={draft.publicationHeadline ?? ''} maxLength={100}

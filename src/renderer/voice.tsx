@@ -60,6 +60,7 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   const [running, setRunning] = useState(false);
   const [working, setWorking] = useState(false);
   const operation = useRef(false);
+  const cancelRequested = useRef(false);
   const [localStarted, setLocalStarted] = useState<number>();
   const [now, setNow] = useState(Date.now);
   const started = localStarted ?? state?.startedAt;
@@ -147,6 +148,7 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   const settingsChanged = !!state && (provider !== state.provider || !matchingGeminiSettings(state.geminiSettings, gemini));
 
   async function synthesize(action: () => Promise<void>) {
+    cancelRequested.current = false;
     setRunning(true);
     setLocalStarted(Date.now());
     setNow(Date.now());
@@ -164,6 +166,7 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
     if (!revision || !canGenerate) return;
     void run(() => synthesize(async () => {
       if (settingsChanged) await api.preferences({ project, provider, settings: gemini });
+      if (cancelRequested.current) throw new Error('Voice generation was cancelled before submission.');
       const generated = await api.generate({ project, scriptRevision: revision, forceReview, provider, confirmed, fresh });
       choose(generated.id);
       setNotice(generated.status === 'approved' ? 'The matching approved take is ready.' : 'Voiceover ready for review.');
@@ -173,6 +176,7 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
   function generateSample(selectedProvider: VoiceProvider, fresh = false) {
     void run(() => synthesize(async () => {
       if (settingsChanged) await api.preferences({ project, provider, settings: gemini });
+      if (cancelRequested.current) throw new Error('Voice generation was cancelled before submission.');
       const sample = await api.sample({ project, provider: selectedProvider, settings: selectedProvider === 'gemini' ? gemini : undefined, fresh, confirmed });
       if (sample.settings) setGemini(sample.settings);
       setNotice(`Test audio ready · ${sample.duration.toFixed(2)} seconds.`);
@@ -314,6 +318,7 @@ export function VoicePage({ projects, initialProject, selectProject, openScript 
       </div>}
       {(adjusting || running || state?.busy) && <div className="actions"><p className="muted" role="status">{adjusting ? 'Adjusting and measuring audio locally…' :  'Processing audio…'}{started !== undefined && ` · ${Math.max(0, Math.floor((now - started) / 1000))} s elapsed`}</p>
         <button className="secondary" onClick={() => {
+          cancelRequested.current = true;
           void api.cancel(project).catch((failure: unknown) => setError(errorText(failure)));
         }}>{adjusting ? 'Cancel adjustment' : 'Cancel synthesis'}</button></div>}
       {error && <><p role="alert" className="error">{error}</p>{provider === 'gemini' &&

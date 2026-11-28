@@ -107,6 +107,9 @@ export class YouTubeAnalytics {
   private async accessToken(saved: Saved, grant: Grant, signal: AbortSignal, renew = false) {
     const cached = this.access.get(grant.id);
     if (!renew && cached?.grant === grant.refresh && cached.expires > Date.now() + 60_000) return { token: cached.token, reused: true };
+    if (grant.refreshExpires !== undefined && grant.refreshExpires <= Date.now()) {
+      throw new AnalyticsReadError('The saved YouTube refresh grant expired. Reconnect this channel.', 'authorization');
+    }
     const token = await this.token(saved.client!, { grant_type: 'refresh_token', refresh_token: grant.refresh }, signal, 'token renewal');
     if (token.refresh || token.refreshExpires) {
       if (token.refresh) grant.refresh = token.refresh;

@@ -178,12 +178,13 @@ test('script generation isolates untrusted evidence, validates citations, and pr
         body: { text: body.repeat(6), sources: [responses === 1 ? 'UNKNOWN' : 'S1'] },
         close: { text: 'Haddii ay ku anfacday, taladan la wadaag asxaabtaada.', sources: [] }, onScreen: 'Dashboard',
       } : { text: 'Qaybtan ayaa ka kooban tii hore.', sources: ['S1'] };
-      yield { text: JSON.stringify(result), finish: 'STOP' };
+      const json = JSON.stringify(result);
+      yield { text: responses === 2 ? '```json\n' + json + '\n```' : json, finish: 'STOP' };
     },
   });
   t.after(() => { ai.close(); db.close(); });
   const scripts = new ScriptEngine(db, research.data, ai);
-  await assert.rejects(scripts.generate(project.id, 0, '', null), /unsupported citations/);
+  await assert.rejects(scripts.generate(project.id, 0, '', null), /body: A citation did not match an available source ID/);
   assert.equal(scripts.state(project.id).versions.length, 0);
   const draft = await scripts.generate(project.id, 0, '', null);
   assert.equal(draft.state, 'draft');

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DirectorPlan } from '../director-contracts.ts';
 import type { Project, Workflow } from '../contracts.ts';
 import type { DesignState, Format } from '../design/contracts.ts';
@@ -25,21 +25,38 @@ export function ProjectControls({ project, state, tool, update, open, save }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const stage = stages[state.stage];
+  const updating = useRef(false);
+  const running = state.mode === 'Automatic' && state.automaticStarted === true && !state.paused;
   useEffect(() => {
     let current = true;
-    const refresh = () => {
-      if (document.hidden) return;
-      void window.studioDirector.state(project.id).then((value) => {
-        if (current) setPlan(value);
-      }).catch(() => {});
+    const refresh = async () => {
+      if (document.hidden || updating.current) return;
+      updating.current = true;
+      try {
+        let next = await window.studioDirector.state(project.id);
+        if (current) setPlan(next);
+        if (current && running && next?.status === 'active' && next.next) {
+          setBusy(true);
+          next = await window.studioDirector.change({ project: project.id, revision: next.revision, change: 'apply', token: next.next.token });
+          if (current) { setPlan(next); setError(''); }
+        }
+      } catch (failure) {
+        if (current) setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, '') :
+          'Production status could not be refreshed.');
+      } finally {
+        updating.current = false;
+        setBusy(false);
+      }
     };
-    refresh();
-    const timer = setInterval(refresh, 10_000);
+    void refresh();
+    const timer = setInterval(() => void refresh(), 5_000);
     return () => { current = false; clearInterval(timer); };
-  }, [project.id, tool]);
+  }, [project.id, tool, running]);
   const ready = plan?.steps.filter((step) => step.ready).length ?? 0;
 
   async function prepare() {
+    if (updating.current) return;
+    updating.current = true;
     setBusy(true);
     setError('');
     try {
@@ -49,21 +66,25 @@ export function ProjectControls({ project, state, tool, update, open, save }: {
       });
       if (next.status === 'proposed') next = await window.studioDirector.change({ project: project.id, revision: next.revision, change: 'approve' });
       if (next.status === 'paused' || next.status === 'interrupted') next = await window.studioDirector.change({ project: project.id, revision: next.revision, change: 'resume' });
-      for (let i = 0; i < 3 && next.status === 'active' && next.next; i++) {
-        next = await window.studioDirector.change({ project: project.id, revision: next.revision, change: 'apply', token: next.next.token });
-      }
       setPlan(next);
-      open('AI Director', 5);
+      update({ ...state, automaticStarted: true, paused: false });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': Error: /, '') : 'Production preparation failed.');
-    } finally { setBusy(false); }
+    } finally {
+      updating.current = false;
+      setBusy(false);
+    }
   }
 
   function move(index: number) { open(stages[index].tools[0], index); }
   return <section className="card panel project-workflow" aria-label="Production workspace">
     <div className="panel-heading"><div><h2>{project.title}</h2><p className="muted">{stage.title} · {state.paused ? 'Paused' : plan?.finalCurrent ? 'Production approved' : 'In production'}</p></div>
-      <span>{ready && plan ? Math.round(ready / plan.steps.length * 100) + '% of Director checks ready' : 'Production checks pending'}</span></div>
-    <progress aria-label="Director checks ready" max={plan?.steps.length || stages.length} value={ready} />
+      <div>{plan ? <><p>{Math.round(plan.progress.completed / plan.progress.total * 100)}% of production milestones complete</p>
+        <p className="muted">{ready}/{plan.steps.length} approval readiness checks ready</p></> : <p>Production checks pending</p>}</div></div>
+    {plan && <><progress aria-label="Production milestones complete" max={plan.progress.total} value={plan.progress.completed} />
+      {plan.progress.active && <p role="status">Current operation · {plan.progress.active}</p>}
+      {plan.progress.blockers.length > 0 && <details><summary>Approval blockers</summary><ul>
+        {plan.progress.blockers.map((detail) => <li key={detail}>{detail}</li>)}</ul></details>}</>}
     <nav className="production-steps" aria-label="Production stages">
       {stages.map(({ title }, index) => <button key={title} aria-current={state.stage === index ? 'step' : undefined}
         onClick={() => move(index)}>{title}</button>)}
@@ -77,10 +98,15 @@ export function ProjectControls({ project, state, tool, update, open, save }: {
         update({ ...state, mode: event.target.value === 'Automatic' ? 'Automatic' : 'Manual' })}>
         <option>Manual</option><option>Automatic</option>
       </select></label>
-      {state.mode === 'Automatic' && <button className="primary" disabled={busy || state.paused} onClick={() => void prepare()}>
-        {busy ? 'Preparing…' : 'Run available local steps'}</button>}
+      {state.mode === 'Automatic' && <>
+        <button className="primary" disabled={busy || (running && plan?.status === 'active')} onClick={() => void prepare()}>
+          {plan?.status === 'interrupted' ? 'Retry local production' : state.automaticStarted ? 'Resume automatic production' : 'Start automatic production'}
+        </button>
+        {state.automaticStarted && <button className="secondary" disabled={busy}
+          onClick={() => update({ ...state, automaticStarted: false })}>Cancel automatic production</button>}
+      </>}
     </div>
-    {state.mode === 'Automatic' && <p className="muted">AI Director applies available local storyboard, timeline and scene look steps. External requests and final approvals stay in their production tools.</p>}
+    {state.mode === 'Automatic' && <p className="muted">While this workspace is open, AI Director applies eligible local storyboard, timeline and scene look steps. Complete requested approvals in the production tools.</p>}
     {error && <p role="alert" className="error">{error}</p>}
     <div className="actions"><button className="secondary" disabled={state.stage === 0} onClick={() => move(state.stage - 1)}>Back</button>
       <button className="primary" disabled={state.stage === stages.length - 1} onClick={() => move(state.stage + 1)}>Next</button></div>

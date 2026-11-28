@@ -149,7 +149,11 @@ export class ResearchEngine {
       } catch (error) {
         const detail = error instanceof Error ? error.message : 'Source retrieval failed.';
         diagnostics.push({ url, outcome: 'rejected', detail });
-        if (input.urls.includes(url)) notes.push(`${new URL(url).hostname}: ${detail}`);
+        const requested = new URL(url);
+        if (input.urls.includes(url)) notes.push(`${requested.hostname}: ${detail}`);
+        if (depth === 0 && requested.hostname === 'gemini.google.com' && requested.pathname === '/') {
+          await visit('https://support.google.com/gemini/', depth + 1);
+        }
       }
     };
 

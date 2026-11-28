@@ -34,6 +34,7 @@ export interface Workflow {
   stage: number;
   mode: 'Automatic' | 'Manual';
   paused: boolean;
+  automaticStarted?: boolean;
   format: 'landscape' | 'portrait';
   archived: boolean;
   sourceUrl?: string;

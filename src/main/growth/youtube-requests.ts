@@ -31,16 +31,21 @@ function transportCode(error: unknown, timeout: boolean) {
 type RetryWait = (milliseconds: number, value: undefined, options: { signal: AbortSignal }) => Promise<void>;
 
 export class YouTubeRequests {
+  private tokenNetworkRetryAt = 0;
   private readonly cooldowns = new Map<YouTubeStage, number>();
   constructor(private readonly fetcher: typeof fetch, private readonly wait: RetryWait = delay) {}
 
-  retryAt(...stages: YouTubeStage[]) { return Math.max(0, ...stages.map((stage) => this.cooldowns.get(stage) ?? 0)); }
+  retryAt(...stages: YouTubeStage[]) { return Math.max(0, ...stages.map((stage) => Math.max(this.cooldowns.get(stage) ?? 0, stage === 'token renewal' ? this.tokenNetworkRetryAt : 0))); }
 
   pause(stage: YouTubeStage, until: number) {
     if (Number.isFinite(until) && until > this.retryAt(stage)) this.cooldowns.set(stage, until);
   }
 
   async json(stage: YouTubeStage, url: string, signal: AbortSignal, init: RequestInit) {
+    if (stage === 'token renewal' && Date.now() < this.tokenNetworkRetryAt) {
+      throw new AnalyticsReadError('YouTube could not reach Google to renew access. Check the connection and wait before refreshing. Cached results remain available.',
+        'unavailable', this.tokenNetworkRetryAt);
+    }
     const cooldown = this.retryAt(stage);
     if (Date.now() < cooldown) throw new AnalyticsReadError(description(stage) + ' is temporarily paused by quota or rate limits.', 'throttled', cooldown);
     const attempts = stage === 'authorization exchange' ? 1 : 3;
@@ -49,7 +54,14 @@ export class YouTubeRequests {
       try { return await this.request(stage, url, signal, init); }
       catch (error) {
         if (!(error instanceof YouTubeTransportError)) throw error;
-        if (attempt + 1 === attempts) throw new AnalyticsReadError(error.message + ' Cached results remain available.', 'unavailable');
+        if (attempt + 1 === attempts) {
+          if (stage === 'token renewal') {
+            this.tokenNetworkRetryAt = Date.now() + 60_000;
+            throw new AnalyticsReadError(error.message + ' Check the network and retry after the cooldown. Cached results remain available.',
+              'unavailable', this.tokenNetworkRetryAt);
+          }
+          throw new AnalyticsReadError(error.message + ' Cached results remain available.', 'unavailable');
+        }
         await this.wait(400 * 2 ** attempt + Math.floor(Math.random() * 150), undefined, { signal });
       }
     }
@@ -57,7 +69,7 @@ export class YouTubeRequests {
   }
 
   private async request(stage: YouTubeStage, url: string, signal: AbortSignal, init: RequestInit) {
-    const deadline = AbortSignal.timeout(stage === 'token renewal' || stage === 'authorization exchange' ? 12_000 : 15_000);
+    const deadline = AbortSignal.timeout(stage === 'token renewal' ? 20_000 : stage === 'authorization exchange' ? 12_000 : 15_000);
     const requestSignal = AbortSignal.any([signal, deadline]);
     let response: Response;
     try {

@@ -53,7 +53,12 @@ test('Director gates local work, rejects replay, and recovers an interrupted ope
   assert.equal(correction.focusScene, 1);
   plan = correction;
   assert.equal(plan.next, undefined);
+  const beforeScript = plan.progress.completed;
   script(f);
+  const afterScript = director.state(f.project)!;
+  assert.equal(afterScript.progress.completed, beforeScript + 1);
+  assert.equal(afterScript.steps.find(({ stage }) => stage === 'script')?.ready, false);
+  assert.ok(afterScript.progress.blockers.some((detail) => detail.includes('factual claims')));
   plan = director.change(f.project, plan.revision, 'approve');
   assert.equal(plan.next, undefined);
   plan = director.change(f.project, plan.revision, 'confirm-facts', plan.factToken);
@@ -123,7 +128,9 @@ test('explicit Director narration authorization is scoped and replay-safe throug
   f.media.voice = null;
   let calls = 0;
   const voice = {
-    state: () => ({ approved: { revision: 1 }, busy: false, versions: [], preferredGemini: { voice: 'Charon' }, rate: 0 }),
+    state: () => ({ approved: { revision: 1 }, busy: false, versions: [], provider: 'gemini',
+      preferredGemini: { voice: 'Charon', style: '', pronunciation: '' },
+      geminiSettings: { voice: 'Charon', style: '', pronunciation: '' }, rate: 0 }),
     generateSelected: (input: { provider: string; confirmed: boolean }) => {
       assert.equal(input.provider, 'gemini');
       assert.equal(input.confirmed, true);

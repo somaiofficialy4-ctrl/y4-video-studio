@@ -1,7 +1,7 @@
 import { enforceProvider } from './operations/providers.ts';
 import { describeProjectStatus, projectStatusLanguage, unavailableStatus, type ProductionSnapshot } from './director/status.ts';
 import { geminiTtsModel, type GeminiVoice } from '../voice-contracts.ts';
-import { requestGeminiSpeech, SpeechFailure, speechTimeoutMs } from './voice/gemini.ts';
+import { requestGeminiSpeech, SpeechFailure, speechDeadline } from './voice/gemini.ts';
 import { createHash } from 'node:crypto';
 import type { AiConfig, ChatSnapshot, GeminiStatus } from '../ai-contracts.ts';
 import { AiData, utcStart } from './ai-data.ts';
@@ -23,6 +23,8 @@ const blockedReasons = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED
 const safeReason = (reason: string): string => reasons.has(reason) ? reason : 'UNRECOGNIZED';
 const safeCount = (value: number | undefined) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
   ? value : undefined;
+
+export class StructuredValidationError extends Error {}
 
 export class AiService {
   readonly data: AiData;
@@ -329,11 +331,20 @@ export class AiService {
       if (text.length > 20_000) reject('RESPONSE_TOO_LARGE', 'Gemini returned a response larger than the studio can process.');
       if (text.includes(key)) reject('REDACTED_RESPONSE', 'The response could not be saved safely.');
       let decoded: unknown;
-      try { decoded = JSON.parse(text); }
+      try {
+        const json = text.trim().replace(/^﻿/u, '');
+        const fenced = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```$/i.exec(json);
+        decoded = JSON.parse(fenced?.[1] ?? json);
+        text = fenced?.[1] ?? json;
+      }
       catch { reject('MALFORMED_JSON', 'Gemini returned malformed JSON. Saved content is unchanged.'); }
       let result: T;
       try { result = parse(decoded); }
-      catch { return reject('APPLICATION_VALIDATION', 'Gemini returned JSON that did not pass application validation or had unsupported citations. Saved content is unchanged.'); }
+      catch (error) {
+        const detail = error instanceof StructuredValidationError ? ' ' + error.message : '';
+        return reject('APPLICATION_VALIDATION', 'Gemini returned JSON that did not pass application validation or had unsupported citations.' +
+          detail + ' Saved content is unchanged.');
+      }
       this.data.cache(hash, text, this.now());
       outcome = 'VALID_JSON';
       this.data.finishUsage(usage, 'success', null, metrics, diagnostics());
@@ -367,7 +378,7 @@ export class AiService {
     const controller = new AbortController();
     this.checking = true;
     this.speechController = controller;
-    const limit = sample ? speechTimeoutMs.sample : speechTimeoutMs.narration;
+    const limit = speechDeadline(sample);
     const deadline = AbortSignal.timeout(limit);
     const requestSignal = AbortSignal.any([signal, controller.signal, deadline]);
     try {

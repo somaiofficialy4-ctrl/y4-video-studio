@@ -113,6 +113,29 @@ test('YouTube exhausted network failures are stage-specific and do not erase the
   assert.match(store.read(), /refresh-0/);
 });
 
+test('YouTube renewal timeouts share a cooldown and invalid grants request reconnection', async (t) => {
+  const store = await fixture(t);
+  let requests = 0;
+  const timingOut = new YouTubeAnalytics(store, async () => {
+    requests++;
+    throw new TypeError('timeout fixture', { cause: { code: 'ETIMEDOUT' } });
+  }, undefined, async () => {});
+  const calls = await Promise.allSettled([timingOut.sync(id, from, to), timingOut.sync(id, from, to)]);
+  assert.ok(calls.every((call) => call.status === 'rejected' && /ETIMEDOUT/.test(String(call.reason))));
+  assert.equal(requests, 3);
+  assert.ok(timingOut.state().retryAt > Date.now());
+  await assert.rejects(timingOut.sync(id, from, '2026-11-26'), /wait before refreshing/);
+  assert.equal(requests, 3);
+  assert.match(store.read(), /refresh-0/);
+
+  const revoked = new YouTubeAnalytics(store, async () => {
+    requests++;
+    return Response.json({ error: 'invalid_grant' }, { status: 400 });
+  });
+  await assert.rejects(revoked.sync(id, from, to), /invalid_grant.*Reconnect/);
+  assert.equal(requests, 4);
+});
+
 test('YouTube preview accepts only cached authorized thumbnail IDs and a bounded JPEG', async () => {
   const id = 'abcdefghijk';
   let permitted = true;
