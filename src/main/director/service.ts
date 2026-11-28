@@ -1,3 +1,4 @@
+import { reportEvidence, sourceRelevance } from '../../research-relevance.ts';
 import { readImportReview } from '../content/review.ts';
 import { matchingGeminiSettings } from '../../voice-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
@@ -25,6 +26,7 @@ interface Saved {
   reviewed: Partial<Record<Format, string>>;
   final?: string;
   factual?: string;
+  editorialEvidence?: { revision: number; urls: string[] };
   editorialHistory?: { revision: number; at: number }[];
   localError?: string;
   voiceAttempt?: number;
@@ -65,7 +67,9 @@ export class DirectorService {
 
   private inspect(project: string, saved: Saved, revision: number) {
     const script = approvedVersion(this.studio, project);
-    const citations = [...new Set(Object.values(script?.citations ?? {}).flat())].sort();
+    const scriptCitations = Object.values(script?.citations ?? {}).flat();
+    const editorialCitations = saved.editorialEvidence?.revision === script?.revision ? saved.editorialEvidence?.urls ?? [] : [];
+    const citations = [...new Set([...scriptCitations, ...editorialCitations])].sort();
     const research = new ResearchData(this.studio.db).reports(project);
     const claims = script && !script.imported && citations.length ? research
       .flatMap((report) => report.claims.filter(({ sourceUrl }) => !!sourceUrl && citations.includes(sourceUrl))
@@ -117,6 +121,7 @@ export class DirectorService {
       timelineReady, finalCurrent];
     const plan: DirectorPlan = {
       editorial: script ? { revision: script.revision, approved: factsReady, history: saved.editorialHistory ?? [],
+        attachedSources: editorialCitations, acceptsEvidence: !script.imported,
         sources: citations.map((url) => ({ url, checked: claims.some((claim) => claim[2] === url) &&
           claims.filter((claim) => claim[2] === url).every((claim) => claim[3] === 'user-verified') })) } : undefined,
       localError: saved.localError,
@@ -174,6 +179,28 @@ export class DirectorService {
     }
   }
 
+  attachEditorialEvidence(project: string, scriptRevision: number, urls: string[]) {
+    const row = this.row(project);
+    const script = approvedVersion(this.studio, project);
+    if (!row || !script || script.imported || script.revision !== scriptRevision) {
+      throw new Error('Reopen editorial review for the current approved standalone script.');
+    }
+    if (row.saved.pending) throw new Error('Wait for the active Director operation.');
+    const reports = new ResearchData(this.studio.db).reports(project);
+    const title = this.studio.open(project).title;
+    const candidates = new Set(reports.flatMap((report) => reportEvidence(report)
+      .filter((source) => sourceRelevance(title, source) !== null && report.claims.some((claim) =>
+        claim.sourceUrl === source.url && claim.status === 'user-verified')).map(({ url }) => url)));
+    if (urls.some((url) => !candidates.has(url))) throw new Error('Choose relevant project sources with claims you checked.');
+    const previous = row.saved.editorialEvidence?.revision === scriptRevision ? row.saved.editorialEvidence.urls : [];
+    const next = [...new Set(urls)].sort();
+    if (JSON.stringify(previous) === JSON.stringify(next)) return this.state(project)!;
+    row.saved.editorialEvidence = { revision: scriptRevision, urls: next };
+    delete row.saved.factual;
+    this.write(project, row.revision, row.saved);
+    return this.state(project)!;
+  }
+
   exportApproval(project: string) {
     const row = this.row(project);
     if (row) {
@@ -201,7 +228,7 @@ export class DirectorService {
     const sceneMatch = /\b(?:scene|muuqaalka)\s+(\d{1,2})\b/i.exec(request);
     const focusScene = sceneMatch && +sceneMatch[1] > 0 ? +sceneMatch[1] - 1 : undefined;
     this.write(project, revision, { source, language, format, focus, focusScene, history: previous?.saved.history, status: 'proposed', reviewed: previous?.saved.reviewed ?? {},
-      factual: previous?.saved.factual, editorialHistory: previous?.saved.editorialHistory, voiceAttempt: previous?.saved.voiceAttempt });
+      factual: previous?.saved.factual, editorialEvidence: previous?.saved.editorialEvidence, editorialHistory: previous?.saved.editorialHistory, voiceAttempt: previous?.saved.voiceAttempt });
     return this.state(project)!;
   }
 

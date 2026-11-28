@@ -33,7 +33,7 @@ export interface DirectorPlan {
   running?: boolean;
   localError?: string;
   editorial?: { revision: number; approved: boolean; history: { revision: number; at: number }[];
-    sources: { url: string; checked: boolean }[] };
+    sources: { url: string; checked: boolean }[]; attachedSources: string[]; acceptsEvidence: boolean };
   progress: { completed: number; total: number; active?: string; blockers: string[] };
   steps: { stage: DirectorStage; ready: boolean; detail: string }[];
   issues: string[];
@@ -43,9 +43,10 @@ export interface DirectorApi {
   state(project: string): Promise<DirectorPlan | null>;
   propose(input: { project: string; revision: number; source: DirectorSource; request: string; format: Format }): Promise<DirectorPlan>;
   change(input: { project: string; revision: number; change: DirectorChange; token?: string; format?: Format }): Promise<DirectorPlan>;
+  attachEditorialEvidence(input: { project: string; scriptRevision: number; urls: string[] }): Promise<DirectorPlan>;
   generateVoice(input: { project: string; revision: number; token: string }): Promise<DirectorPlan>;
   feedback(input: { project: string; revision: number; token: string; accepted: boolean }): Promise<DirectorPlan>;
 }
 export const directorChannels = {
-  state: 'director:state', propose: 'director:propose', change: 'director:change', generateVoice: 'director:voice', feedback: 'director:feedback',
+  attachEditorialEvidence: 'director:editorial-evidence', state: 'director:state', propose: 'director:propose', change: 'director:change', generateVoice: 'director:voice', feedback: 'director:feedback',
 } as const;

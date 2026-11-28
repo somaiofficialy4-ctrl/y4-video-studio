@@ -104,19 +104,45 @@ export function ResearchPage({ projects, initialProject, imported, initialTopic,
 function EditorialReview({ project, reports }: { project: string; reports: ResearchReport[] | null }) {
   const [plan, setPlan] = useState<DirectorPlan | null>(null);
   const [reviewed, setReviewed] = useState(false);
+  const [narration, setNarration] = useState('');
   const { busy, error, run, setError } = useOperation();
   useEffect(() => {
     let active = true;
-    void window.studioDirector.state(project).then((result) => { if (active) setPlan(result); })
+    void Promise.all([window.studioDirector.state(project), api.scripts(project)]).then(([result, scripts]) => {
+      if (!active) return;
+      setPlan(result);
+      const script = scripts.versions.find(({ revision }) => revision === result?.editorial?.revision);
+      setNarration(script ? sections.map((section) => script.narration[section]).join(' ') : '');
+    })
       .catch((failure: unknown) => { if (active) setError(plainError(failure)); });
     return () => { active = false; };
   }, [project, reports, setError]);
   const review = plan?.editorial;
+  const candidates = [...new Map((reports ?? []).flatMap((report) => report.sources
+    .filter(({ url }) => review?.attachedSources.includes(url) ||
+      report.claims.some((claim) => claim.sourceUrl === url && claim.status === 'user-verified'))
+    .map((source) => [source.url, source] as const))).values()].slice(0, 12);
+  function attach(url: string, selected: boolean) {
+    if (!review) return;
+    const urls = selected ? [...review.attachedSources, url] : review.attachedSources.filter((source) => source !== url);
+    void run(async () => {
+      setPlan(await window.studioDirector.attachEditorialEvidence({ project, scriptRevision: review.revision, urls }));
+      setReviewed(false);
+    });
+  }
   return <section className="card panel form" aria-label="Editorial review">
     <h2>Editorial review</h2>
     <p>{review ? `Approved Somali script revision ${review.revision} · ${review.approved ? 'Editorial approval current' : 'Editorial approval pending'}`
       : 'Approve the current script and prepare a Director plan to start editorial review.'}</p>
+    {narration && <details><summary>Read approved narration</summary><p>{narration}</p></details>}
     {review?.sources.map(({ url, checked }) => <p key={url}>{url} · {checked ? 'Source claims checked' : 'Claims need verification in Saved research'}</p>)}
+    {review?.acceptsEvidence && candidates.length > 0 && <details><summary>Link checked sources to revision {review.revision}</summary>
+      <p>Attach sources for the narration you reviewed. This preserves the script and approved audio.</p>
+      {candidates.map(({ url, title, publisher }) => <label key={url}>
+        <input type="checkbox" checked={review.attachedSources.includes(url)} disabled={busy}
+          onChange={(event) => attach(url, event.target.checked)} /> {title} · {publisher}
+      </label>)}
+    </details>}
     {review && !review.approved && <fieldset key={review.revision} disabled={busy}>
       <label><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} />
         I reviewed the Somali wording, grammar, pronunciation, factual support, citation relevance, and source reuse rights.

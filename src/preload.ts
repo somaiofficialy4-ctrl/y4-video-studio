@@ -168,6 +168,7 @@ const content: ContentApi = {
 contextBridge.exposeInMainWorld('studioContent', content);
 
 const director: DirectorApi = {
+  attachEditorialEvidence: (input) => ipcRenderer.invoke(directorChannels.attachEditorialEvidence, input),
   state: (project) => ipcRenderer.invoke(directorChannels.state, project),
   propose: (input) => ipcRenderer.invoke(directorChannels.propose, input),
   change: (input) => ipcRenderer.invoke(directorChannels.change, input),

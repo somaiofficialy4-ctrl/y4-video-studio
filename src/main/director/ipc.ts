@@ -8,6 +8,14 @@ function revision(value: unknown) {
 }
 
 export function registerDirector(director: DirectorService, handle: (channel: string, action: (value: unknown) => unknown) => void) {
+  handle(directorChannels.attachEditorialEvidence, (input) => {
+    const { project, scriptRevision, urls } = record(input);
+    if (!Array.isArray(urls) || urls.length > 12 ||
+      urls.some((url: unknown) => typeof url !== 'string' || url.length > 2048 || !url.startsWith('https://'))) {
+      throw new Error('Choose up to 12 checked project sources.');
+    }
+    return director.attachEditorialEvidence(projectId(project), revision(scriptRevision), urls as string[]);
+  });
   handle(directorChannels.state, (input) => director.state(projectId(input)));
   handle(directorChannels.propose, (input) => {
     const { project, revision: current, source, request, format } = record(input);

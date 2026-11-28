@@ -153,6 +153,33 @@ test('automatic production waits for voice, persists pause, and plans an approve
   assert.deepEqual(plan.editorial?.history.map(({ revision }) => revision), [1]);
 });
 
+test('checked project evidence can bind to the approved script without changing its revision or take', (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  const director = f.reopen();
+  script(f);
+  const url = 'https://fixture.example/ai-news';
+  const report = { id: 'report-fixture', query: 'AI news', created: 1, notes: [], sources: [{
+    url, title: 'AI news about testing', kind: 'official' as const, publisher: 'Fixture', published: null,
+    excerpt: 'AI news about technology testing and results.',
+  }], claims: [{ text: 'AI news about technology testing and results.', sourceUrl: url, status: 'unverified' as const }] };
+  f.research.addReport(f.project, null, report);
+  let plan = director.propose(f.project, 0, 'custom', '', 'landscape');
+  plan = director.change(f.project, plan.revision, 'approve');
+  assert.throws(() => director.attachEditorialEvidence(f.project, 1, [url]), /claims you checked/);
+  f.research.verify(report.id, 0, true);
+  plan = director.attachEditorialEvidence(f.project, 1, [url]);
+  assert.equal(plan.factMode, 'cited');
+  assert.equal(plan.editorial?.approved, false);
+  assert.equal(f.research.versions(f.project).length, 1);
+  assert.equal(f.media.voice, 'accepted');
+  plan = director.change(f.project, plan.revision, 'confirm-facts', plan.factToken);
+  assert.equal(plan.editorial?.approved, true);
+  f.research.verify(report.id, 0, false);
+  assert.equal(director.state(f.project)?.editorial?.approved, false);
+  assert.throws(() => director.attachEditorialEvidence(f.project, 2, [url]), /current approved/);
+});
+
 test('explicit Director narration authorization is scoped and replay-safe through the shared provider service', async (t) => {
   const f = fixture(); t.after(() => f.db.close());
   script(f);
