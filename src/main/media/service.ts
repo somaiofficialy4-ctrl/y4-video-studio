@@ -1,3 +1,4 @@
+import { demoFocus, demoScore, type DemoFocus } from './demonstration.ts';
 import { enforceProvider, providerRecord } from '../operations/providers.ts';
 import { flowModels, flowUrl } from '../../flow-contracts.ts';
 import { imageFormats, prepareImage } from './image.ts';
@@ -44,8 +45,8 @@ function manualAssets(plan: SavedScene[]) {
 }
 
 type SavedScene = SceneTiming & { clips?: SceneClip[]; mode?: 'automatic' | 'manual' };
-type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource' | 'flow'>;
-type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean, progress?: (message: string) => void, options?: { seconds: number; zoom?: number; signal: AbortSignal }) => Promise<{ path: string; title: string }>;
+type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource' | 'recordedPage' | 'flow'>;
+type Recorder = (url: string, orientation: Orientation, folder: string, demo: string, navigate?: boolean, progress?: (message: string) => void, options?: { seconds: number; zoom?: number; signal: AbortSignal; focus?: DemoFocus }) => Promise<{ path: string; title: string; recordedPage?: string; heading?: string }>;
 const maxFile = 200 * 1024 * 1024;
 const maxDownload = 50 * 1024 * 1024;
 const accepted = /^video\/(?:mp4|quicktime|webm|x-matroska)$/;
@@ -181,7 +182,7 @@ export class MediaService {
     return { assets, scenes, assignable: [...available], voiceDuration: approved?.duration ?? null, ready: !!approved,
       voice: approved?.voice ?? null, scenesPending, reviewClips: [...review].map(([id, indices]) => ({ id, scenes: indices })),
       officialSources: approved ? officialFootageSources(scenes.length ? scenes : planScenes(approved.script, approved.duration),
-        reports) : [] };
+        reports, topic, approvedVersion(this.db, project)) : [] };
   }
 
   plan(project: string): MediaState {
@@ -247,6 +248,7 @@ export class MediaService {
       if (!source || !grant.permission.trim()) throw new Error('Confirm reuse permission for each selected official source.');
       return { grant, source };
     });
+    authorized.sort((a, b) => offered.indexOf(a.source) - offered.indexOf(b.source));
     if (new Set(grants.map(({ sourceId }) => sourceId)).size !== grants.length) throw new Error('Select each source once.');
     if (!this.savedPlan(project, voice)) this.savePlan(project, voice, planScenes(approved.script, approved.duration));
     const topic = this.topicFor(project);
@@ -289,12 +291,13 @@ export class MediaService {
         };
         for (const { grant, source } of authorized.filter(({ source }) => source.scenes.includes(scene.index))) {
           if (!canAcquire()) break;
-          const key = 'official:' + source.id;
+          const focus = demoFocus(scene.narration, topic(scene.narration));
+          const key = 'official:' + source.id + JSON.stringify(focus);
           if (!downloaded.has(key)) {
             reserveAcquisition();
             try {
               update(`Preparing authorized footage for scene ${scene.index + 1}…`);
-              const asset = await this.acquireOfficial(project, source, grant, update, notes);
+              const asset = await this.acquireOfficial(project, source, grant, update, notes, focus);
               downloaded.set(key, asset);
             } catch (error) {
               downloaded.set(key, null);
@@ -355,9 +358,9 @@ export class MediaService {
     } finally { this.batch = null; }
   }
 
-  private async acquireOfficial(project: string, source: OfficialFootageSource, grant: FootageGrant, update: Progress, notes: string[]) {
+  private async acquireOfficial(project: string, source: OfficialFootageSource, grant: FootageGrant, update: Progress, notes: string[], focus?: DemoFocus) {
     const target = publicUrl(source.url);
-    if (grant.allowPromo) {
+    if (grant.allowPromo && (!focus || demoScore(source.title, focus))) {
       try {
         const direct = supportedExtensions.includes(extname(target.pathname).toLowerCase()) ? target : await (async () => {
           await this.network.robots(target);
@@ -374,14 +377,24 @@ export class MediaService {
         notes.push(`Promotional video from ${source.title}: ${describe(error)}`);
       }
     }
-    if (supportedExtensions.includes(extname(target.pathname).toLowerCase())) throw new Error('Authorize promotional downloads for this video source.');
+    if (supportedExtensions.includes(extname(target.pathname).toLowerCase())) {
+      throw new Error(grant.allowPromo ? 'No matching feature was found in the promotional video metadata.' :
+        'Authorize promotional downloads for this video source.');
+    }
     const existing = this.state(project).assets.find((asset) => asset.source === source.url &&
-      asset.footageKind === 'official-recording' && asset.license === grant.permission && this.playable(asset));
+      asset.footageKind === 'official-recording' && (!focus || demoScore(asset.description ?? '', focus)) && asset.license === grant.permission && this.playable(asset));
     if (existing) return existing;
     update(`Recording ${source.title} in sandboxed Chrome…`);
     return this.acquire(project, { title: source.title, source: source.url, kind: 'recording', rights: 'user-authorized',
       license: grant.permission, footageKind: 'official-recording' },
-    async (folder) => (await this.recorder(source.url, 'landscape', folder, '', true, update)).path, true);
+    async (folder, meta) => {
+      const result = await this.recorder(source.url, 'landscape', folder, '', true, update,
+        focus ? { seconds: 8, zoom: 120, signal: new AbortController().signal, focus } : undefined);
+      meta.recordedPage = result.recordedPage ?? source.url;
+      meta.description = [result.title.slice(0, 200), result.heading].filter(Boolean).join(' ').slice(0, 500);
+      if (focus && !demoScore(meta.description, focus)) throw new Error('Recorded page did not demonstrate the narrated feature.');
+      return result.path;
+    }, true);
   }
 
   private applyAutomaticAssignments(project: string, voice: string): MediaState {
@@ -743,6 +756,7 @@ export class MediaService {
           const result = await this.recorder(url, orientation, folder, demo, false, update, { seconds, zoom, signal });
           signal.throwIfAborted();
           meta.title = result.title.slice(0, 200);
+          meta.recordedPage = result.recordedPage ?? url;
           update('Preparing the Media Library preview…');
           return result.path;
         }, false, () => signal.throwIfAborted());
@@ -818,7 +832,7 @@ export class MediaService {
         (asset.footageKind === meta.footageKind && asset.downloadSource === meta.downloadSource));
   }
   private async acquire(project: string, meta: MediaOrigin,
-    stage: (folder: string, meta: Pick<MediaAsset, 'title'>) => Promise<string>, batch = false, validate?: () => unknown) {
+    stage: (folder: string, meta: MediaOrigin) => Promise<string>, batch = false, validate?: () => unknown) {
     this.db.open(project);
     if (this.busy || (this.batch && !batch) || (this.transfer && meta.kind !== 'download')) throw new Error('Wait for the current media operation to finish.');
     this.busy = true;
@@ -842,14 +856,15 @@ export class MediaService {
       const duplicate = lookup.get(project, digest);
       if (typeof duplicate?.payload === 'string') {
         const existing = JSON.parse(duplicate.payload) as MediaAsset;
-        const officialRecording = meta.footageKind === 'official-recording';
+        const recording = meta.kind === 'recording';
         if (meta.kind === 'download' ? this.sameDownload(existing, meta) :
-          !officialRecording || (existing.footageKind === meta.footageKind && existing.source === meta.source && existing.license === meta.license)) {
+          !recording || (existing.kind === meta.kind && existing.recordedPage === meta.recordedPage && existing.footageKind === meta.footageKind && existing.source === meta.source && existing.license === meta.license)) {
           return existing;
         }
         // Identical bytes can have distinct provenance. Keep both review records.
         const provenance = [digest, meta.source, meta.rights, meta.license];
-        if (officialRecording || meta.footageKind === 'authorized-promo') provenance.push(meta.footageKind ?? null, meta.downloadSource ?? null);
+        if (recording) provenance.push(meta.recordedPage ?? null);
+        if (recording || meta.footageKind === 'authorized-promo') provenance.push(meta.footageKind ?? null, meta.downloadSource ?? null);
         digest = createHash('sha256').update(JSON.stringify(provenance)).digest('hex');
         const authorized = lookup.get(project, digest);
         if (typeof authorized?.payload === 'string') return JSON.parse(authorized.payload) as MediaAsset;

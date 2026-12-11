@@ -1,3 +1,5 @@
+import { demoFocus, demoLinks } from '../src/main/media/demonstration.ts';
+import { officialFootageSources } from '../src/main/media/automation.ts';
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import { Duplex } from 'node:stream';
@@ -557,11 +559,16 @@ test('all-scenes discovery stages relevant footage, honors source permission, an
   voice.review(project.id, take.id, 'approved');
   const recordings: string[] = [];
   const requests: string[] = [];
-  const media = new MediaService(db, join(directory, 'clips'), async (url, format, folder, _demo, navigate) => {
+  const media = new MediaService(db, join(directory, 'clips'), async (url, format, folder, _demo, navigate, _update, options) => {
     assert.equal(format, 'landscape');
     assert.equal(navigate, true);
     recordings.push(url);
     const path = join(folder, 'record.mp4');
+    if (options?.focus) {
+      assert.deepEqual(options.focus.features, ['upload files documents']);
+      writeFileSync(path, 'feature recording');
+      return { path, title: 'Gemini Help', heading: 'Upload PDF files', recordedPage: new URL('/docs/files', url).href };
+    }
     writeFileSync(path, 'recording');
     return { path, title: 'Fixture' };
   }, async (source, preview) => {
@@ -648,6 +655,25 @@ test('all-scenes discovery stages relevant footage, honors source permission, an
   assert.deepEqual(suggestClips({ index: 0, start: 0, end: 4, narration: 'Ma ogtahay Gemini?' },
     [{ ...final.assets[0], title: 'Gemini constellation tour' }, { ...final.assets[0], title: 'Artificial intelligence abstract' }]), []);
   assert.deepEqual(sceneFootageQueries('La wadaag asxaabta.', 'Google Gemini'), []);
+  scripts.save(project.id, revision, { narration: { hook: 'Ma ogtahay Google Gemini?', body: 'U dir dukumentiyada.',
+    close: 'La wadaag asxaabta.' }, onScreen: 'Y4 Follow Me', citations: { hook: [], body: [], close: [] } });
+  const next = scripts.review(project.id, revision + 1, 'approved');
+  const second = await voice.generate(project.id, next.revision, false);
+  voice.review(project.id, second.id, 'approved');
+  const source = media.plan(project.id).officialSources.find(({ url }) => url.includes('ai.google.dev'))!;
+  media.assign({ project: project.id, voice: second.id, scene: 0, assets: [] });
+  const grant = { sourceId: source.id, permission: 'Publisher permission and attribution fixture', allowPromo: false };
+  await assert.rejects(media.findAll(project.id, second.id, [{ ...grant, permission: '' }]), /permission/);
+  const batch = await media.findAll(project.id, second.id, [grant]);
+  const captured = batch.state.assets.find(({ recordedPage }) => recordedPage === 'https://ai.google.dev/docs/files')!;
+  assert.equal(captured.status, 'pending');
+  assert.equal(captured.source, source.url);
+  assert.equal(captured.license, grant.permission);
+  assert.match(captured.description!, /Upload PDF files/);
+  assert.deepEqual(batch.state.scenes[1].clips, []);
+  const assigned = media.reviewBatch(project.id, second.id, [captured.id], true);
+  assert.deepEqual(assigned.scenes[0].clips, []);
+  assert.equal(assigned.scenes[1].clips[0].assetId, captured.id);
 });
 
 test('search ranks all configured providers, accepts meaningful smartphone matches and filters unrelated or rejected clips', async (t) => {
@@ -785,6 +811,10 @@ test('sandboxed website recorder rejects login, consent, error and blank pages b
   const dir = mkdtempSync(join(tmpdir(), 'y4-web-rejection-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const [html, error] of [
+    ['<title>Log in</title><main>Please enter your email to continue to this private product account.</main>', /requires sign-in/],
+    ['<title>Help</title><main><h1>502 Bad Gateway</h1>Our proxy could not reach the original site. Please try later.</main>', /error page/],
+    ['<main style="opacity:0">This invisible article has enough words to look like an ordinary public help page.</main>', /enough readable/],
+    ['<main>This page contains enough text to read but has no scroll range or visible movement.</main>', /static/],
     ['<title>Welcome</title><main><h1>Sign in</h1><input type=password></main>', /requires sign-in/],
     ['<title>Public page</title><dialog open>Cookie consent required</dialog>', /cookie or consent dialog/],
     ['<title>404 Not Found</title><main>Page not found.</main>', /displayed an error page/],
@@ -828,6 +858,13 @@ test('only unambiguous verified research cited by the approved section supplies 
   const report = { id: 'r', query: '', created: 1, notes: [], claims: [claim],
     sources: [{ url, kind: 'official' as const, title: '', excerpt: '', publisher: '', published: null }] };
   const topic = footageTopic(body, 'Y4', script, [report]);
+  const scenes = [{ index: 0, start: 0, end: 8, narration: body }];
+  const sources = [{ ...report.sources[0], title: 'Google Gemini file upload guide', url: url + '/other' },
+    { ...report.sources[0], title: 'Google Gemini Help' }];
+  const offers = officialFootageSources(scenes, [{ ...report, sources }], () => topic, script);
+  assert.equal(offers[0].url, url, 'The verified citation outranks an uncited page with a keyword match');
+  assert.equal(officialFootageSources(scenes, [{ ...report, sources, claims: [] }], () => topic, script)[0].url, url + '/other');
+  assert.ok(offers.some(({ url }) => url.includes('support.google.com/gemini')));
   assert.match(sceneFootageQueries(body, topic)[0].text, /gemini upload files documents demo/i);
   assert.equal(footageTopic(body, 'Y4', { ...script, state: 'draft' }, [report]), 'Y4');
   for (const claims of [[{ ...claim, status: 'unverified' as const }], [{ ...claim, sourceUrl: url + '/other' }],
@@ -861,4 +898,79 @@ test('fallback demo searches and local placement require the narrated feature an
   const full = suggestClips({ ...scene, end: 16 }, [...short, assets[4]], new Set(), 'Gemini');
   assert.equal(full.length, 12);
   assert.equal(full.reduce((sum, clip) => sum + clip.duration, 0), 16);
+});
+
+test('feature navigation ranks matching same-origin guides and rejects account, generic and competing software links', () => {
+  const url = new URL('https://fixture.org/');
+  const focus = demoFocus('Gemini wuxuu fahmaa khaladaadka koodhka.', '');
+  assert.ok(focus);
+  const links = ['/demo', '/docs/upload-files', '/sign-in/debug', '/%61ccount/debug', '/docs/debug?next=private',
+    'https://other.org/docs/debug', '/docs/claude-debug', '/debug', '/docs/gemini-debug'].map((path) =>
+    ({ href: new URL(path, url).href, text: '' }));
+  assert.deepEqual(demoLinks(url, links, focus).map(({ pathname }) => pathname), ['/docs/gemini-debug', '/debug']);
+});
+
+test('focused Chrome capture records the matching section and rejects unrelated public documentation', {
+  skip: process.env.Y4_VERIFY_RECORDING !== '1', timeout: 100_000,
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'y4-focus-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const visited: string[] = [];
+  const options = { seconds: 8, zoom: 120, signal: new AbortController().signal, focus: demoFocus('Gemini iyo dukumentiyada', '') };
+  const record = (heading: string) => capturePage('https://fixture.org/', 'landscape', dir, '', {
+    robots: async () => {},
+    response: async (url) => {
+      visited.push(url);
+      const body = url.endsWith('/docs/files') ? '<h2>' + heading + '</h2>' :
+        '<a href="/docs/debug">Debug demo</a><a href="/docs/files">Gemini file upload guide</a>';
+      const html = '<title>Gemini Help</title><main><p style="height:1200px">Explore the public documentation for this product and its features.</p>' +
+        body + '<div style="height:1800px;background:linear-gradient(green,blue)">Learn with a worked example.</div></main>';
+      return { url, status: 200, type: 'text/html', bytes: Buffer.from(html) };
+    },
+  }, true, undefined, options);
+  await assert.rejects(record('Debug code'), /no visible section/);
+  const result = await record('Upload PDF files');
+  const { stdout } = await promisify(execFile)('ffprobe', [
+    '-v', 'error', '-show_entries', 'format=duration',
+    '-of', 'default=noprint_wrappers=1:nokey=1', result.path
+  ]);
+  const duration = Number(stdout.trim());
+  assert.ok(duration >= 7.9 && duration <= 8.5,
+    `Unexpected focused recording duration: ${duration}`);
+  assert.equal(result.heading, 'Upload PDF files');
+  assert.equal(result.recordedPage, 'https://fixture.org/docs/files');
+  assert.ok(!visited.some((url) => url.endsWith('/debug')));
+  assert.ok(lstatSync(result.path).size > 0);
+});
+
+test('recordings of distinct features on one page remain independently assignable', () => {
+  const base = {
+    project: 'fixture',
+    source: 'https://fixture.org/docs',
+    recordedPage: 'https://fixture.org/docs',
+    kind: 'recording' as const,
+    status: 'approved' as const,
+    rights: 'user-authorized' as const,
+    footageKind: 'official-recording' as const,
+    license: 'Owned',
+    duration: 8,
+    width: 1920,
+    height: 1080,
+    codec: 'h264'
+  };
+  const debug = { ...base, id: 'debug',
+    title: 'Gemini debug code demo',
+    description: 'Gemini debug code' };
+  const upload = { ...base, id: 'upload',
+    title: 'Gemini upload PDF files',
+    description: 'Gemini upload PDF files' };
+  const duplicate = { ...upload, id: 'duplicate' };
+  const scene = { index: 1, start: 0, end: 8,
+    narration: 'Gemini iyo dukumentiyada' };
+  const assets = [debug, upload, duplicate];
+
+  assert.equal(suggestClips(scene, assets,
+    new Set(['debug']), 'Gemini').length, 1);
+  assert.deepEqual(suggestClips(scene, assets,
+    new Set(['debug', 'upload']), 'Gemini'), []);
 });

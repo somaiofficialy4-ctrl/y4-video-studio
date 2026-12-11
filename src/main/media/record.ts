@@ -1,3 +1,4 @@
+import { demoLinks, demoScore, publicPath, type DemoFocus } from './demonstration.ts';
 import type { Page } from 'playwright-core';
 import { join } from 'node:path';
 import { publicUrl } from '../research/public-web.ts';
@@ -9,9 +10,10 @@ const staticHosts = new Set(['www.gstatic.com', 'fonts.googleapis.com', 'fonts.g
 const acceptable = new Set(['document', 'stylesheet', 'script', 'font', 'image']);
 async function readablePage(page: Page): Promise<string> {
   const result = await page.evaluate(() => {
-    const visible = (node: Element) => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
+    const visible = (node: Element) => node.getClientRects().length > 0 && node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
     const text = (document.body?.innerText ?? '').trim();
-    const content = (document.querySelector<HTMLElement>('main, [role=main]')?.innerText ?? text).trim();
+    const main = document.querySelector<HTMLElement>('main, [role=main]') ?? document.body;
+    const content = visible(main) ? main.innerText.trim() : '';
     const dialogs = Array.from(document.querySelectorAll<HTMLElement>('dialog[open], [role=dialog], [aria-modal=true]'))
       .filter(visible).map((node) => node.innerText).join(' ');
     const title = document.title.trim();
@@ -23,16 +25,19 @@ async function readablePage(page: Page): Promise<string> {
       [result.title, result.heading].some((text) => /^(?:before you continue|cookie consent|privacy choices)/i.test(text))) {
     throw new Error('The website shows a cookie or consent dialog. Choose an accessible public page that does not require consent.');
   }
-  if (result.password || /access denied|verify you are human|captcha|sign[ -]?in required|^sign[ -]?in\b|\b403 forbidden\b/i.test(
+  const labels = [result.title, result.heading, result.dialogs, result.content.slice(0, 180)];
+  if (labels.some((text) => /^(?:log[ -]?in|sign[ -]?in|authentication required|access denied|just a moment|verify (?:that )?you are human)\b|(?:log|sign) in to continue/i.test(text)) ||
+      result.password || /access denied|verify you are human|captcha|sign[ -]?in required|^sign[ -]?in\b|\b403 forbidden\b/i.test(
     [result.title, result.heading, result.dialogs].join(' ')) || /^sign[ -]?in\b/i.test(result.heading) ||
       (result.content.length < 160 && /\bsign[ -]?in\b|\blog[ -]?in\b/i.test(result.text) && /\b(?:to continue|required|sign[ -]?in\s*$)/i.test(result.text))) {
     throw new Error('The website requires sign-in or access verification. Choose a public product or help page.');
   }
-  if (/^(?:error\b|404\b|not found\b|page not found\b|this site can.t be reached\b|service unavailable\b)/i.test(result.title) ||
+  if (labels.some((text) => /^(?:40[014]|429|50[0-4]|bad gateway|internal server error|temporarily unavailable|page not found|something went wrong)\b/i.test(text)) ||
+      /^(?:error\b|404\b|not found\b|page not found\b|this site can.t be reached\b|service unavailable\b)/i.test(result.title) ||
       /^(?:404\b|page not found\b|something went wrong\b|service unavailable\b)/i.test(result.content)) {
     throw new Error('The website displayed an error page instead of public content.');
   }
-  if (result.content.length < 60) throw new Error('This website did not expose enough readable public content to record. Try a public product or help page.');
+  if (result.content.replace(/\s+/g, ' ').length < 60 || /^(?:loading|please wait|enable javascript)[. …]*$/i.test(result.content)) throw new Error('This website did not expose enough readable public content to record. Try a public product or help page.');
   return result.title;
 }
 
@@ -49,11 +54,10 @@ function recordingError(error: unknown): Error {
   return error instanceof Error ? error : new Error('The website request failed.');
 }
 
-export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }, navigate = false, progress: (message: string) => void = () => {}, options?: { seconds: number; zoom?: number; signal: AbortSignal }) {
+export async function capturePage(value: string, orientation: Orientation, folder: string, demo: string, transport = { response: publicResponse, robots: mediaRobots }, navigate = false, progress: (message: string) => void = () => {}, options?: { seconds: number; zoom?: number; signal: AbortSignal; focus?: DemoFocus }) {
   const signal = options?.signal;
   signal?.throwIfAborted();
   const requested = publicUrl(value);
-  const publicPath = (candidate: URL) => !/\/(?:login|signin|account|checkout|oauth|register|signup|payment|logout)(?:\/|$)/i.test(candidate.pathname);
   if (!publicPath(requested)) throw new Error('Sign-in and payment pages cannot be recorded.');
   progress('Checking public access, robots.txt and redirects…');
   let first: Awaited<ReturnType<typeof publicResponse>>;
@@ -77,6 +81,9 @@ export async function capturePage(value: string, orientation: Orientation, folde
   const deadline = setTimeout(stop, 35_000);
   let recording: Awaited<ReturnType<typeof captureFrames>>;
   let title: string;
+  let heading: string | undefined;
+  let recordedPage = url.href;
+  const focus = options?.focus;
   try {
     signal?.throwIfAborted();
     const context = await browser.newContext({ viewport: size, serviceWorkers: 'block', acceptDownloads: false,
@@ -90,7 +97,7 @@ export async function capturePage(value: string, orientation: Orientation, folde
       const type = request.resourceType();
       const allow = (candidate: URL) => publicPath(candidate) &&
         (candidate.origin === url.origin || (type !== 'document' && staticHosts.has(candidate.hostname))) &&
-        (!navigate || type !== 'document' || candidate.href === url.href || candidate.href === navigationTarget?.href);
+        (type !== 'document' || candidate.href === url.href || candidate.href === navigationTarget?.href);
       if (request.method() !== 'GET' || !acceptable.has(type) || ++requests > 80 || total >= 20 * 1024 * 1024) {
         await route.abort();
         return;
@@ -117,8 +124,52 @@ export async function capturePage(value: string, orientation: Orientation, folde
         document.fonts.ready, new Promise<void>((done) => setTimeout(done, 700)),
       ]));
       title = await readablePage(page);
+      const followDemo = async () => {
+        const links = await page.locator('a[href]:visible').evaluateAll((anchors) => anchors.slice(0, 100)
+          .filter((anchor) => !anchor.hasAttribute('download'))
+          .map((anchor) => ({ href: (anchor as HTMLAnchorElement).href, text: (anchor.textContent ?? '').slice(0, 240) })));
+        for (const candidate of demoLinks(url, links, focus)) {
+          try { await transport.robots(candidate); } catch { continue; }
+          navigationTarget = candidate;
+          const response = await page.goto(candidate.href, { waitUntil: 'domcontentloaded', timeout: 4250 });
+          if (!response?.ok()) throw new Error('The website did not expose the public demonstration link.');
+          title = await readablePage(page);
+          recordedPage = candidate.href;
+          return;
+        }
+      };
+      // Prefer a matching visible heading over a navigation link or a keyword in the footer.
+      const locate = async (subject: DemoFocus) => {
+        const headings = await page.evaluate(() => {
+          const main = document.querySelector('main, [role=main], article') ?? document.body;
+          return Array.from(main.querySelectorAll<HTMLElement>('h1,h2,h3,[role=heading]')).slice(0, 80)
+            .filter((node) => !node.closest('nav,footer,aside') && node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+            .flatMap((node) => {
+              const rect = node.getBoundingClientRect();
+              if (rect.height < 8 || rect.width < 8 || rect.right <= 0 || rect.left >= innerWidth) return [];
+              return [{ text: node.innerText.trim().slice(0, 240), top: rect.top + window.scrollY }];
+            });
+        });
+        return headings.map((item) => ({ ...item, score: demoScore(item.text, subject) }))
+          .filter(({ score }) => score > 0).sort((a, b) => b.score - a.score)[0];
+      };
+      if (focus && navigate && !await locate(focus)) await followDemo();
       if (options?.zoom && options.zoom !== 100) {
-        await page.evaluate((scale) => { document.documentElement.style.zoom = String(scale / 100); }, options.zoom);
+        await page.evaluate(({ zoom, automatic }) => {
+          const root = document.documentElement;
+          root.style.zoom = String(zoom / 100);
+          if (automatic && root.scrollWidth > window.innerWidth + 8) root.style.zoom = '1';
+        }, { zoom: options.zoom, automatic: !!focus });
+      }
+      if (focus) {
+        const target = await locate(focus);
+        if (!target || !demoScore(title + ' ' + target.text, focus)) throw new Error('The website has no visible section for the narrated feature.');
+        heading = target.text;
+        const framed = await page.evaluate((top) => {
+          window.scrollTo({ top: Math.max(0, top - innerHeight * 0.4), behavior: 'instant' });
+          return top >= scrollY && top - scrollY < innerHeight * 0.95;
+        }, target.top);
+        if (!framed) throw new Error('The website could not frame the narrated feature.');
       }
       progress('Recording public page movement…');
       const tab = demo ? page.getByRole('tab', { name: demo, exact: true }) : null;
@@ -140,49 +191,36 @@ export async function capturePage(value: string, orientation: Orientation, folde
           await page.waitForTimeout(300);
           await tab.click({ timeout: 3000, noWaitAfter: true });
         }
-        const scroll = (steps: number) => page.evaluate(async (count) => {
-          const delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
-          for (let step = 0; step < count; step++) {
-            window.scrollBy({ top: Math.max(280, window.innerHeight * 0.65), behavior: 'smooth' });
-            await delay(1350);
+        if (tab) await readablePage(page);
+        const scroll = (steps: number) => page.evaluate(async ({ count, focused, allowTab }) => {
+          const start = window.scrollY;
+          const limit = document.documentElement.scrollHeight - innerHeight;
+          const travel = Math.min(limit - start, innerHeight * (focused ? 0.85 : count * 0.65));
+          if (travel < 48 && !allowTab) return false;
+          for (let step = 1; step <= count; step++) {
+            window.scrollTo({ top: start + travel * step / count, behavior: 'smooth' });
+            await new Promise<void>((done) => setTimeout(done, 1350));
           }
-        }, steps);
-        if (options && !navigate) {
+          return allowTab || window.scrollY - start >= 40;
+        }, { count: steps, focused: !!focus, allowTab: !!tab }).then((moved) => {
+          if (!moved) throw new Error('The website is static or does not have enough scrollable content.');
+        });
+        if (options && (!navigate || focus)) {
           const duration = options.seconds * 1000;
           const begin = performance.now();
           await scroll(Math.max(1, Math.floor((duration - 650) / 1350)));
           await page.waitForTimeout(Math.max(0, duration - (performance.now() - begin)));
+          if (focus && !await locate(focus)) throw new Error('The website no longer shows the narrated feature.');
           await readablePage(page);
           return;
         }
-        await scroll(navigate ? 2 : 5);
-        if (navigate) {
-          const links = await page.locator('a[href]:visible').evaluateAll((anchors) => anchors.slice(0, 100)
-            .filter((anchor) => !anchor.hasAttribute('download'))
-            .map((anchor) => ({ href: (anchor as HTMLAnchorElement).href, text: anchor.textContent ?? '' })));
-          const next = links.flatMap(({ href, text }) => {
-            try {
-              const target = publicUrl(href);
-              return target.origin === url.origin && target.pathname !== url.pathname && !target.search && !target.hash &&
-                publicPath(target) && /\b(?:demo|features|tutorial|documentation|docs|overview|walkthrough)\b/i.test(target.pathname + ' ' + text)
-                ? [target] : [];
-            } catch { return []; }
-          }).slice(0, 3);
-          for (const candidate of next) {
-            try {
-              await transport.robots(candidate);
-              navigationTarget = candidate;
-              break;
-            } catch { /* Continue scrolling when the linked page is restricted. */ }
-          }
-          if (navigationTarget) {
-            const response = await page.goto(navigationTarget.href, { waitUntil: 'domcontentloaded', timeout: 4250 });
-            if (!response?.ok()) throw new Error('The website did not expose the public demonstration link.');
-            await readablePage(page);
-          }
+        if (navigate && !focus) {
+          await scroll(2);
+          await followDemo();
           await scroll(3);
-        }
+        } else await scroll(5);
         await page.waitForTimeout(650);
+        if (focus && !await locate(focus)) throw new Error('The website no longer shows the narrated feature.');
         await readablePage(page);
       });
     } finally { await context.close().catch(() => undefined); }
@@ -199,5 +237,5 @@ export async function capturePage(value: string, orientation: Orientation, folde
     if (error instanceof Error && /^(?:Chrome did not|FFmpeg could not)/.test(error.message)) throw error;
     throw new Error('The recording could not be encoded or verified. Check FFmpeg, FFprobe, and free disk space.');
   }
-  return { path, title: title || url.hostname };
+  return { path, title: title || url.hostname, heading, recordedPage };
 }

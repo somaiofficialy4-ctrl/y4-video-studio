@@ -25,7 +25,7 @@ export interface MediaDiscovery {
 export interface MediaAsset {
   id: string; project: string; title: string; source: string | null;
   kind: 'local' | 'download' | 'recording' | 'generated'; flow?: FlowOrigin; rights: Rights; license: string; provider?: FootageProvider;
-  footageKind?: FootageKind; sceneTargets?: string[]; batchTargets?: string[]; description?: string; downloadSource?: string;
+  footageKind?: FootageKind; sceneTargets?: string[]; batchTargets?: string[]; description?: string; downloadSource?: string; recordedPage?: string;
   status: 'pending' | 'approved' | 'rejected'; duration: number; width: number; height: number; codec: string;
 }
 export interface MediaCandidate {

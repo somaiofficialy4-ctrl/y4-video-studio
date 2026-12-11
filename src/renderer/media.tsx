@@ -190,6 +190,8 @@ function FootageAutomation({ project, state, busy, run, onState }: {
             {asset.title} · {scenes.map((index) => `Scene ${index + 1}`).join(', ')}</label>
           <p>{asset.footageKind && footageLabel[asset.footageKind]} · {asset.duration.toFixed(2)} s · {asset.license}</p>
           {asset.source && <p className="source-url">{asset.source}</p>}
+          {asset.recordedPage && asset.recordedPage !== asset.source && <p className="source-url">Recorded page · {asset.recordedPage}</p>}
+          {asset.recordedPage && asset.description && <p>{asset.description}</p>}
           {asset.downloadSource && <p className="source-url">{asset.downloadSource}</p>}
           <details><summary>Preview clip</summary><video className="media-preview" controls muted preload="none"
             src={`y4-media://preview/${id}`} /></details>
@@ -397,6 +399,8 @@ export function MediaPage({ projects, initialProject, storyboard = false, select
         <p>{clip.status} · {clip.rights === 'unverified' ? 'Reuse rights unverified' : clip.license}</p>
         {clip.footageKind && <p>{footageLabel[clip.footageKind]}</p>}
         {clip.source && <p className="source-url">{clip.source}</p>}
+        {clip.recordedPage && clip.recordedPage !== clip.source && <p className="source-url">Recorded page · {clip.recordedPage}</p>}
+        {clip.recordedPage && clip.description && <p>{clip.description}</p>}
         {savedProvider && <button className="secondary" disabled={busy}
           onClick={() => void run(() => media.providerLink(savedProvider))}>Footage provided by {savedProvider}</button>}
         {clip.flow && clip.flow.purpose !== 'video' ?

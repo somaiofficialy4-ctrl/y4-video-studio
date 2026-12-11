@@ -3,25 +3,34 @@ import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { load } from 'cheerio';
 import { maxFootageGrants, type FootageProvider, type MediaCandidate, type OfficialFootageSource, type SceneTiming } from '../../media-contracts.ts';
-import type { ResearchReport } from '../../research-contracts.ts';
+import type { ResearchReport, ScriptVersion } from '../../research-contracts.ts';
 import { publisherSeeds } from '../research/discovery.ts';
 import { publicUrl } from '../research/public-web.ts';
 import { sceneMatchScore } from './plan.ts';
-import type { FootageQuery } from './search-terms.ts';
+import { demoFocus, demoScore, publicPath } from './demonstration.ts';
+import { verifiedFeatureClaims, type FootageQuery } from './search-terms.ts';
 
 export const directVideoExtensions = ['.mp4', '.mov', '.webm', '.mkv'];
 const promotional = /\b(?:promo(?:tional)?|trailer|teaser|gameplay|demonstration|demo)\b/i;
 
-export function officialFootageSources(scenes: SceneTiming[], reports: ResearchReport[]): OfficialFootageSource[] {
+export function officialFootageSources(scenes: SceneTiming[], reports: ResearchReport[], topic: (text: string) => string = () => '', script?: ScriptVersion): OfficialFootageSource[] {
   const saved = reports.flatMap(({ sources }) => sources.filter(({ kind }) => kind === 'official'));
   const offers = new Map<string, OfficialFootageSource>();
   for (const scene of scenes) {
     if (scene.branding) continue;
-    const sources = [...saved, ...publisherSeeds(scene.narration)];
+    const focus = demoFocus(scene.narration, topic(scene.narration));
+    const sources = [...saved, ...publisherSeeds(focus?.product ?? scene.narration)];
+    if (focus) {
+      const cited = new Set(verifiedFeatureClaims(scene.narration, script, reports)
+        .filter(({ text }) => demoScore(text, focus)).map(({ sourceUrl }) => sourceUrl));
+      const priority = (source: { url: string; title: string }) => Number(cited.has(source.url)) * 50 + demoScore(source.title, focus);
+      sources.sort((a, b) => priority(b) - priority(a));
+    }
     for (const { title, url } of sources) {
-      if (sceneMatchScore(scene.narration, title) < 20) continue;
+      if (sceneMatchScore(focus?.product ?? scene.narration, title) < 20) continue;
       try {
         const target = publicUrl(url);
+        if (!publicPath(target)) continue;
         const existing = offers.get(target.href);
         if (existing) {
           if (!existing.scenes.includes(scene.index)) existing.scenes.push(scene.index);

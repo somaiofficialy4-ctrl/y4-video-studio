@@ -191,23 +191,26 @@ export function searchAlternatives(query: string): string[] {
   return alternatives.filter((value) => cleanTitle(value) !== cleanTitle(query));
 }
 
+export function verifiedFeatureClaims(narration: string, script: ScriptVersion | undefined, reports: ResearchReport[]) {
+  const features = footageFeatures(narration);
+  if (!features.length || script?.state !== 'approved') return [];
+  const matching = sections.filter((section) => script.narration[section].includes(narration));
+  if (matching.length !== 1) return [];
+  const cited = new Set(script.citations[matching[0]]);
+  return reports.flatMap(({ sources, claims }) => claims.filter((claim) =>
+    claim.status === 'user-verified' && cited.has(claim.sourceUrl) &&
+    sources.some(({ url }) => url === claim.sourceUrl) &&
+    footageFeatures(claim.text).some((feature) => features.includes(feature))));
+}
+
 // Only use a product name from a cited, reviewed claim about the narrated feature.
 // Never send claim text or source URLs as provider keywords.
 export function footageTopic(narration: string, title: string, script: ScriptVersion | undefined, reports: ResearchReport[]) {
-  const features = footageFeatures(narration);
-  if (!features.length || interfaceSubject(title, narration) || script?.state !== 'approved') return title;
-  const matching = sections.filter((section) => script.narration[section].includes(narration));
-  if (matching.length !== 1) return title;
-  const cited = new Set(script.citations[matching[0]]);
+  if (interfaceSubject(title, narration)) return title;
   const products = new Set<string>();
-  for (const { sources, claims } of reports) {
-    for (const claim of claims) {
-      if (claim.status !== 'user-verified' || !cited.has(claim.sourceUrl) ||
-          !sources.some(({ url }) => url === claim.sourceUrl) ||
-          !footageFeatures(claim.text).some((feature) => features.includes(feature))) continue;
-      for (const name of namedProducts(claim.text)) {
-        if (interfaceSubject(name)) products.add(name.toLowerCase());
-      }
+  for (const claim of verifiedFeatureClaims(narration, script, reports)) {
+    for (const name of namedProducts(claim.text)) {
+      if (interfaceSubject(name)) products.add(name.toLowerCase());
     }
   }
   return products.size === 1 ? [...products][0] : title;

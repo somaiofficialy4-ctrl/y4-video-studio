@@ -109,6 +109,10 @@ export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: Rea
 }
 
 function clipKeys(asset: MediaAsset) {
+  if (asset.recordedPage && asset.kind === 'recording') {
+    const features = footageFeatures(asset.description ?? '').sort().join('|');
+    return [JSON.stringify([asset.recordedPage, features])];
+  }
   return [cleanTitle(asset.title), asset.source, asset.downloadSource].filter((key): key is string => !!key);
 }
 
