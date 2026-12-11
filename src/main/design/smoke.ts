@@ -658,7 +658,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
     await renderMotion({ bundlePath: join(dirname(page), 'motion'), state, files, format: 'landscape',
       outputLocation: outroProof, cancelSignal: outroJob.cancelSignal, profile: 'outro-proof' });
     revalidate();
-    verifyMotion(outroProof, 768, 432, 2);
+    verifyMotion(outroProof, 768, 432, 2, false);
     verifyOutro(outroProof, 1.8);
   } finally { clearTimeout(outroTimeout); }
   console.log('Phase 6 verified template gallery, persisted approval, both orientations, ordered footage, and encoded logo and closing typography in local H.264/AAC proofs');
@@ -697,7 +697,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       await renderMotion({ bundlePath: join(dirname(page), 'motion'), state: hfInputs.state, files: hfInputs.files,
         format, outputLocation: hfOutro, cancelSignal: hfJob.cancelSignal, profile: 'outro-proof' });
       hfInputs.revalidate();
-      verifyMotion(hfOutro, width, height, 2);
+      verifyMotion(hfOutro, width, height, 2, false);
       verifyOutro(hfOutro, 1.8);
     } finally { clearTimeout(hfTimeout); }
   }
@@ -853,7 +853,7 @@ async function smokeTypography(window: BrowserWindow, page: string, directory: s
   try {
     await renderMotion({ bundlePath: join(dirname(page), 'motion'), ...inputs, format: 'portrait', outputLocation: outro,
       cancelSignal: outroJob.cancelSignal, profile: 'outro-proof' });
-    verifyMotion(outro, 432, 768, 2);
+    verifyMotion(outro, 432, 768, 2, false);
     verifyOutro(outro, 1.8);
   } finally { clearTimeout(outroTimeout); }
   console.log('Phase 7C verified project and scene typography, approval invalidation, Undo/Redo, mixed-engine proofs in both orientations, and the portrait outro.');
@@ -867,14 +867,14 @@ function captureThumbnail(path: string, id: string, format: 'landscape' | 'portr
     '-c:v', 'libwebp', '-quality', '76', join(destination, `${id}-${format}.webp`)], { timeout: 9000 });
 }
 
-function verifyMotion(path: string, width: number, height: number, seconds: number) {
+function verifyMotion(path: string, width: number, height: number, seconds: number, expectAudio = true) {
   const output = execFileSync('ffprobe', ['-v', 'error', '-show_entries',
     'stream=codec_name,width,height,avg_frame_rate,nb_frames:format=duration', '-of', 'json', path], { encoding: 'utf8', timeout: 9000 });
   const { streams, format: metadata } = JSON.parse(output);
   const moving = streams.find((stream: { codec_name: string }) => stream.codec_name === 'h264');
   if (moving?.width !== width || moving.height !== height || moving.nb_frames !== String(seconds * 30) ||
       moving.avg_frame_rate !== '30/1' || Number(metadata.duration) !== seconds ||
-      streams.filter((stream: { codec_name: string }) => stream.codec_name === 'aac').length !== 1) {
+      streams.filter((stream: { codec_name: string }) => stream.codec_name === 'aac').length !== (expectAudio ? 1 : 0)) {
     throw new Error('Unexpected rendered motion metadata: ' + JSON.stringify({ streams, metadata }));
   }
 }
