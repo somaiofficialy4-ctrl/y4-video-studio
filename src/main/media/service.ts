@@ -12,13 +12,13 @@ import { projectId } from '../validation.ts';
 import { approvedVersion, workingVersion } from '../content/preview.ts';
 import { isFollowMe, maxBatchReview, maxSceneClips, stockProviders, type StockProvider, type MediaDiscovery, type MediaSearchAttempt } from '../../media-contracts.ts';
 import type { FlowOrigin, FootageBatch, FootageGrant, FootageProvider, MediaAsset, MediaCandidate, MediaProgress, MediaState, OfficialFootageSource, Orientation, SceneAssignment, SceneClip, SceneTiming } from '../../media-contracts.ts';
-import { eligibleClip, fitClips, planScenes, sceneKey, sceneMatchScore, suggestClips } from './plan.ts';
+import { eligibleClip, fitClips, planScenes, sceneKey, clipRelevance, suggestClips } from './plan.ts';
 import { prepareVideo } from './video.ts';
 import { hostname, MediaHttpError, mediaRobots, publicResponse, type StockQuota } from './network.ts';
 import { commonsTerms, findCommons } from './discovery.ts';
 import { ProviderCooldown, requestWithCooldown, type Cooldown } from './throttle.ts';
 import { findStock, mediaProvider, type StockSearch } from './stock.ts';
-import { footageQueries, sceneFootageQueries, searchAlternatives, type FootageQuery } from './search-terms.ts';
+import { footageTopic, footageQueries, sceneFootageQueries, searchAlternatives, type FootageQuery } from './search-terms.ts';
 import { compareFootage, rankFootage, type ProviderResults } from './search-results.ts';
 import { directVideoExtensions, officialFootageSources, promotionalLink, stageSearchCandidates } from './automation.ts';
 import type { MediaProviderCredentials } from './provider-credentials.ts';
@@ -38,6 +38,10 @@ function mayFallback(error: unknown): boolean {
 }
 const describe = (error: unknown) => connectionError(error) ? 'The connection failed or timed out.' :
   error instanceof Error ? error.message : 'The operation failed.';
+
+function manualAssets(plan: SavedScene[]) {
+  return new Set(plan.flatMap((scene) => scene.mode === 'manual' ? (scene.clips ?? []).map(({ assetId }) => assetId) : []));
+}
 
 type SavedScene = SceneTiming & { clips?: SceneClip[]; mode?: 'automatic' | 'manual' };
 type MediaOrigin = Pick<MediaAsset, 'title' | 'source' | 'kind' | 'rights' | 'license' | 'provider' | 'footageKind' | 'description' | 'downloadSource' | 'flow'>;
@@ -125,8 +129,15 @@ export class MediaService {
     } catch { return false; }
   }
 
+  private topicFor(project: string, reports = this.cache.reports(project)) {
+    const title = this.db.open(project).title;
+    const script = approvedVersion(this.db, project);
+    return (narration: string) => footageTopic(narration, title, script, reports);
+  }
+
   state(project: string): MediaState {
-    const { title } = this.db.open(project);
+    const reports = this.cache.reports(project);
+    const topic = this.topicFor(project, reports);
     const available = new Set<string>();
     const revision = workingVersion(this.db, project)?.revision;
     const assets = this.db.db.prepare('SELECT payload FROM media_items WHERE project=? ORDER BY rowid DESC')
@@ -138,14 +149,18 @@ export class MediaService {
     const approved = this.approved(project);
     const eligible = assets.filter(({ id }) => available.has(id));
     const byId = new Map(eligible.map((asset) => [asset.id, asset]));
-    const scenes = (this.savedPlan(project, approved?.voice) ?? []).map(({ index, start, end, narration, clips, mode }, position, plan) => {
+    const plan = this.savedPlan(project, approved?.voice) ?? [];
+    const used = manualAssets(plan);
+    const reviewUsed = new Set(used);
+    const scenes = plan.map(({ index, start, end, narration, clips, mode }, position, plan) => {
       const branding = position === plan.length - 1 && isFollowMe(narration);
       const timing = { index, start, end, narration, ...(branding ? { branding: true } : {}) };
       const current = branding ? [] : (clips ?? []).filter(({ assetId }) => {
         const asset = byId.get(assetId);
-        return asset && (mode === 'manual' || asset.flow || sceneMatchScore(narration, [asset.title, asset.description].filter(Boolean).join(' ')));
+        return asset && (mode === 'manual' || clipRelevance(timing, asset, topic(narration)));
       });
-      const proposal = suggestClips(timing, eligible, undefined, title);
+      const proposal = mode === 'manual' ? [] : suggestClips(timing, eligible, used, topic(narration));
+      if (mode !== 'manual') for (const clip of proposal) used.add(clip.assetId);
       const suggestions = JSON.stringify(current) === JSON.stringify(proposal) ? [] : proposal;
       return { ...timing, clips: current, suggestions, mode: mode ?? 'automatic' as const,
         covered: branding ? end - start : current.reduce((sum, clip) => sum + clip.duration, 0) };
@@ -156,7 +171,8 @@ export class MediaService {
     const scenesPending = scenes.filter(({ mode, branding }) => mode !== 'manual' && !branding).map((scene) => {
       const key = sceneKey(scene);
       const clips = suggestClips(scene, [...eligible, ...pending.filter(({ batchTargets }) =>
-        batchTargets?.includes(key)).map((asset) => ({ ...asset, status: 'approved' as const }))], undefined, title);
+        batchTargets?.includes(key)).map((asset) => ({ ...asset, status: 'approved' as const }))], reviewUsed, topic(scene.narration));
+      for (const clip of clips) reviewUsed.add(clip.assetId);
       for (const { assetId } of clips.filter(({ assetId }) => pendingIds.has(assetId))) {
         review.set(assetId, [...(review.get(assetId) ?? []), scene.index]);
       }
@@ -165,7 +181,7 @@ export class MediaService {
     return { assets, scenes, assignable: [...available], voiceDuration: approved?.duration ?? null, ready: !!approved,
       voice: approved?.voice ?? null, scenesPending, reviewClips: [...review].map(([id, indices]) => ({ id, scenes: indices })),
       officialSources: approved ? officialFootageSources(scenes.length ? scenes : planScenes(approved.script, approved.duration),
-        this.cache.reports(project)) : [] };
+        reports) : [] };
   }
 
   plan(project: string): MediaState {
@@ -175,10 +191,11 @@ export class MediaService {
     const { assets, assignable, scenes } = this.state(project);
     const current = new Map(scenes.map((scene) => [sceneKey(scene), scene]));
     const eligible = assets.filter(({ id }) => assignable.includes(id));
-    const used = new Set<string>();
+    const used = manualAssets(scenes);
+    const topic = this.topicFor(project);
     this.savePlan(project, approved.voice, planScenes(approved.script, approved.duration).map((timing) => {
       const prior = current.get(sceneKey(timing));
-      const clips = prior?.mode === 'manual' ? prior.clips : suggestClips(timing, eligible, used, this.db.open(project).title);
+      const clips = prior?.mode === 'manual' ? prior.clips : suggestClips(timing, eligible, used, topic(timing.narration));
       for (const clip of clips) used.add(clip.assetId);
       return { ...timing, clips, mode: prior?.mode ?? 'automatic' };
     }));
@@ -204,7 +221,8 @@ export class MediaService {
       target.mode = 'manual';
     } else {
       const { assets, assignable } = this.state(project);
-      target.clips = suggestClips(target, assets.filter(({ id }) => assignable.includes(id)), undefined, this.db.open(project).title);
+      const used = new Set(plan.flatMap((other) => other === target ? [] : (other.clips ?? []).map(({ assetId }) => assetId)));
+      target.clips = suggestClips(target, assets.filter(({ id }) => assignable.includes(id)), used, this.topicFor(project)(target.narration));
       target.mode = 'automatic';
     }
     this.savePlan(project, voice, plan);
@@ -231,7 +249,7 @@ export class MediaService {
     });
     if (new Set(grants.map(({ sourceId }) => sourceId)).size !== grants.length) throw new Error('Select each source once.');
     if (!this.savedPlan(project, voice)) this.savePlan(project, voice, planScenes(approved.script, approved.duration));
-    const { title } = this.db.open(project);
+    const topic = this.topicFor(project);
     const providers: FootageProvider[] = [commons, ...(['Pixabay', 'Pexels'] as const).filter((provider) => this.providerEnabled(provider))];
     const unavailable = new Map<FootageProvider, string>();
     const downloaded = new Map<string, MediaAsset | null>();
@@ -245,7 +263,7 @@ export class MediaService {
     try {
       for (const scene of this.state(project).scenes) {
         this.checkBatchVoice(project, voice);
-        const queries = scene.branding ? [] : sceneFootageQueries(scene.narration, title);
+        const queries = scene.branding ? [] : sceneFootageQueries(scene.narration, topic(scene.narration));
         const notes: string[] = [];
         report.push({ index: scene.index, keywords: queries.map(({ text }) => text), notes });
         if (scene.branding) { notes.push('The animated Y4 outro needs no external footage.'); continue; }
@@ -371,8 +389,14 @@ export class MediaService {
     if (!plan) throw new Error('Plan scenes for this narration first.');
     const { assets, assignable } = this.state(project);
     const eligible = assets.filter(({ id }) => assignable.includes(id));
-    this.savePlan(project, voice, plan.map((scene) => scene.mode === 'manual' ? scene :
-      { ...scene, clips: suggestClips(scene, eligible, undefined, this.db.open(project).title), mode: 'automatic' }));
+    const used = manualAssets(plan);
+    const topic = this.topicFor(project);
+    this.savePlan(project, voice, plan.map((scene) => {
+      if (scene.mode === 'manual') return scene;
+      const clips = suggestClips(scene, eligible, used, topic(scene.narration));
+      for (const clip of clips) used.add(clip.assetId);
+      return { ...scene, clips, mode: 'automatic' };
+    }));
     return this.state(project);
   }
 
@@ -410,8 +434,9 @@ export class MediaService {
     if (scene !== undefined && !selected) throw new Error('Plan scenes before requesting footage for this scene.');
     if (selected?.branding) throw new Error('The branded Follow Me outro needs no external footage.');
     const narration = selected?.narration ?? '';
-    return { rejectedSources, narration, queries: selected && !keywords.trim() ? sceneFootageQueries(narration, topic) : footageQueries(topic, narration, keywords, category), duration: selected ? selected.end - selected.start : 0,
-      cacheKey: keywords ? key(narration + '\0' + keywords) : key(narration), sceneTarget: selected ? sceneKey(selected) : undefined };
+    const subject = selected ? this.topicFor(project)(narration) : topic;
+    return { rejectedSources, narration, queries: selected && !keywords.trim() ? sceneFootageQueries(narration, subject) : footageQueries(topic, narration, keywords, category), duration: selected ? selected.end - selected.start : 0,
+      cacheKey: keywords ? key(narration + '\0' + keywords) : key(narration + '\0auto\0' + subject), sceneTarget: selected ? sceneKey(selected) : undefined };
   }
   assertProviderIdle(provider: string) {
     if (this.activeProviders.has(provider)) throw new Error(`${provider} already has a request in progress.`);

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import { sections, wordCount } from '../../research-contracts.ts';
 import { isFollowMe, maxSceneClips, type MediaAsset, type SceneClip, type SceneTiming } from '../../media-contracts.ts';
-import { conflictingFootage, footageExclusion, englishVisuals, namedProducts, sceneProducts, sceneFootageQueries, searchRelevance, cleanTitle, searchWords } from './search-terms.ts';
+import { footageFeatures, interfaceSubject, conflictingFootage, footageExclusion, englishVisuals, namedProducts, sceneProducts, sceneFootageQueries, searchRelevance, cleanTitle, searchWords } from './search-terms.ts';
 
 export function planScenes(script: ScriptVersion, duration: number): SceneTiming[] {
   const texts = sections.flatMap((key) => {
@@ -48,47 +48,68 @@ export function sceneMatchScore(narration: string, evidenceText: string): number
   const product = products.some((name) =>
     searchRelevance(cleanTitle(evidenceText), { text: name, kind: 'exact', product: name }, narration)?.product);
   if (products.length && suppliedProducts.length && !product) return 0;
+  const features = footageFeatures(narration);
+  const supplied = footageFeatures(evidenceText);
+  const hits = features.filter((feature) => supplied.includes(feature)).length;
+  if (features.length && interfaceSubject(narration) && (!product || !hits)) return 0;
   const suppliedVisuals = englishVisuals(evidenceText);
   const visualMatches = englishVisuals(narration).filter((phrase) =>
     (phrase !== 'business' || !products.length) && (phrase !== 'artificial intelligence' || !products.length || explicitAI) &&
     (suppliedVisuals.includes(phrase) || searchRelevance(cleanTitle(evidenceText), { text: phrase, kind: 'broader' }, narration)));
   const overlap = terms(evidenceText).filter((word) => words.has(word)).length;
-  if (!product && !visualMatches.length && overlap < 2) return 0;
-  return (product ? 20 : 0) + visualMatches.reduce((sum, phrase) =>
+  if (!hits && !product && !visualMatches.length && overlap < 2) return 0;
+  return hits * 12 + (product ? 20 : 0) + visualMatches.reduce((sum, phrase) =>
     sum + (phrase === 'artificial intelligence' ? 2 : 5), 0) + overlap;
+}
+
+export function clipRelevance(scene: SceneTiming, asset: MediaAsset, topic = ''): number {
+  if (scene.branding || !eligibleClip(asset)) return 0;
+  const required = sceneFootageQueries(scene.narration, topic).find(({ kind }) => kind === 'exact')?.product;
+  const evidence = [asset.title, asset.description].filter(Boolean).join(' ');
+  if (asset.flow) return !footageExclusion(evidence, undefined, scene.narration) &&
+    asset.flow.sceneKey === sceneKey(scene) ? 1 : 0;
+  const isRecording = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' || asset.kind === 'recording';
+  if (footageExclusion(evidence, isRecording ? undefined : required, scene.narration)) return 0;
+  return sceneMatchScore(required ? scene.narration + ' ' + required : scene.narration,
+    evidence + (required && isRecording ? ' interface screen recording' : ''));
 }
 
 export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: ReadonlySet<string> = new Set(), topic = ''): SceneClip[] {
   if (scene.branding) return [];
-  const required = sceneFootageQueries(scene.narration, topic).find(({ kind }) => kind === 'exact')?.product;
   const candidates = assets.flatMap((asset) => {
-    if (!eligibleClip(asset)) return [];
-    const evidence = [asset.title, asset.description].filter(Boolean).join(' ');
-    if (asset.flow) return !footageExclusion(evidence, undefined, scene.narration) &&
-      asset.flow.sceneKey === sceneKey(scene) ? [{ asset, score: -1 }] : [];
-    const isRecording = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' || asset.kind === 'recording';
-    if (footageExclusion(evidence, isRecording ? undefined : required, scene.narration)) return [];
-    const relevance = sceneMatchScore(required ? scene.narration + ' ' + required : scene.narration,
-      evidence + (required && isRecording ? ' interface screen recording' : ''));
+    if (!eligibleClip(asset) || used.has(asset.id)) return [];
+    const relevance = clipRelevance(scene, asset, topic);
     if (!relevance) return [];
+    if (asset.flow) return [{ asset, score: -1 }];
     const priority = asset.footageKind === 'official-recording' || asset.footageKind === 'authorized-promo' ? 60 :
       asset.footageKind === 'product-demo' ? 40 : asset.footageKind === 'product-related' ? 15 : 0;
-    const score = relevance + priority - (used.has(asset.id) ? 18 : 0) + (asset.sceneTargets?.includes(sceneKey(scene)) ? 3 : 0);
+    const score = relevance + priority + (asset.sceneTargets?.includes(sceneKey(scene)) ? 3 : 0);
     return [{ asset, score }];
   }).sort((a, b) => b.score - a.score || b.asset.duration - a.asset.duration || a.asset.id.localeCompare(b.asset.id));
   let remaining = scene.end - scene.start;
-  const selected = [];
-  const seen = new Set<string>();
+  const selected: MediaAsset[] = [];
+  const seen = new Set(assets.filter(({ id }) => used.has(id)).flatMap(clipKeys));
   for (const { asset } of candidates) {
-    if (remaining <= 0.000001 || selected.length >= maxSceneClips) break;
-    const label = cleanTitle(asset.title);
-    if (seen.has(label) || (asset.source && seen.has(asset.source))) continue;
-    seen.add(label);
-    if (asset.source) seen.add(asset.source);
+    if (remaining <= 0.000001) break;
+    const keys = clipKeys(asset);
+    if (keys.some((key) => seen.has(key))) continue;
+    // At the cut limit, replace the lowest-ranked shortest clip only for a coverage gain.
+    if (selected.length === maxSceneClips) {
+      const shortest = selected.reduce((a, b) => a.duration < b.duration ? a : b);
+      if (shortest.duration >= asset.duration) continue;
+      selected.splice(selected.indexOf(shortest), 1);
+      remaining += shortest.duration;
+      for (const key of clipKeys(shortest)) seen.delete(key);
+    }
+    for (const key of keys) seen.add(key);
     selected.push(asset);
     remaining -= asset.duration;
   }
   return fitClips(scene, selected);
+}
+
+function clipKeys(asset: MediaAsset) {
+  return [cleanTitle(asset.title), asset.source, asset.downloadSource].filter((key): key is string => !!key);
 }
 
 function framing(asset: MediaAsset, target: number) {

@@ -23,9 +23,9 @@ import { capturePage } from '../src/main/media/record.ts';
 import { findStock, readStock } from '../src/main/media/stock.ts';
 import { MediaProviderCredentials } from '../src/main/media/provider-credentials.ts';
 import { mediaMaxHeaderSize, publicResponse } from '../src/main/media/network.ts';
-import { footageQueries, sceneFootageQueries } from '../src/main/media/search-terms.ts';
+import { footageQueries, footageTopic, sceneFootageQueries } from '../src/main/media/search-terms.ts';
 import { rankFootage } from '../src/main/media/search-results.ts';
-import { suggestClips, sceneKey } from '../src/main/media/plan.ts';
+import { clipRelevance, suggestClips, sceneKey } from '../src/main/media/plan.ts';
 
 test('scene assignments use approved narration, persist across reopen, and preserve manual edits', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'y4-media-test-'));
@@ -109,6 +109,10 @@ test('scene assignments use approved narration, persist across reopen, and prese
   assert.equal(media.assign({ ...edit, assets: [] }).scenes[0].covered, 0);
   assert.equal(media.plan(project.id).scenes[0].covered, 0, 'Replanning honors a manual removal');
   assert.equal(media.assign({ ...edit, assets: null }).scenes[0].mode, 'automatic');
+  media.assign({ ...edit, scene: 1, assets: [a.id] });
+  const reserved = media.plan(project.id).scenes;
+  assert.deepEqual(reserved[0].clips, [], 'A later manual assignment reserves the only matching demo');
+  assert.deepEqual(reserved[1].clips.map(({ assetId }) => assetId), [a.id]);
   scripts.save(project.id, approved.revision, script);
   assert.deepEqual(media.state(project.id).scenes, []);
   assert.throws(() => media.assign({ ...edit, assets: [a.id] }), /plan changed/);
@@ -813,4 +817,48 @@ test('Gemini feature footage distinguishes document upload, image understanding,
   assert.ok(queries.some(({ text }) => /debug code errors/.test(text)));
   assert.ok(queries.some(({ text }) => /verify inaccurate responses/.test(text)));
   assert.ok(queries.every(({ text }) => !/data center|image generation/.test(text)));
+});
+
+test('only unambiguous verified research cited by the approved section supplies a missing feature subject', () => {
+  const body = 'U dir dukumentiyada.';
+  const url = 'https://fixture.org/files';
+  const script = { state: 'approved' as const, origin: 'manual' as const, revision: 1, created: 1, onScreen: '',
+    narration: { hook: '', body, close: '' }, citations: { hook: [], body: [url], close: [] } };
+  const claim = { text: 'Gemini supports PDF files', status: 'user-verified' as const, sourceUrl: url };
+  const report = { id: 'r', query: '', created: 1, notes: [], claims: [claim],
+    sources: [{ url, kind: 'official' as const, title: '', excerpt: '', publisher: '', published: null }] };
+  const topic = footageTopic(body, 'Y4', script, [report]);
+  assert.match(sceneFootageQueries(body, topic)[0].text, /gemini upload files documents demo/i);
+  assert.equal(footageTopic(body, 'Y4', { ...script, state: 'draft' }, [report]), 'Y4');
+  for (const claims of [[{ ...claim, status: 'unverified' as const }], [{ ...claim, sourceUrl: url + '/other' }],
+    [{ ...claim, text: 'Gemini can debug code' }], [claim, { ...claim, text: 'Claude supports PDF files' }]]) {
+    assert.equal(footageTopic(body, 'Y4', script, [{ ...report, claims }]), 'Y4');
+  }
+});
+
+test('fallback demo searches and local placement require the narrated feature and unique approved sources', () => {
+  const scene = { index: 0, start: 0, end: 8, narration: 'Faham khaladaadka koodhka.' };
+  const titles = ['Gemini demo', 'Gemini programming tutorial', 'Gemini image upload demo',
+    'Gemini debug code demo', 'Gemini fix bugs walkthrough', 'Gemini debug tutorial'];
+  const items = titles.map((title, i) => ({ title, id: String(i), page: 'https://fixture.org/' + i,
+    download: 'https://fixture.org/' + (i === 5 ? 3 : i) + '.mp4', license: 'Owned', attribution: '' }));
+  const query = sceneFootageQueries(scene.narration, 'Gemini').at(-1)!;
+  const result = rankFootage({ items, received: items.length, rejected: {} }, query, 8, scene.narration);
+  assert.deepEqual(result.items.map(({ id }) => id).sort(), ['3', '4']);
+  const assets = items.map(({ id, title, page, download }) => ({ title, id, project: 'fixture', source: page,
+    downloadSource: download, kind: 'local' as const, status: 'approved' as const, duration: 5,
+    rights: 'user-authorized' as const, license: 'Owned', width: 1280, height: 720, codec: 'h264' }));
+  assert.ok(clipRelevance(scene, assets[3], 'Gemini') > 0);
+  assert.equal(clipRelevance(scene, assets[2], 'Gemini'), 0);
+  assert.equal(clipRelevance(scene, assets[3], 'Claude'), 0);
+  const clips = suggestClips(scene, assets, new Set(), 'Gemini');
+  assert.deepEqual(clips.map(({ duration }) => duration), [4, 4]);
+  assert.deepEqual(suggestClips(scene, [...assets].reverse(), new Set(), 'Gemini'), clips);
+  assert.deepEqual(suggestClips(scene, assets, new Set(['3']), 'Gemini').map(({ assetId }) => assetId), ['4']);
+  assert.deepEqual(suggestClips(scene, [{ ...assets[4], rights: 'unverified' }], new Set(), 'Gemini'), []);
+  const short = Array.from({ length: 12 }, (_, i) => ({ ...assets[3], id: 's' + i, duration: 1,
+    source: null, downloadSource: undefined, title: titles[3] + ' ' + i, footageKind: 'product-demo' as const }));
+  const full = suggestClips({ ...scene, end: 16 }, [...short, assets[4]], new Set(), 'Gemini');
+  assert.equal(full.length, 12);
+  assert.equal(full.reduce((sum, clip) => sum + clip.duration, 0), 16);
 });

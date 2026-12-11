@@ -1,3 +1,4 @@
+import { sections, type ScriptVersion, type ResearchReport } from '../../research-contracts.ts';
 import { productIntents } from '../../product-intents.ts';
 import { topicTerms } from '../../research-relevance.ts';
 
@@ -89,12 +90,12 @@ export function sceneFootageQueries(narration: string, topic: string): FootageQu
     'artificial intelligence': 'AI',
   };
   const interfaceProduct = interfaceSubject('', narration) ??
-    (visuals.some((visual) => visual !== 'microphone recording') || /\b(?:gemini|su'aal|jawaab|qorista|falanqayn|barnaamijka)\b/i.test(narration)
+    (footageFeatures(narration).length || visuals.some((visual) => visual !== 'microphone recording') || /\b(?:gemini|su'aal|jawaab|qorista|falanqayn|barnaamijka)\b/i.test(narration)
       ? interfaceSubject(topic) : undefined);
   const product = interfaceProduct ?? products[0];
   const focused = visuals[0];
   if (interfaceProduct) return [
-    ...productIntents(narration).slice(0, 4).map((feature): FootageQuery =>
+    ...footageFeatures(narration).slice(0, 4).map((feature): FootageQuery =>
       ({ text: interfaceProduct + ' ' + feature + ' demo', feature, kind: 'exact', product })),
     { text: interfaceProduct + ' demo', kind: 'exact', product },
     { text: interfaceProduct, kind: 'exact', product },
@@ -157,7 +158,7 @@ export function searchRelevance(evidence: string, query: FootageQuery, scene = '
   const digital = visualAliases.some(([, pattern]) => pattern.test(expected)) || !!query.product ||
     englishVisuals(expected).some((visual) => visual !== 'flowers');
   if (digital && conflictingFootage(expected, evidence)) return null;
-  if (query.feature && !productIntents(evidence).includes(query.feature)) return null;
+  if (query.feature && !footageFeatures(evidence).includes(query.feature)) return null;
 
   const terms = new Set(searchWords(evidence));
   const keywords = searchWords(query.text);
@@ -188,4 +189,35 @@ export function searchAlternatives(query: string): string[] {
     if (subject) alternatives.push((subject + ' screen recording').slice(0, 100), (subject + ' walkthrough').slice(0, 100));
   }
   return alternatives.filter((value) => cleanTitle(value) !== cleanTitle(query));
+}
+
+// Only use a product name from a cited, reviewed claim about the narrated feature.
+// Never send claim text or source URLs as provider keywords.
+export function footageTopic(narration: string, title: string, script: ScriptVersion | undefined, reports: ResearchReport[]) {
+  const features = footageFeatures(narration);
+  if (!features.length || interfaceSubject(title, narration) || script?.state !== 'approved') return title;
+  const matching = sections.filter((section) => script.narration[section].includes(narration));
+  if (matching.length !== 1) return title;
+  const cited = new Set(script.citations[matching[0]]);
+  const products = new Set<string>();
+  for (const { sources, claims } of reports) {
+    for (const claim of claims) {
+      if (claim.status !== 'user-verified' || !cited.has(claim.sourceUrl) ||
+          !sources.some(({ url }) => url === claim.sourceUrl) ||
+          !footageFeatures(claim.text).some((feature) => features.includes(feature))) continue;
+      for (const name of namedProducts(claim.text)) {
+        if (interfaceSubject(name)) products.add(name.toLowerCase());
+      }
+    }
+  }
+  return products.size === 1 ? [...products][0] : title;
+}
+
+export function footageFeatures(text: string) {
+  const intents = productIntents(text
+    .replace(/\bupload\w*\s+(?:an?\s+)?(?:images?|photos?)\b/gi, 'images')
+    .replace(/\b(?:pdfs?|files?)\b/gi, 'documents')
+    .replace(/\bfix(?:ing)? (?:code |programming )?(?:bugs?|errors?)\b/gi, 'debug'));
+  // A programming tutorial alone does not demonstrate debugging.
+  return intents.filter((intent) => !(intent === 'explain programming code' && intents.includes('debug code errors')));
 }
