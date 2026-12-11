@@ -5,6 +5,7 @@ import type { PreviewTiming } from '../design/timing.ts';
 import type { SceneClip } from '../media-contracts.ts';
 
 export interface TimelineClip {
+  edit?: 'detail' | 'motion';
   id: string; asset: string; from: number; frames: number; trim: number; framing: SceneClip['framing'];
 }
 export interface TimelineScene {

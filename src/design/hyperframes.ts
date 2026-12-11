@@ -1,10 +1,11 @@
+import { cameraAt, entryAt } from './camera.ts';
 import { markupTitle } from '../typography/html.ts';
 import { reserveTitle, titleLayout } from '../typography/layout.ts';
 import { hyperframesRecipe, type HyperFramesEditorialId } from './editorial-recipes.ts';
 import { editorialDefaults, editorialEntrance, editorialGraphicLayers, editorialLayout } from './editorial-visual.ts';
 import type { CSSProperties } from 'react';
 import { fonts, sizedArea } from './style.ts';
-import { dimensions, fps, type DesignSettings, type DesignManifest, type Format } from './contracts.ts';
+import { dimensions, fps, type DesignClip, type DesignSettings, type DesignManifest, type Format } from './contracts.ts';
 
 export const hyperframesTemplate = {
   id: 'hf-interface-walkthrough',
@@ -70,8 +71,9 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
   const sections: string[] = [];
   const fontStyles = new Map<string, string>();
   const scenesByIndex = new Map(manifest.scenes.map((scene) => [scene.index, scene]));
+  const cameras: string[] = [];
   let serial = 0;
-  function shot(start: number, stop: number, label: string, video?: string, trim = 0, contain = false, animate = true, chapter = 0, clipAspect = 16 / 9) {
+  function shot(start: number, stop: number, label: string, video?: string, trim = 0, contain = false, animate = true, chapter = 0, clipAspect = 16 / 9, clip?: DesignClip) {
     start = Math.max(start, from);
     stop = Math.min(end, stop);
     if (stop <= start) return;
@@ -110,15 +112,36 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       const stage = editorial?.screen;
       const ratio = stage ? (width * stage.w) / Math.max(1, height * stage.h - 100 * editorial.bar / scale) : undefined;
       if (ratio && Math.min(clipAspect / ratio, ratio / clipAspect) < .7) contain = true;
+      let movement = '';
+      if (clip?.edit && scene) {
+        const aspect = ratio ?? (width * area.w - 800) /
+          Math.max(1, height * area.h - 100 * ((phone ? phoneToolbar : history ? 14 : 54) + 8));
+        const strength = animate ? motion : 0;
+        const at = (frame: number) => cameraAt(clip, format, aspect, customization, strength, frame);
+        const entry = (frame: number) => entryAt(clip, scene.from, settings, frame);
+        contain = !at(0).cover;
+        if (strength && clip.frames > 1 && (!contain || entry(0).length)) {
+          const last = clip.frames - 1;
+          const points = [...new Set([0, entry(0).length, last])].map((frame) => {
+            const camera = at(frame);
+            const cut = entry(frame);
+            const edge = 50 * (1 - 1 / camera.scale);
+            return `${100 * frame / last}%{scale:${camera.scale};object-position:${camera.position};
+              opacity:${cut.opacity};translate:${cut.shift * scale}px 0;clip-path:inset(${edge}% ${edge + cut.inset}% ${edge}% ${edge}%)}`;
+          });
+          cameras.push(`@keyframes camera-${id}{${points.join('')}}`);
+          movement = `;animation:camera-${id} ${last / fps}s linear ${(clip.from - start) / fps}s both`;
+        }
+      }
       const zoom = contain ? 1 : 1 + customization.cameraZoom / 100;
       const inset = 50 * (1 - 1 / zoom);
       const position = stage ? `left:calc(${stage.x}% + ${3 * scale}px);top:calc(${stage.y}% + ${editorial.bar + 3 * scale}px);
         width:calc(${stage.w}% - ${6 * scale}px);height:calc(${stage.h}% - ${editorial.bar + 6 * scale}px);
         border-radius:${(customization.radius ?? 8) * scale}px;` : '';
-      sections.push(`<video ${timing(`video-${id}`, start, stop, 1)} class="clip footage${animate && motion ? ` animated ${transition}` : ''}"
+      sections.push(`<video ${timing(`video-${id}`, start, stop, 1)} class="clip footage${!clip?.edit && animate && motion ? ` animated ${transition}` : ''}"
         src="${escape(video)}" muted playsinline data-volume="0" data-media-start="${trim / fps}"
         style="${position}object-fit:${contain ? 'contain' : 'cover'};object-position:${customization.focusX}% ${customization.focusY}%;
-        scale:${zoom};--zoom-inset:${inset}%"></video>`);
+        scale:${zoom};--zoom-inset:${inset}%${movement}"></video>`);
     }
   }
   let cursor = from;
@@ -138,15 +161,15 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
         const stop = Math.min(sceneEnd, clip.from + clip.frames);
         if (stop <= start) continue;
         const name = phone ? 'Barnaamijka mobilka' : history ? 'Taariikhda teknolojiyadda' : `Step ${scene.index + 1}`;
-        if (cursor < start) shot(cursor, start, name);
+        if (cursor < start) shot(cursor, start, name, undefined, 0, false, scene.motion !== false, scene.index);
         const source = asset(clip.id);
         shot(start, stop, source ? `${name} · ${clip.provenance}` : name,
           source, clip.trim + start - clip.from,
           clip.framing[format] === 'contain' || (phone && Math.min(clip.width / clip.height / phoneRatio, phoneRatio / (clip.width / clip.height)) < .75),
-          scene.motion !== false, scene.index, clip.width / clip.height);
+          scene.motion !== false, scene.index, clip.width / clip.height, clip);
         cursor = stop;
       }
-      if (cursor < sceneEnd) shot(cursor, sceneEnd, `Step ${scene.index + 1}`);
+      if (cursor < sceneEnd) shot(cursor, sceneEnd, `Step ${scene.index + 1}`, undefined, 0, false, scene.motion !== false, scene.index);
     }
     cursor = sceneEnd;
   }
@@ -207,6 +230,7 @@ export function walkthroughHtml({ manifest, settings, format, from, frames, outr
       .overlay strong{font-size:${62 * scale}px}.overlay img{height:${86 * scale}px}
       .footage.animated{animation-duration:.25s;animation-timing-function:ease-out;animation-fill-mode:both}
       .footage.slide{animation-name:slide}.footage.fade{animation-name:fade}.footage.wipe{animation-name:wipe}
+      ${cameras.join('\n')}
       @keyframes slide{from{transform:translateX(${25 * scale * motion}px)}to{transform:none}}
       @keyframes fade{from{opacity:${1 - .6 * motion}}to{opacity:1}}
       @keyframes wipe{from{clip-path:inset(var(--zoom-inset) calc(var(--zoom-inset) + ${40 * motion}%) var(--zoom-inset) var(--zoom-inset))}

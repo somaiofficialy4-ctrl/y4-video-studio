@@ -33,6 +33,8 @@ export interface MediaCandidate {
   provider?: FootageProvider; footageKind?: FootageKind; description?: string; width?: number; height?: number; duration?: number;
 }
 export interface SceneClip {
+  edit?: 'detail' | 'motion';
+  cutFrames?: number;
   assetId: string; sourceIn: number; duration: number;
   framing: Record<Orientation, 'cover' | 'contain'>;
 }

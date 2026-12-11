@@ -37,6 +37,7 @@ export const defaultDesign: DesignSettings = {
   accent: '#38BDF8', gradient: '#E0F2FE', logoPosition: 'left',
 };
 export interface DesignClip {
+  edit?: 'detail' | 'motion';
   id: string;
   from: number;
   frames: number;

@@ -1,3 +1,5 @@
+import { fps } from '../../design/contracts.ts';
+import { actionOrder, automaticCuts, usableFrames } from './editing.ts';
 import { createHash } from 'node:crypto';
 import type { ScriptVersion } from '../../research-contracts.ts';
 import { sections, wordCount } from '../../research-contracts.ts';
@@ -86,11 +88,15 @@ export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: Rea
     const score = relevance + priority + (asset.sceneTargets?.includes(sceneKey(scene)) ? 3 : 0);
     return [{ asset, score }];
   }).sort((a, b) => b.score - a.score || b.asset.duration - a.asset.duration || a.asset.id.localeCompare(b.asset.id));
-  let remaining = scene.end - scene.start;
+  const weights = actionOrder(scene, candidates.map(({ asset }) => asset));
+  const order = [...weights.keys()];
+  const position = (asset: MediaAsset) => weights.has(asset.id) ? order.indexOf(asset.id) : order.length;
+  if (order.length) candidates.sort((a, b) => position(a.asset) - position(b.asset));
+  let remaining = Math.round(scene.end * fps) - Math.round(scene.start * fps);
   const selected: MediaAsset[] = [];
   const seen = new Set(assets.filter(({ id }) => used.has(id)).flatMap(clipKeys));
   for (const { asset } of candidates) {
-    if (remaining <= 0.000001) break;
+    if (remaining <= 0 && !weights.has(asset.id)) break;
     const keys = clipKeys(asset);
     if (keys.some((key) => seen.has(key))) continue;
     // At the cut limit, replace the lowest-ranked shortest clip only for a coverage gain.
@@ -98,14 +104,14 @@ export function suggestClips(scene: SceneTiming, assets: MediaAsset[], used: Rea
       const shortest = selected.reduce((a, b) => a.duration < b.duration ? a : b);
       if (shortest.duration >= asset.duration) continue;
       selected.splice(selected.indexOf(shortest), 1);
-      remaining += shortest.duration;
+      remaining += usableFrames(shortest);
       for (const key of clipKeys(shortest)) seen.delete(key);
     }
     for (const key of keys) seen.add(key);
     selected.push(asset);
-    remaining -= asset.duration;
+    remaining -= usableFrames(asset);
   }
-  return fitClips(scene, selected);
+  return automaticCuts(scene, selected, weights);
 }
 
 function clipKeys(asset: MediaAsset) {

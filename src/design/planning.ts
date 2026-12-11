@@ -43,18 +43,23 @@ function sequenceScene(scene: MediaScene, assets: Map<string, MediaAsset>, issue
   const end = frame(scene.end);
   if (scene.branding) return { index: scene.index, from, frames: Math.max(0, end - from), clips: [], branding: true };
   const clips: DesignClip[] = [];
+  let nextFrame = from;
   for (const clip of scene.clips) {
     const asset = assets.get(clip.assetId);
-    const start = frame(cursor);
+    const start = nextFrame;
     cursor += clip.duration;
-    const frames = Math.min(end, frame(cursor)) - start;
+    // Rounding a fractional scene start again after adding a whole-frame cut
+    // can move a half-frame tie by one frame. Keep planned cuts in frame space.
+    nextFrame = Math.min(end, clip.cutFrames === undefined ? frame(cursor) : start + clip.cutFrames);
+    const frames = nextFrame - start;
     if (frames <= 0) continue;
-    if (!asset || clip.sourceIn < 0 || clip.sourceIn + clip.duration > asset.duration + 0.001) {
+    if (!asset || clip.sourceIn < 0 || clip.sourceIn + clip.duration > asset.duration + 0.001 ||
+        (clip.edit && frame(clip.sourceIn) + frames > Math.floor(asset.duration * fps + .001))) {
       issues.push(`Scene ${scene.index + 1} has unavailable approved moving footage.`);
       continue;
     }
     clips.push({ id: asset.id, from: start, frames, trim: frame(clip.sourceIn),
-      width: asset.width, height: asset.height, framing: clip.framing, provenance: provenance(asset) });
+      width: asset.width, height: asset.height, framing: clip.framing, ...(clip.edit ? { edit: clip.edit } : {}), provenance: provenance(asset) });
   }
   const missing = end - from - clips.reduce((sum, clip) => sum + clip.frames, 0);
   if (missing > 0) issues.push(`Scene ${scene.index + 1} needs ${durationLabel(missing)} s more approved moving footage.`);

@@ -77,7 +77,7 @@ test('scene assignments use approved narration, persist across reopen, and prese
   assert.equal(suggested.scenes[2].suggestions.length, 0);
   const planned = media.plan(project.id);
   const first = planned.scenes[0];
-  assert.deepEqual(first.clips, [{ assetId: a.id, sourceIn: 0, duration: first.end - first.start,
+  assert.deepEqual(first.clips, [{ assetId: a.id, edit: 'detail', cutFrames: Math.round(first.end * 30), sourceIn: 0, duration: first.end - first.start,
     framing: { landscape: 'cover', portrait: 'contain' } }]);
   assert.equal(first.covered, first.end - first.start);
   assert.equal((await media.importVideo(project.id, path, 'Gemini demo', null, '')).id, a.id);

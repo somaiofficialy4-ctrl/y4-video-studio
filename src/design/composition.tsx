@@ -1,3 +1,4 @@
+import { cameraAt, entryAt } from './camera.ts';
 import { StyledTitle } from '../typography/title.tsx';
 import { reserveTitle, titleLayout } from '../typography/layout.ts';
 import { catalog } from './catalog.ts';
@@ -121,15 +122,18 @@ function Motif({ template, format, color, gradient, progress, alternate, index, 
 function ClipImage({ clip, format, frameAspect, strength, renderSources, zoom, customization }: {
   clip: DesignClip; format: Format; frameAspect: number; strength: number; renderSources: boolean; zoom: number; customization: DesignStyle;
 }) {
+  const frame = useCurrentFrame();
   if (!clip.url) return null;
+  const camera = clip.edit && cameraAt(clip, format, frameAspect, customization, strength, frame);
   const aspect = clip.width / clip.height;
   const cover = clip.framing[format] === 'cover' && Math.min(aspect / frameAspect, frameAspect / aspect) >= 0.78;
   const style: CSSProperties = {
     position: 'absolute', inset: 0, width: '100%', height: '100%',
-    objectFit: cover ? 'cover' : 'contain', objectPosition: cover
+    objectFit: (camera?.cover ?? cover) ? 'cover' : 'contain', objectPosition: camera ? camera.position : cover
       ? `${Math.max(0, Math.min(100, customization.focusX + (zoom - 0.5) * strength * 9))}% ${customization.focusY}%`
       : `${customization.focusX}% ${customization.focusY}%`,
-    scale: cover ? 1 + zoom * (strength * 0.045 + customization.cameraZoom / 100) : 1,
+    transformOrigin: camera?.position,
+    scale: camera ? camera.scale : cover ? 1 + zoom * (strength * 0.045 + customization.cameraZoom / 100) : 1,
   };
   // The player uses light, muted H.264 proxies. Frame extraction uses approved originals.
   return renderSources ?
@@ -156,7 +160,7 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
       ? (1 - interpolate(frame + elapsed, [3, Math.round(fps * .54)], [0, 1], clamp)) * settings.motion / 100
       : remaining;
     const sceneCount = manifest.scenes.filter(({ branding }) => !branding).length;
-    const cut = transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
+    const cut = clip?.edit ? entryAt(clip, clip.from - elapsed, settings, frame) : transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
     return <AbsoluteFill data-template={template} style={{ background: custom.background === 'white' ? 'white' :
       `linear-gradient(155deg, white 50%, ${settings.gradient})` }}>
       {settings.typography ? renderTitle(
@@ -192,7 +196,7 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
   const entrance = interpolate(frame + elapsed, [0, Math.max(1, (0.18 + strength * 0.22) * fps)], [0, 1], clamp);
   const emphasis = strength ? entrance : 1;
   const zoom = interpolate(frame, [0, Math.max(2, (clip?.frames ?? fps * 3) - 1)], [0.05, 1], clamp);
-  const cut = transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
+  const cut = clip?.edit ? entryAt(clip, clip.from - elapsed, settings, frame) : transitionAt(frame, clip?.frames ?? fps * 3, settings.motion, settings.transition);
   const accent = template === 'alert' ? warning : settings.accent;
   const portrait = format === 'portrait';
   const chrome = template === 'demo' || template === 'terminal';
@@ -211,7 +215,7 @@ function Shot({ clip, scene, slot, elapsed = 0, sceneFrames, manifest, settings,
   const size = Math.min(headerSize, Math.max(44, width * headline.w / 100 / Math.min(18, Math.max(9, manifest.title.length)) * 1.8));
   const [x, y, angle] = verticalDemo ? [49, 64, -15] : layout.arrow;
   const direction = alternate ? -1 : 1;
-  const float = template === 'showcase' ? Math.sin(zoom * Math.PI * 2) * 7 * strength : 0;
+  const float = template === 'showcase' && clip?.edit !== 'detail' ? Math.sin(zoom * Math.PI * 2) * 7 * strength : 0;
 
   return <AbsoluteFill data-template={template} style={{ background: 'white', color: ink,
     backgroundImage: customization.background === 'white' ? undefined : `radial-gradient(ellipse at ${portrait ? '50% 65%' : '78% 55%'}, ${settings.gradient}, white 66%)` }}>

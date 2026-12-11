@@ -31,7 +31,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   await window.loadFile(page);
   const typographyHeadline = process.env.Y4_VERIFY_TYPOGRAPHY === '1'
     ? 'Tiknoolajiyadda cusub iyo go’aamada amniga xogta' : '';
-  const scriptText = 'Ma ogtahay Gemini?\r\n\r\nWaxaan eegaynaa  shaqada.\r\nLa wadaag asxaabta.\r\n';
+  const scriptText = 'Ma ogtahay telefoonka?\r\n\r\nWaxaan eegaynaa  shaqada.\r\nLa wadaag asxaabta.\r\n';
   const approved: ScriptVersion = await window.webContents.executeJavaScript(`
     (async () => {
       ${smokeNavigation}
@@ -247,12 +247,14 @@ export async function smokeDesign({ window, page, directory, database, media, vo
   for (let index = 0; index < 4; index++) {
     const path = join(directory, `motion-${index}.mp4`);
     await promisify(execFile)('ffmpeg', ['-v', 'error', '-f', 'lavfi',
-      '-i', `testsrc2=size=${index % 2 ? '180x320' : '320x180'}:rate=30:duration=${index === 0 ? 1.6 : 26}`,
+      '-i', `testsrc2=size=${index % 2 ? '180x320' : '320x180'}:rate=30:duration=${index < 2 ? 13 - index : 26}`,
       '-vf', `hue=h=${index * 65}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '1', path], { timeout: 20_000 });
-    const asset = await media.importVideo(motionProject.id, path, `Motion clip ${index}`, null, 'Owned smoke fixture');
+    const asset = await media.importVideo(motionProject.id, path, index < 2 ? `Smartphone motion ${index}` : `Motion clip ${index}`, null, 'Owned smoke fixture');
     motionClips.push(media.review(motionProject.id, asset.id, true, '').id);
   }
-  media.assign({ project: motionProject.id, voice: take.id, scene: 0, assets: motionClips.slice(0, 2) });
+  const opening = media.plan(motionProject.id).scenes[0];
+  assert.equal(opening.clips.length, 2);
+  assert.ok(opening.clips.every((clip) => clip.edit === 'motion' && clip.sourceIn > 0));
   media.assign({ project: motionProject.id, voice: take.id, scene: 1, assets: [motionClips[2]] });
   media.assign({ project: motionProject.id, voice: take.id, scene: 2, assets: [motionClips[3]] });
   // Reload the renderer's project list so the project created through the fixture is selectable.
@@ -382,16 +384,19 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       await waitFor(() => timelineAudio.currentTime > 1.5, 'Timeline seek');
       change(select('portrait'), 'portrait');
       await waitFor(() => document.querySelector('.timeline-preview.portrait video')?.readyState > 0, 'Portrait proxy seek');
+      if (!imported.content.scenes[0].clips.every(clip => clip.edit === 'motion' && clip.trim > 0)) throw new Error('Automatic trims lost on import');
+      document.querySelector('[aria-label="Scene 2 clip 1"]').click();
+      await waitFor(() => document.querySelector('[aria-label="Scene 2 clip 1"][aria-pressed=true]'), 'Second scene controls');
       const frameCount = document.querySelector('input[name=frames]');
       const motion = document.querySelector('input[name=motion]');
-      if (Number(frameCount.value) !== imported.content.scenes[0].frames || !motion.checked) throw new Error('Timeline timing controls incorrect.');
+      if (Number(frameCount.value) !== imported.content.scenes[1].frames || !motion.checked) throw new Error('Timeline timing controls incorrect.');
       motion.click();
       button('Save scene').click();
       (await waitFor(() => button('Undo')?.disabled === false && button('Undo'), 'Undo saved scene')).click();
       (await waitFor(() => button('Redo')?.disabled === false && button('Redo'), 'Redo saved scene')).click();
       await waitFor(() => document.querySelector('input[name=motion]')?.checked === false && !button('Undo').disabled, 'Restored scene edit');
       const edited = await timeline.state(project);
-      if (edited.content.scenes[0].motion || edited.issues.length ||
+      if (edited.content.scenes[1].motion || edited.issues.length ||
         JSON.stringify(edited.content.scenes.map(({ from, frames, clips }) => [from, frames, clips])) !==
           JSON.stringify(imported.content.scenes.map(({ from, frames, clips }) => [from, frames, clips]))) {
         throw new Error('Motion edit changed approved timing.');
@@ -400,7 +405,7 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       (await waitFor(() => button('Approve design')?.disabled === false && button('Approve design'), 'Updated design approval')).click();
       await waitFor(() => document.body.textContent.includes('Design approved.'), 'Reapproved edited design');
       const updated = await api.state(project);
-      if (updated.approval !== 'approved' || updated.manifest.scenes[0].motion !== false) throw new Error('Design missed timeline content.');
+      if (updated.approval !== 'approved' || updated.manifest.scenes[1].motion !== false || !updated.manifest.scenes[0].motion) throw new Error('Design missed timeline content.');
       await tool('Video Preview');
       await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Video Preview', 'Video Preview page');
       const preview = await waitFor(() => document.querySelector('.design-screen.landscape [data-template=demo]'), 'Approved video preview');

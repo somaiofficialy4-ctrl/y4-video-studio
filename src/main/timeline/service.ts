@@ -179,8 +179,8 @@ export class TimelineService {
         index: scene.index, from: scene.from, frames: scene.frames, narration: media.scenes[index].narration, motion: true,
         ...overrides.get(sceneKey(media.scenes[index])),
         ...(!scene.clips.length && !scene.branding && media.scenes[index].mode !== 'manual' ? { fillFromStoryboard: true } : {}),
-        clips: scene.clips.map(({ id, from, frames, trim, framing }, slot) => ({
-          id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing,
+        clips: scene.clips.map(({ id, from, frames, trim, framing, edit }, slot) => ({
+          id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing, ...(edit ? { edit } : {}),
         })),
       })),
     };
@@ -196,8 +196,8 @@ export class TimelineService {
     const scenes = content.scenes.map((scene, index) => {
       if (!scene.fillFromStoryboard || scene.clips.length || !current[index].clips.length) return scene;
       changed = true;
-      return { ...scene, fillFromStoryboard: false, clips: current[index].clips.map(({ id, from, frames, trim, framing }, slot) =>
-        ({ id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing })) };
+      return { ...scene, fillFromStoryboard: false, clips: current[index].clips.map(({ id, from, frames, trim, framing, edit }, slot) =>
+        ({ id: `${scene.index}:${slot}`, asset: id, from, frames, trim, framing, ...(edit ? { edit } : {}) })) };
     });
     return changed ? { ...content, source: { ...content.source, storyboard: storyboardDigest(media) }, scenes } : null;
   }

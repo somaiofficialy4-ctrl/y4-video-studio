@@ -78,7 +78,7 @@ export function projectTimeline(content: TimelineContent, assets: ReadonlyMap<st
       if (frames <= 0) return [];
       cursor = clipFrom + frames;
       return [{ id: asset.id, from: clipFrom, frames, trim, width: asset.width, height: asset.height,
-        framing: clip.framing, provenance: provenance(asset) }];
+        framing: clip.framing, ...(clip.edit ? { edit: clip.edit } : {}), provenance: provenance(asset) }];
     });
     return [{ index: scene.index, from, frames: end - from, clips, motion: scene.motion, ...(scene.template ? { template: scene.template } : {}), ...(scene.typography ? { typography: scene.typography } : {}) }];
   });

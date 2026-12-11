@@ -95,7 +95,10 @@ export class MediaService {
       ...scene, start: scene.start * ratio, end: index === original.length - 1 ? Number(adjustment.duration) : scene.end * ratio,
       clips: scene.clips?.flatMap((clip) => {
         const duration = Math.min(clip.duration * ratio, (durations.get(clip.assetId) ?? 0) - clip.sourceIn);
-        return duration > 0 ? [{ ...clip, duration }] : [];
+        // The original frame count belongs to the previous narration speed.
+        const retimed = { ...clip, duration };
+        delete retimed.cutFrames;
+        return duration > 0 ? [retimed] : [];
       }),
     }));
   }
