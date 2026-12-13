@@ -2,7 +2,8 @@ import { editorialTextFindings } from './text-quality.ts';
 import { sceneMatchScore } from '../media/plan.ts';
 import type { TypographyFonts } from './typography-fonts.ts';
 import { publicationHeadline } from '../../design/headline.ts';
-import { closingTemplateIssue } from '../../design/segments.ts';
+import { editionLayouts } from '../../design/edition-layouts.ts';
+import { closingTemplateIssue, projectTemplate } from '../../design/segments.ts';
 import type { TimelineService } from '../timeline/service.ts';
 import type { TemplateId } from '../../design/catalog.ts';
 import { galleryPreferences, noteTemplateUse, setGalleryFavorite } from './gallery.ts';
@@ -112,7 +113,15 @@ export class DesignService {
     const closingIssue = closingTemplateIssue({ settings, recommendation: suggested.template, manifest }, outroStart);
     if (closingIssue) issues.push(closingIssue);
     const inputs = [settings, suggested.template, script?.revision, voiceId, manifest];
-    const fingerprint = hash(timeline ? [...inputs, timeline.epoch] : inputs);
+    // Previously approved designs must be reviewed again if their edition changed.
+    const selected = new Set([projectTemplate({ settings, recommendation: suggested.template }),
+      ...scenes.flatMap(({ template }) => template ? [template] : [])]);
+    const revised = [...selected].flatMap((id) => {
+      const layout = editionLayouts.get(id);
+      return layout ? [{ id, layout }] : [];
+    });
+    const versioned = revised.length ? [...inputs, revised] : inputs;
+    const fingerprint = hash(timeline ? [...versioned, timeline.epoch] : versioned);
     const approval = row?.approval ? row.approval === fingerprint && !issues.length ? 'approved' : 'outdated' : 'draft';
     const state: DesignState = { ...(draft ? { draftPreview: true } : {}), timelineEpoch: timeline?.epoch, settings, recommendation: suggested.template, reason: suggested.reason,
       revision: row?.revision ?? 0, approval, issues, manifest, narrationSeconds: storyboard.voiceDuration,

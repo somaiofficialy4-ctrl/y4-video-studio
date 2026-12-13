@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { defaultStyle, sizedArea } from '../src/design/style.ts';
 import { hyperframesArea, isHyperFramesTemplate, walkthroughHtml } from '../src/design/hyperframes.ts';
 import { narrationTimingIssue, previewTiming, productionCoverageIssue } from '../src/design/timing.ts';
 import { layouts, transitionAt } from '../src/design/visuals.ts';
+import { templateId } from '../src/main/design/gallery.ts';
 import { DesignService } from '../src/main/design/service.ts';
 import { mediaResponse } from '../src/main/design/files.ts';
 import { StudioDatabase } from '../src/main/database.ts';
@@ -221,6 +223,18 @@ test('Design persists, requires complete inputs, preserves clip order, and inval
       assert.deepEqual(automatic.content!.scenes.map(({ clips }) => clips), imported.content!.scenes.map(({ clips }) => clips));
       const wholeVideo = reloaded.change(project, automatic.epoch, { kind: 'design-all', mode: 'reset', format: 'portrait' });
       assert.ok(wholeVideo.content!.scenes.every(({ template }) => template === undefined));
+      // Reconstruct the stored approval used before edition revisions entered the fingerprint.
+      const priorHash = () => {
+        const state = timelineDesign.state(project);
+        return createHash('sha256').update(JSON.stringify([state.settings, state.recommendation,
+          script.revision, take.id, state.manifest, state.timelineEpoch])).digest('hex');
+      };
+      const original = timelineDesign.approve(project, timelineDesign.state(project).revision);
+      assert.equal(timelineDesign.productionInputs(project, original.revision).fingerprint, priorHash());
+      reloaded.change(project, wholeVideo.epoch, { kind: 'design', scene: first.index, template: templateId('rm-edition-gaming-news-3') });
+      db.db.prepare('UPDATE project_designs SET approval=? WHERE project=?').run(priorHash(), project);
+      assert.equal(timelineDesign.state(project).approval, 'outdated');
+      assert.equal(timelineDesign.approve(project, original.revision).approval, 'approved');
     } finally { afterRestart.close(); }
     media.review(project, list[1].id, false, '');
     assert.ok(another.state(project).issues.some(({ code }) => code === 'missing'));

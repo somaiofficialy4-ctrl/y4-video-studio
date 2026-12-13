@@ -129,3 +129,49 @@ test('catalog edition geometry and motion signatures are unique after removing n
     assert.equal(new Set(signatures).size, editions.length);
   }
 });
+
+test('Batch 03 separates repeated poster layouts even when labels, effects and small offsets are ignored', () => {
+  const groups = [
+    ['3d-motion-graphics-7', '3d-motion-graphics-18'],
+    ['ai-news-and-updates-6', 'ai-news-and-updates-15'],
+    ['ai-product-showcase-17', 'ai-product-showcase-18', 'minimalist-professional-12'],
+    ['breaking-news-4', 'breaking-news-7'],
+    ['digital-business-11', 'documentary-technology-6', 'programming-and-development-3'],
+    ['gaming-news-3', 'gaming-news-4', 'minimalist-professional-9', 'minimalist-professional-12'],
+    ['software-comparison-2', 'software-comparison-11'],
+    ['technology-explainers-10', 'technology-explainers-13'],
+    ['technology-explainers-11', 'technology-history-18'],
+    ['technology-explainers-4', 'technology-history-11'],
+    ['animated-infographics-4', 'animated-infographics-5'],
+  ];
+  for (const group of groups) for (const format of ['landscape', 'portrait'] as const) {
+    const layouts = group.map((suffix) => {
+      const edition = remotionEditions.find(({ id }) => id === 'rm-edition-' + suffix);
+      assert.ok(edition, suffix);
+      return edition.recipe[format];
+    });
+    for (const [i, left] of layouts.entries()) for (const right of layouts.slice(i + 1)) {
+      // Require two regions to move or resize by at least ten percentage points.
+      const changed = left.filter((rect, region) =>
+        rect.some((value, axis) => Math.abs(value - right[region][axis]) >= 10));
+      assert.ok(changed.length >= 2, group.join(', ') + ' ' + format);
+    }
+  }
+});
+
+test('edition layouts reduce catalog-wide repetition without counting typography or small offsets', () => {
+  const editions = [...remotionEditions, ...hyperframesEditions];
+  assert.equal(editions.length, 929);
+  for (const format of ['landscape', 'portrait'] as const) {
+    const layouts = editions.map(({ recipe }) => recipe[format]);
+    let similar = 0;
+    for (const [index, left] of layouts.entries()) {
+      for (const right of layouts.slice(index + 1)) {
+        if (left.every((rect, region) =>
+          rect.every((value, axis) => Math.abs(value - right[region][axis]) < 10))) similar++;
+      }
+    }
+    // Baseline de01d6b had 14,059 landscape and 32,447 portrait pairs.
+    assert.ok(similar <= (format === 'landscape' ? 13620 : 32072), format + ' similar pairs ' + similar);
+  }
+});

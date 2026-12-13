@@ -45,6 +45,12 @@ export async function verifyCatalogBatch({ design, project, revision, bundlePath
   let entries = catalog.filter(({ id, engine: actual }) => (!engine || engine === actual) &&
     (!editionsOnly || /^(rm|hf)-edition-/.test(id)) &&
     (!!remotionRecipe(id) || !!hyperframesRecipe(id) || process.env.Y4_CATALOG_INCLUDE_LEGACY === '1'));
+  const selection = process.env.Y4_CATALOG_IDS;
+  if (selection !== undefined) {
+    const requested = new Set(selection.split(','));
+    entries = entries.filter(({ id }) => requested.has(id));
+    if (entries.length !== requested.size) throw new Error('Unknown or excluded catalog ID.');
+  }
   if (process.env.Y4_CATALOG_SAMPLE === '1') {
     const covered = new Set<string>();
     entries = entries.filter(({ id, engine }) => {

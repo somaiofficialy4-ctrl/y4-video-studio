@@ -1,3 +1,4 @@
+import { editionLayouts } from './edition-layouts.ts';
 import type { DesignCategory } from './catalog.ts';
 import type { EditorialRecipe } from './editorial-recipes.ts';
 import type { Format } from './contracts.ts';
@@ -87,14 +88,16 @@ export function authorCategory<C extends CategoryBrief, E extends 'rm' | 'hf'>(b
   return Array.from({ length: count }, (_, slot) => {
     const direction = directions[(brief.first + slot * brief.next + (engine === 'hf' ? 7 : 0)) % directions.length];
     const alignment = engine === 'hf' ? 'right' : 'left';
+    const id = `${engine}-edition-${brief.category.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}-${slot + 1}` as const;
     return {
-      id: `${engine}-edition-${brief.category.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}-${slot + 1}` as const,
+      id,
       recipe: {
         name: `${brief.name} · ${direction.name}`, category: brief.category as C['category'], label: brief.label,
         ...direction.style,
         chapterMotif: brief.motif,
         landscape: directionLayout(direction, 'landscape', alignment, brief.shape, brief.inset),
         portrait: directionLayout(direction, 'portrait', alignment, brief.shape, brief.inset),
+        ...editionLayouts.get(id),
       } satisfies EditorialRecipe,
     };
   });
