@@ -89,3 +89,38 @@ Completed 2026-12-14. See [BATCH_04B.md](BATCH_04B.md).
 - Strict regression: 221 tests, 217 passed, zero failed, four skipped.
 - Electron Research smoke and existing regression workflows passed.
 - Next scope: Batch 04C — Video Analyzer and Quality Control.
+
+
+## Checkpoint · Batch 04C — Video Analyzer and Quality Control
+
+- Implemented at `2fda319`.
+- Source footage QC supports intervals beyond the production outro.
+- Manual Gemini video analysis with approved local proxy export.
+- Bounded timestamped advisory findings and playback navigation.
+- Automated verification: 227 tests, 223 passed, zero failed,
+  four skipped.
+- Build and general Director Electron smoke passed.
+- Dedicated Analyzer UI, native dialog and live provider
+  verification remain pending.
+
+See [BATCH_04C.md](BATCH_04C.md).
+
+## Checkpoint · Batch 04D — Advanced Flow and Integration
+
+- Seven Flow operations with project-scoped source validation.
+- Explicit browser compatibility, rights and credit confirmation.
+- Local credit reservation and settlement.
+- Staged source export with overwrite protection.
+- Generated output provenance and stale review protection.
+- Automated verification: 231 tests, 227 passed, zero failed,
+  four skipped.
+- Typecheck, lint, build and Director Electron smoke passed.
+- Advanced UI, native dialog and live browser verification remain pending.
+- No real Flow credits or paid API requests used.
+
+See [BATCH_04D.md](BATCH_04D.md).
+
+Batch 04 implementation is complete within the recorded scope.
+Manual acceptance remains pending.
+Next planned batch: Batch 05 — Analytics and Publishing,
+subject to explicit owner authorization.

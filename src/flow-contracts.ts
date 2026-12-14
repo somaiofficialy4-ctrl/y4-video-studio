@@ -11,6 +11,29 @@ export const flowModels = {
 
 export type FlowModel = keyof typeof flowModels;
 export type FlowPurpose = 'video' | 'image' | 'thumbnail';
+
+export const flowOperations = {
+  generate: 'Generate',
+  'image-to-video': 'Image to Video',
+  'first-last-frame': 'First / Last Frame',
+  ingredients: 'Ingredients',
+  edit: 'Edit Video',
+  extend: 'Extend Video',
+  upscale: 'Upscale Video',
+} as const;
+
+export type FlowOperation = keyof typeof flowOperations;
+
+export interface FlowWorkflow {
+  operation: FlowOperation;
+  sourceAssetIds: string[];
+  sourceRightsConfirmed: boolean;
+  browserCompatibilityConfirmed: boolean;
+  outputCount: 1;
+  browserCredits: number;
+  upscaleResolution?: '720p' | '1080p';
+}
+
 export interface FlowChoice {
   model: FlowModel;
   seconds: number;
@@ -43,12 +66,27 @@ export interface FlowCredits {
 export type FlowCreditSettings = Pick<FlowCredits, 'daily' | 'monthly'> & { balance?: number | null };
 export interface FlowScene { index: number; narration: string; authentic: boolean }
 export interface FlowDraft extends FlowChoice {
+  workflow?: FlowWorkflow;
   project: string; revision: number; scene: number | null; purpose: FlowPurpose; visualDirection: string;
 }
 export interface FlowRequest extends FlowDraft {
   id: string; prompt: string; credits: number; status: 'reserved' | 'used' | 'cancelled'; createdAt: string;
 }
-export interface FlowState { revision: number | null; scenes: FlowScene[]; requests: FlowRequest[] }
+export interface FlowSource {
+  id: string;
+  title: string;
+  type: 'image' | 'video';
+  duration: number;
+  width: number;
+  height: number;
+}
+
+export interface FlowState {
+  revision: number | null;
+  scenes: FlowScene[];
+  requests: FlowRequest[];
+  sources?: FlowSource[];
+}
 export interface FlowApi {
   state(project: string): Promise<FlowState>;
   credits(): Promise<FlowCredits>;
@@ -56,10 +94,17 @@ export interface FlowApi {
   prepare(input: FlowDraft): Promise<{ prompt: string; credits: number }>;
   approve(input: FlowDraft & { credits: number; confirmed: true }): Promise<FlowRequest>;
   open(input: { project: string; id: string }): Promise<void>;
+  exportSource(input: {
+    project: string;
+    id: string;
+    assetId: string;
+    confirmed: true;
+  }): Promise<boolean>;
   settle(input: { project: string; id: string; used: boolean }): Promise<void>;
   importMedia(input: { project: string; id: string; authorized: true }): Promise<boolean>;
 }
 export const flowChannels = {
+  exportSource: 'flow:export-source',
   state: 'flow:state', credits: 'flow:credits', configure: 'flow:configure', prepare: 'flow:prepare',
   approve: 'flow:approve', open: 'flow:open', settle: 'flow:settle', importMedia: 'flow:import',
 } as const satisfies Record<keyof FlowApi, string>;

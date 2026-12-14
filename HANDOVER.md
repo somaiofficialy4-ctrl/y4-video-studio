@@ -59,3 +59,30 @@ See [BATCH_04B.md](BATCH_04B.md).
 Next planned scope: Batch 04C — Video Analyzer and Quality Control.
 Preserve Strict Free Mode and explicit approval boundaries.
 Resume only with explicit authorization for the named scope.
+
+
+## Latest checkpoint · Batches 04C and 04D
+
+Date: 2026-12-14.
+
+Batch 04C implementation is recorded at `2fda319`.
+Batch 04D implementation and executed automated verification
+are complete. See [BATCH_04C.md](BATCH_04C.md) and
+[BATCH_04D.md](BATCH_04D.md).
+
+Latest regression result: 231 tests, 227 passed,
+zero failed and four skipped.
+Production build and Director Electron smoke passed.
+
+The earlier pause and backup records above are historical.
+The latest roadmap checkpoint defines the current resume boundary.
+
+Remaining manual verification includes Analyzer UI, advanced Flow
+UI, native save dialogs, live provider compatibility, source rights,
+full production reviews and output quality.
+
+Next planned scope: Batch 05 — Analytics and Publishing.
+Audit the existing analytics and publishing implementation first.
+Do not rebuild working features unnecessarily.
+Preserve Strict Free Mode and manual publishing approval.
+Resume only with explicit authorization for the named scope.

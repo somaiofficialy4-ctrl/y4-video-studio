@@ -3,6 +3,7 @@ import { flowChannels, flowModels, flowUrl, type FlowDraft, type FlowModel } fro
 import { bounded } from '../research/actions.ts';
 import { projectId, record } from '../validation.ts';
 import type { FlowService } from './service.ts';
+import { validateFlowWorkflow } from './workflow.ts';
 
 function integer(value: unknown, max: number) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > max) {
@@ -18,6 +19,7 @@ function draft(input: Record<string, unknown>): FlowDraft {
     (resolution !== '360p' && resolution !== '720p')) throw new Error('Choose a supported Flow configuration.');
   return {
     project: projectId(input.project), revision: integer(input.revision, Number.MAX_SAFE_INTEGER),
+    workflow: validateFlowWorkflow(input.workflow),
     scene: scene === null ? null : integer(scene, 20), model: model as FlowModel, purpose, resolution,
     seconds: integer(input.seconds, 15), visualDirection: bounded(input.visualDirection, 500, 'visual direction', true).trim(),
   };
@@ -49,6 +51,51 @@ export function registerFlow(flow: FlowService, handle: (channel: string, action
     if (typeof used !== 'boolean') throw new Error('Confirm whether you generated the output in Flow.');
     flow.settle(projectId(project), projectId(id), used);
   });
+  let exporting = false;
+
+  handle(flowChannels.exportSource, async (value) => {
+    const input = record(value);
+
+    if (input.confirmed !== true) {
+      throw new Error('Confirm permission to export this source.');
+    }
+
+    if (exporting) {
+      throw new Error('Close the current source export first.');
+    }
+
+    const project = projectId(input.project);
+    const id = projectId(input.id);
+    const assetId = projectId(input.assetId);
+
+    exporting = true;
+
+    try {
+      const source = flow.exportableSource(project, id, assetId);
+      const extension = source.extension.slice(1);
+
+      const result = await dialog.showSaveDialog({
+        title: 'Export approved Flow source',
+        defaultPath: `Y4-source-${assetId.slice(0, 8)}.${extension}`,
+        filters: [{
+          name: 'Original source media',
+          extensions: [extension],
+        }],
+      });
+
+      if (result.canceled || !result.filePath) return false;
+
+      return await flow.exportSource(
+        project,
+        id,
+        assetId,
+        result.filePath,
+      );
+    } finally {
+      exporting = false;
+    }
+  });
+
   let importing = false;
   handle(flowChannels.importMedia, async (value) => {
     const input = record(value);

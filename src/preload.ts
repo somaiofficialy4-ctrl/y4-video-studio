@@ -120,6 +120,7 @@ contextBridge.exposeInMainWorld('studioMedia', media);
 
 
 const flow: FlowApi = {
+  exportSource: (input) => ipcRenderer.invoke(flowChannels.exportSource, input),
   state: (project) => ipcRenderer.invoke(flowChannels.state, project),
   credits: () => ipcRenderer.invoke(flowChannels.credits),
   configure: (input) => ipcRenderer.invoke(flowChannels.configure, input),

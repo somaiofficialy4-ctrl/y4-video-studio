@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { flowCost, flowModels, type FlowDraft } from '../src/flow-contracts.ts';
 import { StudioDatabase } from '../src/main/database.ts';
 import { FlowService } from '../src/main/flow/service.ts';
+import { validateFlowWorkflow } from '../src/main/flow/workflow.ts';
 import { MediaService } from '../src/main/media/service.ts';
 import { suggestClips, planScenes } from '../src/main/media/plan.ts';
 import { ResearchData } from '../src/main/research/data.ts';
@@ -134,4 +135,244 @@ test('Generated Flow imports keep purpose, provenance and a shared scene clip ac
   f.data.addVersion(f.project, f.script.revision, f.script, 'draft', 'manual');
   await assert.rejects(f.flow.import(f.project, job.id, local), /Approve the current script/);
   assert.throws(() => f.media.review(f.project, clip.id, true, ''), /previous script/);
+});
+
+
+test('Advanced Flow workflow validates all seven operations', () => {
+  const base = {
+    sourceRightsConfirmed: true,
+    browserCompatibilityConfirmed: true,
+    outputCount: 1,
+    browserCredits: 6,
+  };
+
+  const cases = [
+    { operation: 'generate', sourceAssetIds: [] },
+    { operation: 'image-to-video', sourceAssetIds: ['image-1'] },
+    { operation: 'first-last-frame', sourceAssetIds: ['image-1', 'image-2'] },
+    { operation: 'ingredients', sourceAssetIds: ['image-1', 'image-2', 'image-3'] },
+    { operation: 'edit', sourceAssetIds: ['video-1'] },
+    { operation: 'extend', sourceAssetIds: ['video-1'] },
+    { operation: 'upscale', sourceAssetIds: ['video-1'], upscaleResolution: '1080p' },
+  ];
+
+  for (const item of cases) {
+    const result = validateFlowWorkflow({ ...base, ...item });
+    assert.equal(result?.operation, item.operation);
+    assert.deepEqual(result?.sourceAssetIds, item.sourceAssetIds);
+    assert.equal(result?.browserCredits, 6);
+  }
+
+  assert.equal(validateFlowWorkflow(undefined), undefined);
+});
+
+test('Advanced Flow rejects malformed and unauthorized workflows', () => {
+  const base = {
+    operation: 'image-to-video',
+    sourceAssetIds: ['image-1'],
+    sourceRightsConfirmed: true,
+    browserCompatibilityConfirmed: true,
+    outputCount: 1,
+    browserCredits: 6,
+  };
+
+  const invalid = [
+    { operation: 'unknown' },
+    { sourceAssetIds: [] },
+    { sourceAssetIds: ['image-1', 'image-1'] },
+    { sourceAssetIds: ['../private'] },
+    { sourceAssetIds: ['a', 'b', 'c', 'd'] },
+    { sourceRightsConfirmed: false },
+    { browserCompatibilityConfirmed: false },
+    { outputCount: 2 },
+    { browserCredits: -1 },
+    { browserCredits: 101 },
+    { browserCredits: 1.5 },
+    { browserCredits: NaN },
+    { browserCredits: Infinity },
+    { browserCredits: '6' },
+    { upscaleResolution: '1080p' },
+    { operation: 'first-last-frame' },
+    { operation: 'generate' },
+  ];
+
+  for (const item of invalid) {
+    assert.throws(() => validateFlowWorkflow({ ...base, ...item }));
+  }
+
+  assert.throws(() => validateFlowWorkflow(null));
+  assert.throws(() => validateFlowWorkflow([]));
+});
+
+test('Advanced Flow upscale permits only 720p and 1080p', () => {
+  const base = {
+    operation: 'upscale',
+    sourceAssetIds: ['video-1'],
+    sourceRightsConfirmed: true,
+    browserCompatibilityConfirmed: true,
+    outputCount: 1,
+    browserCredits: 0,
+  };
+
+  for (const resolution of ['720p', '1080p']) {
+    assert.equal(
+      validateFlowWorkflow({ ...base, upscaleResolution: resolution })?.upscaleResolution,
+      resolution,
+    );
+  }
+
+  for (const resolution of ['360p', '4K', '2160p', undefined]) {
+    assert.throws(() =>
+      validateFlowWorkflow({ ...base, upscaleResolution: resolution }),
+    );
+  }
+});
+
+
+test('Advanced Flow preserves source provenance and protects exports', async (t) => {
+  const f = fixture();
+  t.after(() => {
+    f.db.close();
+    rmSync(f.folder, { recursive: true, force: true });
+  });
+
+  f.flow.configure({ balance: 50, daily: 50, monthly: 100 });
+
+  const original = f.flow.approve(f.draft, 6);
+  f.flow.settle(f.project, original.id, true);
+
+  const local = join(f.folder, 'original.mp4');
+  writeFileSync(local, 'original-video-fixture');
+
+  const source = await f.flow.import(f.project, original.id, local);
+
+  const advanced: FlowDraft = {
+    ...f.draft,
+    seconds: 4,
+    workflow: {
+      operation: 'extend',
+      sourceAssetIds: [source.id],
+      sourceRightsConfirmed: true,
+      browserCompatibilityConfirmed: true,
+      outputCount: 1,
+      browserCredits: 4,
+    },
+  };
+
+  assert.throws(() => f.flow.prepare(advanced), /Approve the source/);
+
+  f.media.review(f.project, source.id, true, '');
+
+  assert.ok(f.flow.state(f.project).sources?.some(item => item.id === source.id));
+
+  assert.equal(f.flow.prepare(advanced).credits, 4);
+  assert.match(f.flow.prepare(advanced).prompt, /Extend the supplied video by 4 seconds/);
+
+  assert.throws(() => f.flow.prepare({
+    ...advanced, seconds: 11,
+  }), /extension/);
+
+  assert.throws(() => f.flow.prepare({
+    ...advanced,
+    workflow: {
+      ...advanced.workflow!,
+      operation: 'image-to-video',
+    },
+  }), /Source media does not match/);
+
+  assert.throws(() => f.flow.prepare({
+    ...advanced,
+    workflow: {
+      ...advanced.workflow!,
+      sourceAssetIds: ['missing-source'],
+    },
+  }), /not found/);
+
+  assert.throws(() => f.flow.approve(advanced, 3), /estimate changed/);
+
+  const job = f.flow.approve(advanced, 4);
+  assert.equal(f.flow.credits().balance, 40);
+
+  const other = f.db.create({
+    title: 'Unrelated project',
+    notes: '',
+    category: 'AI',
+  }).id;
+
+  assert.throws(() =>
+    f.flow.exportableSource(other, job.id, source.id),
+  /not found/);
+
+  const destination = join(f.folder, 'exported.mp4');
+
+  assert.equal(
+    await f.flow.exportSource(f.project, job.id, source.id, destination),
+    true,
+  );
+
+  assert.equal(readFileSync(destination, 'utf8'), 'original-video-fixture');
+
+  await assert.rejects(
+    f.flow.exportSource(f.project, job.id, source.id, destination),
+  );
+
+  assert.equal(readFileSync(destination, 'utf8'), 'original-video-fixture');
+
+  const invalid = join(f.folder, 'wrong.png');
+
+  await assert.rejects(
+    f.flow.exportSource(f.project, job.id, source.id, invalid),
+    /extension/,
+  );
+
+  assert.equal(existsSync(invalid), false);
+
+  f.flow.settle(f.project, job.id, true);
+
+  assert.throws(() =>
+    f.flow.exportableSource(f.project, job.id, source.id),
+  /active Flow approval/);
+
+  const output = join(f.folder, 'extended.mp4');
+  writeFileSync(output, 'extended-video-fixture');
+
+  const saved = await f.flow.import(f.project, job.id, output);
+
+  assert.equal(saved.status, 'pending');
+  assert.equal(saved.kind, 'generated');
+  assert.equal(saved.flow?.requestId, job.id);
+  assert.equal(saved.flow?.workflow?.operation, 'extend');
+  assert.deepEqual(saved.flow?.workflow?.sourceAssetIds, [source.id]);
+
+  const upscale: FlowDraft = {
+    ...advanced,
+    seconds: 0,
+    workflow: {
+      ...advanced.workflow!,
+      operation: 'upscale',
+      upscaleResolution: '1080p',
+      browserCredits: 0,
+    },
+  };
+
+  assert.equal(f.flow.prepare(upscale).credits, 0);
+  assert.match(f.flow.prepare(upscale).prompt, /1080p/);
+
+  assert.throws(() => f.flow.prepare({
+    ...upscale, seconds: 6,
+  }), /original video duration/);
+
+  const reserved = f.flow.approve(upscale, 0);
+
+  f.media.review(f.project, source.id, false, '');
+
+  assert.throws(() => f.flow.open(f.project, reserved.id));
+
+  const rejected = join(f.folder, 'rejected.mp4');
+
+  await assert.rejects(
+    f.flow.exportSource(f.project, reserved.id, source.id, rejected),
+  );
+
+  assert.equal(existsSync(rejected), false);
 });

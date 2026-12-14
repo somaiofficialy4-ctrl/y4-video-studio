@@ -801,6 +801,52 @@ export class MediaService {
     });
     return asset;
   }
+  approvedFlowSource(project: string, id: string) {
+    const asset = this.asset(id);
+
+    if (
+      asset.project !== project ||
+      asset.status !== 'approved' ||
+      asset.rights === 'unverified'
+    ) {
+      throw new Error('Approved Flow source is unavailable.');
+    }
+
+    const image = asset.duration === 0;
+
+    const extensions = image
+      ? [...imageFormats.keys()]
+      : [...supportedExtensions];
+
+    const folder = join(this.root, id);
+
+    if (
+      !lstatSync(this.root).isDirectory() ||
+      !lstatSync(folder).isDirectory()
+    ) {
+      throw new Error('Media storage is unavailable.');
+    }
+
+    for (const extension of extensions) {
+      const path = join(folder, 'source' + extension);
+      const info = lstatSync(path, { throwIfNoEntry: false });
+
+      if (
+        info?.isFile() &&
+        info.size > 0 &&
+        info.size <= (image ? 20 * 1024 * 1024 : maxFile)
+      ) {
+        return {
+          path,
+          extension,
+          asset,
+        };
+      }
+    }
+
+    throw new Error('The original Flow source file is unavailable.');
+  }
+
   approvedSource(project: string, id: string) {
     const asset = this.asset(id);
     if (asset.project !== project || !this.available(asset)) throw new Error('Approved moving footage is unavailable.');

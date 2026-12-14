@@ -1,6 +1,7 @@
-import type { FlowModel, FlowPurpose } from './flow-contracts.ts';
+import type { FlowModel, FlowPurpose, FlowWorkflow } from './flow-contracts.ts';
 
 export interface FlowOrigin {
+  workflow?: FlowWorkflow;
   requestId: string; revision: number; scene: number | null; sceneKey: string | null; purpose: FlowPurpose; model: FlowModel;
 }
 export const orientations = ['landscape', 'portrait'] as const;

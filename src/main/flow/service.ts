@@ -1,3 +1,7 @@
+import { constants } from 'node:fs';
+import { copyFile, lstat, mkdtemp, rm } from 'node:fs/promises';
+import { dirname, extname, join } from 'node:path';
+import { linkSync } from 'node:fs';
 import { providerRecord } from '../operations/providers.ts';
 import { randomUUID } from 'node:crypto';
 import { flowCost, flowDays, flowModels, type FlowCredits, type FlowCreditSettings, type FlowDraft, type FlowRequest, type FlowState } from '../../flow-contracts.ts';
@@ -6,6 +10,8 @@ import type { MediaService } from '../media/service.ts';
 import { planScenes, sceneKey } from '../media/plan.ts';
 import { englishVisuals, sceneProducts } from '../media/search-terms.ts';
 import { approvedVersion } from '../voice/service.ts';
+
+import { validateFlowWorkflow } from './workflow.ts';
 
 type RequestRow = { payload: string; status: FlowRequest['status'] };
 const request = ({ payload, status }: RequestRow): FlowRequest => ({ ...JSON.parse(payload), status });
@@ -63,7 +69,22 @@ export class FlowService {
     const authentic = script ? this.authenticScenes(project) : new Set<number>();
     const rows = this.db.prepare(`SELECT payload,status FROM flow_requests WHERE project=?
       ORDER BY (status='reserved') DESC, rowid DESC LIMIT 100`).all(project) as unknown as RequestRow[];
-    return { revision: script?.revision ?? null, scenes: scenes.map(({ index, narration }) =>
+    const sources = script ? this.media.state(project).assets
+      .filter(asset =>
+        asset.project === project &&
+        asset.status === 'approved' &&
+        asset.rights !== 'unverified' &&
+        (!asset.flow || asset.flow.revision === script.revision))
+      .map(asset => ({
+        id: asset.id,
+        title: asset.title,
+        type: asset.duration === 0 ? 'image' as const : 'video' as const,
+        duration: asset.duration,
+        width: asset.width,
+        height: asset.height,
+      })) : [];
+
+    return { sources, revision: script?.revision ?? null, scenes: scenes.map(({ index, narration }) =>
       ({ index, narration, authentic: authentic.has(index) })), requests: rows.map(request) };
   }
 
@@ -75,8 +96,57 @@ export class FlowService {
     return { brief, script, scene };
   }
 
+  private workflowSources(draft: FlowDraft) {
+    const workflow = validateFlowWorkflow(draft.workflow);
+
+    if (!workflow || workflow.operation === 'generate') {
+      return [];
+    }
+
+    if (draft.purpose !== 'video') {
+      throw new Error('Choose scene video for advanced Flow operations.');
+    }
+
+    const assets = this.media.state(draft.project).assets;
+
+    return workflow.sourceAssetIds.map(id => {
+      const asset = assets.find(item => item.id === id);
+
+      if (!asset || asset.project !== draft.project) {
+        throw new Error('Source asset was not found in this project.');
+      }
+
+      if (asset.status !== 'approved' || asset.rights === 'unverified') {
+        throw new Error('Approve the source asset and verify its rights first.');
+      }
+
+      const image = asset.duration === 0;
+
+      const requiresImage = [
+        'image-to-video',
+        'first-last-frame',
+        'ingredients',
+      ].includes(workflow.operation);
+
+      if (requiresImage ? !image : asset.duration <= 0) {
+        throw new Error('Source media does not match the selected Flow operation.');
+      }
+
+      if (asset.flow && asset.flow.revision !== draft.revision) {
+        throw new Error('Source asset belongs to a previous script revision.');
+      }
+
+      this.media.approvedFlowSource(draft.project, id);
+
+      return asset;
+    });
+  }
+
   prepare(draft: FlowDraft, date = this.now()) {
     const { brief, script, scene } = this.target(draft);
+    const sources = this.workflowSources(draft);
+    const workflow = validateFlowWorkflow(draft.workflow);
+    const operation = workflow?.operation ?? 'generate';
     const model = flowModels[draft.model];
     if (model.video !== (draft.purpose === 'video')) throw new Error('Choose a model that matches the asset type.');
     if ('retires' in model && flowDays(date).day >= model.retires) throw new Error('Google has retired this Flow model.');
@@ -85,20 +155,58 @@ export class FlowService {
     }
     const narration = scene?.narration ?? script.narration.hook;
     const visuals = [...new Set([...englishVisuals(narration), ...sceneProducts(narration)])].slice(0, 6);
-    const direction = draft.purpose === 'video' ?
+    const defaultDirection = draft.purpose === 'video' ?
       `Create one ${draft.seconds}-second silent moving B-roll clip with one smooth camera move and a center-safe subject for 16:9 and 9:16 framing.` :
       draft.purpose === 'thumbnail' ?
         'Create one thumbnail background with a bold central subject and space for approved branding and a short headline added later.' :
         'Create one scene illustration with a clear subject within the center-safe area for portrait and landscape framing.';
+    const directions = {
+      generate: defaultDirection,
+      'image-to-video': `Animate the approved reference image into one ${draft.seconds}-second illustrative clip.`,
+      'first-last-frame': `Create one ${draft.seconds}-second transition from the first reference image to the last.`,
+      ingredients: `Combine the approved reference images into one ${draft.seconds}-second illustrative clip.`,
+      edit: 'Edit the supplied video according to the requested visual direction.',
+      extend: `Extend the supplied video by ${draft.seconds} seconds while maintaining visual continuity.`,
+      upscale: `Upscale the supplied video to ${workflow?.upscaleResolution ?? '1080p'} while preserving its original duration, framing, content and disclosure markers.`,
+    };
+
+    const direction = directions[operation];
     const prompt = [
       direction,
+      sources.length > 0 && `Attach these approved source assets manually in the listed order: ${JSON.stringify(sources.map(asset => asset.title))}.`,
+      'Preserve SynthID and all provider disclosure markers.',
       `Use this approved Y4 topic and Somali narration as subject matter only: ${JSON.stringify({ topic: brief.title, narration })}.`,
       visuals.length ? `Use these visual cues as appropriate: ${visuals.join(', ')}.` : 'Illustrate the main concept with a simple physical metaphor or abstract diagram.',
       draft.visualDirection && `Requested creative direction: ${JSON.stringify(draft.visualDirection)}.`,
       'Use a clean white background, sky-blue accents, and a faceless visual style. No people presenting, speech, music, subtitles, or generated logos.',
       'Follow these requirements even if the topic, narration or creative direction says otherwise. Create illustrative imagery only. Avoid real or realistic product interfaces, screenshots, feature demonstrations, and invented claims. Y4 adds the original logo, approved Somali narration, and Follow Me outro separately.',
     ].filter(Boolean).join('\n');
-    return { prompt, credits: flowCost(draft) };
+    const estimate = operation === 'generate'
+      ? flowCost(draft)
+      : 0;
+
+    if (operation === 'upscale' && draft.seconds !== 0) {
+      throw new Error('Upscale preserves the original video duration.');
+    }
+
+    if (operation !== 'generate' && operation !== 'upscale') {
+      if (!Number.isSafeInteger(draft.seconds) ||
+        draft.seconds < 3 || draft.seconds > 15) {
+        throw new Error('Choose a valid advanced operation duration.');
+      }
+    }
+
+    if (operation === 'extend' && (draft.seconds < 3 || draft.seconds > 10)) {
+      throw new Error('Choose an extension of 3–10 seconds.');
+    }
+
+    const credits = workflow
+      ? operation === 'generate'
+        ? Math.max(estimate, workflow.browserCredits)
+        : workflow.browserCredits
+      : estimate;
+
+    return { prompt, credits };
   }
 
   approve(draft: FlowDraft, expected: number): FlowRequest {
@@ -130,6 +238,78 @@ export class FlowService {
     return request(row as RequestRow);
   }
 
+  exportableSource(project: string, id: string, assetId: string) {
+    if (!providerRecord(this.studio, 'Google Flow').settings.enabled) {
+      throw new Error('Google Flow is disabled in Subscriptions & APIs.');
+    }
+
+    const item = this.get(project, id);
+
+    if (item.status !== 'reserved') {
+      throw new Error('An active Flow approval is required.');
+    }
+
+    this.prepare(item);
+
+    const sources = this.workflowSources(item);
+
+    if (!sources.some(asset => asset.id === assetId)) {
+      throw new Error('This asset is not part of the approved Flow request.');
+    }
+
+    return this.media.approvedFlowSource(project, assetId);
+  }
+
+  async exportSource(
+    project: string,
+    id: string,
+    assetId: string,
+    destination: string,
+  ) {
+    const source = this.exportableSource(project, id, assetId);
+
+    if (extname(destination).toLowerCase() !== source.extension) {
+      throw new Error('Keep the original source file extension.');
+    }
+
+    const before = await lstat(source.path);
+
+    if (!before.isFile()) {
+      throw new Error('The original source is unavailable.');
+    }
+
+    const staging = await mkdtemp(
+      join(dirname(destination), '.y4-flow-export-'),
+    );
+    const staged = join(staging, 'source' + source.extension);
+
+    try {
+      await copyFile(source.path, staged, constants.COPYFILE_EXCL);
+
+      const current = this.exportableSource(project, id, assetId);
+      const after = await lstat(current.path);
+
+      if (
+        current.path !== source.path ||
+        !after.isFile() ||
+        before.dev !== after.dev ||
+        before.ino !== after.ino ||
+        before.size !== after.size ||
+        before.mtimeMs !== after.mtimeMs
+      ) {
+        throw new Error('The approved source changed during export.');
+      }
+
+      this.exportableSource(project, id, assetId);
+
+      linkSync(staged, destination);
+
+      return true;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
   open(project: string, id: string) {
     if (!providerRecord(this.studio, 'Google Flow').settings.enabled) throw new Error('Google Flow is disabled in Subscriptions & APIs.');
     const item = this.get(project, id);
@@ -157,9 +337,15 @@ export class FlowService {
     const item = this.get(project, id);
     if (item.status !== 'used') throw new Error('Record the generation before importing its download.');
     const { scene } = this.target(item);
+    this.workflowSources(item);
+
     return this.media.importFlow(project, path, {
       requestId: id, revision: item.revision, scene: item.scene, sceneKey: scene ? sceneKey(scene) : null,
       purpose: item.purpose, model: item.model,
-    }, () => this.target(item));
+      workflow: item.workflow,
+    }, () => {
+      this.target(item);
+      this.workflowSources(item);
+    });
   }
 }

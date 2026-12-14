@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Batches 02A, 02B, 02C and 03 are recorded at `35568f9`, `e1c7f3b`, `de01d6b` and `1e3a8b4`. Batch 04A implementation and executed verification are complete. See [BATCH_04A.md](BATCH_04A.md). Batch 04B implementation and executed verification are complete. See [BATCH_04B.md](BATCH_04B.md). The next planned scope is Batch 04C: Video Analyzer and Quality Control. [HANDOVER.md](HANDOVER.md) records the evidence, recovery instructions and resume boundary. The phase sections below preserve the requirements and acceptance criteria. Resume only with explicit authorization for a named phase and scope.
+Batches 02A, 02B, 02C and 03 are recorded at `35568f9`, `e1c7f3b`, `de01d6b` and `1e3a8b4`. Batch 04A implementation and executed verification are complete. See [BATCH_04A.md](BATCH_04A.md). Batch 04B implementation and executed verification are complete. See [BATCH_04B.md](BATCH_04B.md). Batch 04C implementation is recorded at `2fda319`. Batch 04D implementation and executed verification are complete. See [BATCH_04C.md](BATCH_04C.md) and [BATCH_04D.md](BATCH_04D.md). Dedicated manual verification remains pending. The next planned scope is Batch 05: Analytics and Publishing, subject to explicit authorization. [HANDOVER.md](HANDOVER.md) records the evidence, recovery instructions and resume boundary. The phase sections below preserve the requirements and acceptance criteria. Resume only with explicit authorization for a named phase and scope.
 
 | Phase | Implemented | Open |
 | --- | --- | --- |
@@ -101,8 +101,8 @@ All three Phase 7B subphases verified and approved, with the canonical timeline,
 
 - **04A — AI Director and Automation:** implemented and verified within the recorded local scope. See [BATCH_04A.md](BATCH_04A.md).
 - **04B — Deep Research and Fact Checking:** complete. See [BATCH_04B.md](BATCH_04B.md).
-- **04C — Video Analyzer and Quality Control:** pending.
-- **04D — Advanced Flow and Integration:** pending.
+- **04C — Video Analyzer and Quality Control:** implemented; dedicated manual verification pending. See [BATCH_04C.md](BATCH_04C.md).
+- **04D — Advanced Flow and Integration:** implemented; automated verification passed and live browser verification pending. See [BATCH_04D.md](BATCH_04D.md).
 
 All original Phase 8 requirements remain applicable.
 
