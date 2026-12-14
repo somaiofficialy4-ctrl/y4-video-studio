@@ -75,18 +75,38 @@ export function approvedResearchClaims(script: ScriptVersion): Pick<ScriptClaim,
   }).slice(0, 30);
 }
 
+export function claimEvidenceToken(
+  project: string, revision: number, claim: ScriptClaim,
+): string {
+  return createHash('sha256').update(JSON.stringify([
+    project, revision, claim.id, claim.text,
+    claim.sources, claim.status, claim.excluded,
+    claim.note, claim.supporting, claim.reviewed ?? null,
+  ])).digest('hex');
+}
+
 export function readClaims(db: StudioDatabase, project: string, script: ScriptVersion): ScriptClaim[] {
-  if (!script.imported) return [];
-  const revision = script.imported.reviewedRevision ?? script.revision;
+  const revision = script.imported?.reviewedRevision ?? script.revision;
   const rows = db.db.prepare('SELECT claim,payload FROM content_claim_checks WHERE project=? AND revision=?').all(project, revision);
   const saved = new Map(rows.map(({ claim, payload }) => [claim, JSON.parse(String(payload)) as ScriptClaim]));
-  return extractClaims(script).map((claim) => saved.get(claim.id) ?? claim);
+  return extractClaims(script).map((candidate) => {
+    const claim = saved.get(candidate.id) ?? candidate;
+    return {
+      ...claim,
+      evidenceToken: claimEvidenceToken(project, script.revision, claim),
+    };
+  });
 }
 
 export function writeClaim(db: StudioDatabase, project: string, revision: number, item: ScriptClaim) {
+  const stored = { ...item };
+  delete stored.evidenceToken;
   db.db.prepare(`INSERT INTO content_claim_checks VALUES (?,?,?,?) ON CONFLICT(project,revision,claim)
-    DO UPDATE SET payload=excluded.payload`).run(project, revision, item.id, JSON.stringify(item));
-  return item;
+    DO UPDATE SET payload=excluded.payload`).run(project, revision, stored.id, JSON.stringify(stored));
+  return {
+    ...stored,
+    evidenceToken: claimEvidenceToken(project, revision, stored),
+  };
 }
 
 const geminiHelp = 'https://support.google.com/gemini/';

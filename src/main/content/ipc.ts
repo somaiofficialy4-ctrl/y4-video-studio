@@ -31,7 +31,11 @@ export function registerContent(content: ContentService, handle: (channel: strin
       throw new Error('Choose a valid verdict and checked sources.');
     }
     const urls = [...new Set(input.supporting.map((value: unknown) => publicUrl(bounded(value, 2048, 'source URL')).href))];
-    return content.markClaim(project, version, claim, status, input.excluded, bounded(input.note, 700, 'review note', true), urls);
+    if (typeof input.evidenceToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.evidenceToken)) {
+      throw new Error('A current claim evidence token is required.');
+    }
+    return content.markClaim(project, version, claim, status, input.excluded,
+      bounded(input.note, 700, 'review note', true), urls, input.evidenceToken);
   });
   handle(contentChannels.state, (value) => content.state(projectId(value)));
   handle(contentChannels.source, (value) => {

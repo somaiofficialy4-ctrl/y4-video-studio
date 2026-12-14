@@ -1,5 +1,5 @@
 import { validatePublicationHeadline } from '../research/headline.ts';
-import { claimSearchQuery, officialClaimLinks, rankClaimSources, readClaims, writeClaim } from './claims.ts';
+import { claimEvidenceToken, claimSearchQuery, officialClaimLinks, rankClaimSources, readClaims, writeClaim } from './claims.ts';
 import { draftPreviewVersion, enableDraftPreview } from './preview.ts';
 import { ResearchEngine } from '../research/engine.ts';
 import { randomUUID } from 'node:crypto';
@@ -109,12 +109,17 @@ export class ContentService {
 
   private claim(project: string, revision: number, id: string, allowApproved = false) {
     const script = this.data.latest(project);
-    if (!script?.imported || (script.state !== 'draft' && (!allowApproved || script.state !== 'approved')) || script.revision !== revision) {
-      throw new Error('Open the current saved imported draft to review its claims.');
+    if (!script || (script.state !== 'draft' &&
+        !(script.state === 'approved' && (allowApproved || !script.imported))) || script.revision !== revision) {
+      throw new Error('Open the current saved script revision to review its claims.');
     }
     const claim = readClaims(this.studio, project, script).find((item) => item.id === id);
     if (!claim) throw new Error('That claim is unavailable in this script revision.');
-    return { claim, source: this.source(project, script.imported.id), approved: script.state === 'approved' };
+    return {
+      claim,
+      source: script.imported ? this.source(project, script.imported.id) : null,
+      approved: script.state === 'approved' && Boolean(script.imported),
+    };
   }
 
   async searchClaim(project: string, revision: number, id: string, query: string) {
@@ -124,15 +129,25 @@ export class ContentService {
       ? claimSearchQuery(initial.claim.text, subject)
       : query.trim();
     if (!target) throw new Error('Enter claim-specific search keywords.');
-    const urls = [...new Set([...officialClaimLinks(target), ...initial.source.links])].slice(0, 4);
+    const urls = [...new Set([...officialClaimLinks(target), ...(initial.source?.links ?? [])])].slice(0, 4);
     const report = await this.research.research({ projectId: project, query: target, category: null, urls }, null, false, true);
     const suggested = rankClaimSources(target, report.sources);
     const { claim, approved } = this.claim(project, revision, id, true);
-    const known = new Set(claim.sources.map(({ url }) => url));
-    const sources = [...claim.sources, ...suggested.filter(({ url }) => !known.has(url))].slice(0, 18);
+    const refreshed = claim.sources.map((source) =>
+      source.kind === 'manual' ? source :
+        suggested.find(({ url }) => url === source.url) ?? source);
+    const known = new Set(refreshed.map(({ url }) => url));
+    const sources = [...refreshed, ...suggested.filter(({ url }) => !known.has(url))].slice(0, 18);
+    const changed = JSON.stringify(sources) !== JSON.stringify(claim.sources);
     const feedback = report.notes.filter((note) => !note.startsWith('Claims are'));
     if (!suggested.length) feedback.push('No claim-specific matches found. Try narrower keywords or add a source you checked manually.');
-    const result = { ...claim, query: target, sources, feedback };
+    const result: typeof claim = { ...claim, query: target, sources, feedback };
+    if (changed && !approved) {
+      result.status = 'unverified';
+      result.supporting = [];
+      result.excluded = false;
+      delete result.reviewed;
+    }
     return approved ? result : writeClaim(this.studio, project, revision, result);
   }
 
@@ -140,17 +155,36 @@ export class ContentService {
     const { claim } = this.claim(project, revision, id);
     const sources = [{ url, title, excerpt, kind: 'manual' as const }, ...claim.sources.filter((source) => source.url !== url)];
     if (sources.length > 18) throw new Error('This claim already has 18 sources.');
-    // Replacing an excerpt means the earlier judgment can no longer cover that source.
-    const changed = claim.supporting.includes(url) && claim.sources.some((source) => source.url === url && source.excerpt !== excerpt);
-    return writeClaim(this.studio, project, revision, { ...claim, sources, ...(changed ? { status: 'unverified' as const, supporting: [] } : {}) });
+    // New or changed evidence requires a fresh editorial judgment.
+    const previous = claim.sources.find((source) => source.url === url);
+    const changed = !previous || previous.title !== title ||
+      previous.excerpt !== excerpt || previous.kind !== 'manual';
+    const result: typeof claim = { ...claim, sources };
+    if (changed) {
+      result.status = 'unverified';
+      result.supporting = [];
+      result.excluded = false;
+      delete result.reviewed;
+    }
+    return writeClaim(this.studio, project, revision, result);
   }
 
-  markClaim(project: string, revision: number, id: string, status: ClaimStatus, excluded: boolean, note: string, supporting: string[]) {
+  markClaim(project: string, revision: number, id: string, status: ClaimStatus, excluded: boolean, note: string, supporting: string[], evidenceToken: string) {
     const { claim } = this.claim(project, revision, id);
-    if (supporting.some((url) => !claim.sources.some((source) => source.url === url))) throw new Error('Select sources attached to this claim.');
-    if (excluded && (!note || status !== 'unverified' || supporting.length)) throw new Error('Explain why this sentence is not factual.');
+    if (evidenceToken !== claimEvidenceToken(project, revision, claim)) {
+      throw new Error('Claim evidence or review changed. Reopen Fact Check and review the current evidence.');
+    }
+    supporting = [...new Set(supporting)];
+    if (supporting.some((url) => !claim.sources.some((source) =>
+      source.url === url && Boolean(source.excerpt.trim())))) {
+      throw new Error('Select sources containing relevant evidence attached to this claim.');
+    }
+    if (excluded && (!note.trim() || status !== 'unverified' || supporting.length)) throw new Error('Explain why this sentence is not factual.');
     if (!excluded && status !== 'unverified' && !supporting.length) throw new Error('Select evidence you checked to record this verdict.');
-    return writeClaim(this.studio, project, revision, { ...claim, status, excluded, note, supporting });
+    return writeClaim(this.studio, project, revision, {
+      ...claim, status, excluded, note, supporting,
+      reviewed: { reviewer: 'local-editor', at: Date.now() },
+    });
   }
 
   async transform(project: string, id: string, mode: TransformMode, input: string, confirmed: boolean) {

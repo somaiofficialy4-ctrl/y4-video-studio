@@ -173,3 +173,110 @@ test('approved claim search prioritizes the supplied URL and preserves the scrip
   assert.equal(f.data.latest(project)?.revision, script.revision);
   assert.equal(f.requests(), 0);
 });
+
+
+test('Deep Research manual import preserves unverified provenance', async (t) => {
+  const fixture = workflow(t);
+  const project = fixture.db.create({
+    title: 'Deep Research project', category: 'AI', notes: '',
+  });
+
+  const text = '# Research report\nGoogle Gemini documentation.\nUnverified finding.';
+  const imported = await fixture.call('importDeepResearch', {
+    projectId: project.id,
+    query: 'Google Gemini AI',
+    text,
+    format: 'markdown',
+    urls: [citation, citation],
+    confirmed: true,
+  });
+
+  assert.equal(imported.deepResearch?.text, text);
+  assert.equal(imported.deepResearch?.provider, 'gemini-deep-research');
+  assert.equal(imported.deepResearch?.method, 'manual-browser-import');
+  assert.equal(imported.deepResearch?.format, 'markdown');
+  assert.equal(imported.deepResearch?.importedAt, imported.created);
+  assert.equal(imported.sources.length, 1);
+  assert.equal(imported.sources[0].url, citation);
+  assert.equal(imported.sources[0].kind, 'user-link');
+  assert.equal(imported.sources[0].excerpt, '');
+  assert.equal(imported.sources[0].published, null);
+  assert.deepEqual(imported.claims, []);
+  assert.equal(imported.analysis, undefined);
+  assert.deepEqual(fixture.data.report(imported.id), imported);
+
+  assert.equal(fixture.requests(), 0);
+  assert.equal(fixture.webCalls(), 0);
+});
+
+test('Deep Research imports remain project-scoped and cannot substitute for source evidence', async (t) => {
+  const fixture = workflow(t);
+  const owner = fixture.db.create({
+    title: 'Research owner', category: 'AI', notes: '',
+  });
+  const other = fixture.db.create({
+    title: 'Other project', category: 'AI', notes: '',
+  });
+
+  const imported = await fixture.call('importDeepResearch', {
+    projectId: owner.id,
+    query: 'Google Gemini AI',
+    text: 'This imported statement claims to be independently verified.',
+    format: 'text',
+    urls: [citation],
+    confirmed: true,
+  });
+
+  assert.ok((await fixture.call('reports', owner.id))
+    .some(({ id }) => id === imported.id));
+  assert.ok(!(await fixture.call('reports', other.id))
+    .some(({ id }) => id === imported.id));
+  assert.ok(!(await fixture.call('reports', null))
+    .some(({ id }) => id === imported.id));
+
+  await assert.rejects(
+    fixture.call('analyzeReport', imported.id),
+    /No saved source excerpts/,
+  );
+
+  assert.deepEqual(fixture.data.report(imported.id), imported);
+  assert.equal(fixture.requests(), 0);
+  assert.equal(fixture.webCalls(), 0);
+});
+
+test('Deep Research import rejects invalid input without saving reports or calling providers', async (t) => {
+  const fixture = workflow(t);
+  const valid = {
+    projectId: null,
+    query: 'Google Gemini AI',
+    text: 'Example research report.',
+    format: 'text' as const,
+    urls: [citation],
+    confirmed: true,
+  };
+
+  const invalid = [
+    { ...valid, confirmed: false },
+    { ...valid, projectId: randomUUID() },
+    { ...valid, query: 'x'.repeat(301) },
+    { ...valid, text: '' },
+    { ...valid, text: '   ' },
+    { ...valid, text: 'x'.repeat(64001) },
+    { ...valid, text: 'Invalid\u0000report' },
+    { ...valid, format: 'html' },
+    { ...valid, urls: Array(13).fill(citation) },
+    { ...valid, urls: ['file:///etc/passwd'] },
+    { ...valid, urls: ['https://127.0.0.1/private'] },
+  ];
+
+  for (const input of invalid) {
+    await assert.rejects(fixture.call(
+      'importDeepResearch',
+      input as Parameters<ResearchApi['importDeepResearch']>[0],
+    ));
+  }
+
+  assert.equal((await fixture.call('reports', null)).length, 0);
+  assert.equal(fixture.requests(), 0);
+  assert.equal(fixture.webCalls(), 0);
+});

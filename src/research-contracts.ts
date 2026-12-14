@@ -26,7 +26,25 @@ export interface ResearchRequest {
   urls: string[];
 }
 
+export interface DeepResearchImport {
+  projectId: string | null;
+  query: string;
+  text: string;
+  format: 'text' | 'markdown';
+  urls: string[];
+  confirmed: boolean;
+}
+
+export interface DeepResearchProvenance {
+  provider: 'gemini-deep-research';
+  method: 'manual-browser-import';
+  importedAt: number;
+  format: 'text' | 'markdown';
+  text: string;
+}
+
 export interface ResearchReport {
+  deepResearch?: DeepResearchProvenance;
   id: string;
   query: string;
   created: number;
@@ -111,6 +129,7 @@ export interface ResearchApi {
   approvedClaims(project: string): Promise<{ revision: number; claims: { id: string; text: string; query: string }[] } | null>;
   researchApprovedClaim(input: { project: string; revision: number; claim: string; urls: string[] }): Promise<ResearchReport>;
   research(request: ResearchRequest): Promise<ResearchReport>;
+  importDeepResearch(input: DeepResearchImport): Promise<ResearchReport>;
   retryResearch(id: string): Promise<ResearchReport>;
   analyzeReport(id: string): Promise<ResearchReport>;
   verifyClaim(input: { id: string; index: number; verified: boolean }): Promise<ResearchReport>;
@@ -125,6 +144,7 @@ export interface ResearchApi {
 export const researchChannels = {
   topics: 'research:topics', fromTopic: 'research:topic-project', reports: 'research:reports',
   approvedClaims: 'research:approved-claims', researchApprovedClaim: 'research:approved-claim-search',
+  importDeepResearch: 'research:import-deep-research',
   research: 'research:run', retryResearch: 'research:retry', analyzeReport: 'research:analyze', verifyClaim: 'research:verify-claim', scripts: 'scripts:list', saveScript: 'scripts:save',
   reviewScript: 'scripts:review', restoreScript: 'scripts:restore', generateScript: 'scripts:generate',
   runAction: 'research:run-action',

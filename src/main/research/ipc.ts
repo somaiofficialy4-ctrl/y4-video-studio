@@ -2,7 +2,9 @@ import { approvedResearchClaims, officialClaimLinks } from '../content/claims.ts
 import { approvedVersion } from '../content/preview.ts';
 import { ContentService } from '../content/service.ts';
 import { registerContent } from '../content/ipc.ts';
-import { researchChannels } from '../../research-contracts.ts';
+import { randomUUID } from 'node:crypto';
+import { researchChannels, type ResearchReport } from '../../research-contracts.ts';
+import { publicUrl } from './public-web.ts';
 import { projectId, record } from '../validation.ts';
 import type { AiService } from '../ai-service.ts';
 import type { StudioDatabase } from '../database.ts';
@@ -44,6 +46,52 @@ export function registerResearch(db: StudioDatabase, ai: AiService, handle: Hand
     const request = researchRequest({ projectId: project, query: claim.query, category: null, urls: input.urls });
     return research.research({ ...request, urls: [...new Set([...request.urls, ...officialClaimLinks(claim.query)])].slice(0, 6) }, null, false, true);
   });
+  handle(researchChannels.importDeepResearch, (value) => {
+    const input = record(value);
+    if (input.confirmed !== true) throw new Error('Confirm importing this report into local storage.');
+    const project = input.projectId === null ? null : db.open(projectId(input.projectId)).id;
+    const query = bounded(input.query, 300, 'research topic');
+    const text = input.text;
+    if (typeof text !== 'string' || !text.trim() || text.length > 64000 ||
+      /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text)) {
+      throw new Error('Enter a report containing up to 64,000 characters.');
+    }
+    const format = input.format;
+    if (format !== 'text' && format !== 'markdown') throw new Error('Choose text or Markdown.');
+    if (!Array.isArray(input.urls) || input.urls.length > 12) throw new Error('Use up to twelve public source links.');
+    const urls = [...new Set(input.urls.map((url: unknown) =>
+      publicUrl(bounded(url, 2048, 'source link')).href))];
+    const created = Date.now();
+    const report: ResearchReport = {
+      id: randomUUID(),
+      query,
+      created,
+      notes: [
+        'Manually imported Gemini Deep Research report. Provider attribution is supplied by the user.',
+        'Imported text and links are unverified research leads, not independently retrieved evidence.',
+        'Research the original sources and review each factual claim before production.',
+      ],
+      sources: urls.map((url) => ({
+        url,
+        title: new URL(url).hostname,
+        published: null,
+        excerpt: '',
+        publisher: new URL(url).hostname,
+        kind: 'user-link',
+      })),
+      claims: [],
+      deepResearch: {
+        provider: 'gemini-deep-research',
+        method: 'manual-browser-import',
+        importedAt: created,
+        format,
+        text,
+      },
+    };
+    research.data.addReport(project, null, report);
+    return report;
+  });
+
   handle(researchChannels.research, (input) => research.research(researchRequest(input)));
   handle(researchChannels.retryResearch, (id) => research.retry(projectId(id)));
   handle(researchChannels.analyzeReport, async (id) => {

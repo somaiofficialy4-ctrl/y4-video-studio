@@ -63,6 +63,7 @@ const research: ResearchApi = {
   fromTopic: (id) => ipcRenderer.invoke(researchChannels.fromTopic, id),
   reports: (id) => ipcRenderer.invoke(researchChannels.reports, id),
   research: (request) => ipcRenderer.invoke(researchChannels.research, request),
+  importDeepResearch: (input) => ipcRenderer.invoke(researchChannels.importDeepResearch, input),
   retryResearch: (id) => ipcRenderer.invoke(researchChannels.retryResearch, id),
   analyzeReport: (id) => ipcRenderer.invoke(researchChannels.analyzeReport, id),
   verifyClaim: (input) => ipcRenderer.invoke(researchChannels.verifyClaim, input),

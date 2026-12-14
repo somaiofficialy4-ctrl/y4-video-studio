@@ -36,6 +36,8 @@ export interface ClaimSource {
 export interface ScriptClaim {
   id: string; text: string; query: string; status: ClaimStatus; excluded: boolean; note: string;
   sources: ClaimSource[]; supporting: string[]; feedback: string[];
+  reviewed?: { reviewer: 'local-editor'; at: number };
+  evidenceToken?: string;
 }
 
 export interface ContentState {
@@ -54,7 +56,7 @@ export interface ContentApi {
   searchClaim(input: { project: string; revision: number; claim: string; query: string }): Promise<ScriptClaim>;
   addClaimSource(input: { project: string; revision: number; claim: string; url: string; title: string; excerpt: string }): Promise<ScriptClaim>;
   markClaim(input: { project: string; revision: number; claim: string; status: ClaimStatus; excluded: boolean;
-    note: string; supporting: string[] }): Promise<ScriptClaim>;
+    note: string; supporting: string[]; evidenceToken: string }): Promise<ScriptClaim>;
   state(project: string): Promise<ContentState>;
   source(input: { project: string; id: string }): Promise<ImportSource>;
   saveSource(input: Omit<ImportSource, 'id' | 'created'> & { project: string }): Promise<ImportSource>;

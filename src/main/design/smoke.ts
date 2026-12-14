@@ -79,8 +79,8 @@ export async function smokeDesign({ window, page, directory, database, media, vo
       fill(field('Narration draft'), exact + ' Unsaved edit');
       (await waitFor(() => button('Fact Check')?.disabled === false && button('Fact Check'), 'Script-specific research')).click();
       await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Research Center' &&
-        document.body.innerText.includes('Claims from the imported script'), 'Imported claim view');
-      button('Return to Content Import').click();
+        document.body.innerText.includes('Script Fact Check'), 'Imported claim view');
+      button('Return to previous workspace').click();
       await waitFor(() => document.querySelector('main')?.dataset.studioTool === 'Content Import', 'Return to Content Import');
       if (!field('Narration draft').value.endsWith(' Unsaved edit')) throw new Error('Draft editor text was lost when returning from research.');
       (await waitFor(() => button('Continue in Draft Preview Mode')?.disabled === false &&

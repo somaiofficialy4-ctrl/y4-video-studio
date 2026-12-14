@@ -20,7 +20,7 @@ Development paused on 2026-11-28 at source commit `a2aba713b1eff162819fd3ce76d7c
 
 - Phases 1–6.1 and the Phase 7A/7B.1 core workflows are available. The local Somali production path includes source import, cited research, reviewed scripts, Charon and Muuse voices, licensed media and public capture, Flow browser handoff, edit timeline and previews.
 - Phase 7B.2 local proposals and a subset of automatic operations are implemented. Shot-specific footage selection and placement, overlay tooling and full orchestration remain incomplete. Phase 7B.3 registers 1,000 templates across the two engines. Later recipe analysis found 462 distinct Remotion and 467 distinct HyperFrames signatures after removing labels and categories. The requirement remains **1,000 genuinely distinct templates**. Opening proofs and representative typography evidence do not cover every full-duration render. See [Gallery progress](PHASE_7B3_PROGRESS.md) and [Typography progress](PHASE_7C_PROGRESS.md).
-- Phase 8 has Director plans, draft preparation, automated technical checks and both orientation reviews. Assisted Deep Research, richer timestamped video analysis, and full gated orchestration remain open. Phase 9 delivers two masters and four manual packages. Phase 10 provides local encrypted archives, Drive transfer and staged restore, subscription and quota ledgers, and provider controls. Additional operational acceptance and target-device testing remain open. See [Director](PHASE_8_PROGRESS.md), [Export](PHASE_9_PROGRESS.md) and [Operations](PHASE_10_PROGRESS.md) progress.
+- Phase 8 has Director plans, draft preparation, automated technical checks and both orientation reviews. Batch 04B assisted Deep Research and revision-bound claim review are implemented and verified. Richer timestamped video analysis and full gated orchestration remain open. Phase 9 delivers two masters and four manual packages. Phase 10 provides local encrypted archives, Drive transfer and staged restore, subscription and quota ledgers, and provider controls. Additional operational acceptance and target-device testing remain open. See [Director](PHASE_8_PROGRESS.md), [Export](PHASE_9_PROGRESS.md) and [Operations](PHASE_10_PROGRESS.md) progress.
 - Phase 11 includes local analytics imports, growth tools, reporting, and unified owner analytics. Prior records describe owner-confirmed live reads from YouTube, Facebook and Instagram, and TikTok Sandbox authorization; TikTok production remains pending in the available record. This checkpoint made no live capability checks. Meta token expiry can require owner reconnection. Retention, reporting windows, long-history coverage, revenue and additional provider fields remain conditional or open.
 - Phase 11B Automatic Publishing and Scheduling retains its roadmap requirements. There is a distinct authorized YouTube queue with local scheduling and restart review. Live upload/scheduling, processing-status tracking, eligible TikTok and Meta publishing routes, native scheduling, and multi-platform handling remain open. Keep read-only analytics grants separate. The progress file records an unpublished disclosure-site commit `b007f329e28d70a1efdeb163512e9f1229d09f4d`. The recorded temporary checkout was absent, so locate an independent copy before promising recovery or deployment. See [Phase 11 progress](PHASE_11_PROGRESS.md) and [TikTok review](TIKTOK_APP_REVIEW.md).
 - Phase 12 remains pending for the Kali x86_64 installer, clean install and upgrade, hardware profiling, full-duration typography and release sign-off. The prior audit estimated 85% implementation across roadmap units. This checkpoint adds recovery evidence, with no feature credit.
@@ -49,3 +49,13 @@ The private local directory is `.y4-checkpoint-20261128/` under the original che
 - Resolve the three capture skips in the standard suite. Full HD capture and restricted-page rejection passed in a separate mocked run. Live public website capture remains unverified.
 - Revalidate the four archived masters before reuse. Their AAC streams measure 58.020208 seconds against the current 58.000-second limit.
 - Locate and verify a recoverable copy of the separate disclosure-site commit before relying on it.
+
+
+## Batch 04B checkpoint
+
+Implementation and executed verification completed on 2026-12-14.
+See [BATCH_04B.md](BATCH_04B.md).
+
+Next planned scope: Batch 04C — Video Analyzer and Quality Control.
+Preserve Strict Free Mode and explicit approval boundaries.
+Resume only with explicit authorization for the named scope.

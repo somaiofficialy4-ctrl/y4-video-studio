@@ -177,6 +177,12 @@ test('Claim research targets imported Somali wording, filters irrelevant coverag
   const content = new ContentService(db, { structured: async () => { throw new Error('Unexpected Gemini request'); } }, research);
   const draft = content.draft(project, source.id, 0, source.text, 'Somali', false);
   const [pricing, privacy] = content.state(project).claims;
+  const token = (id: string) => {
+    const value = content.state(project).claims.find((claim) => claim.id === id)?.evidenceToken;
+    assert.ok(value);
+    assert.match(value, /^[0-9a-f]{64}$/);
+    return value;
+  };
   assert.match(pricing.text, /bilaash/);
   assert.match(pricing.query, /Gemini.*pricing limits/i);
   assert.match(privacy.query, /Gemini.*privacy data/i);
@@ -192,9 +198,22 @@ test('Claim research targets imported Somali wording, filters irrelevant coverag
   assert.deepEqual(rankClaimSources(pricing.query, [distractor, { ...distractor, title: 'Gemini mobile app update', excerpt: 'The latest camera redesign is now available.' }]), []);
   const evidence = 'https://support.google.com/gemini/answer/13594961';
   content.addClaimSource(project, draft.revision, privacy.id, evidence, 'Official privacy page', 'The retention rules differ by setting.');
-  assert.throws(() => content.markClaim(project, draft.revision, privacy.id, 'verified', false, '', []), /Select evidence/);
-  content.markClaim(project, draft.revision, privacy.id, 'disputed', false, 'The statement omits a condition.', [evidence]);
-  content.markClaim(project, draft.revision, pricing.id, 'partially verified', false, '', [official]);
+  assert.throws(() => content.markClaim(project, draft.revision, privacy.id, 'verified', false, '', [], token(privacy.id)), /Select evidence/);
+  assert.ok(privacy.evidenceToken);
+  assert.throws(() => content.markClaim(project, draft.revision, privacy.id,
+    'verified', false, '', [evidence], privacy.evidenceToken!),
+    /Claim evidence or review changed/);
+  assert.equal(content.state(project).claims.find(({ id }) => id === privacy.id)?.status, 'unverified');
+  const previousToken = token(privacy.id);
+  content.markClaim(project, draft.revision, privacy.id, 'disputed', false, 'The statement omits a condition.', [evidence], previousToken);
+  assert.notEqual(token(privacy.id), previousToken);
+  assert.throws(() => content.markClaim(project, draft.revision, privacy.id,
+    'verified', false, '', [evidence], previousToken),
+    /Claim evidence or review changed/);
+  assert.throws(() => content.markClaim(project, draft.revision, pricing.id,
+    'partially verified', false, '', [official], token(privacy.id)),
+    /Claim evidence or review changed/);
+  content.markClaim(project, draft.revision, pricing.id, 'partially verified', false, '', [official], token(pricing.id));
   const review = { verdict: 'verified' as const, evidence: [], rights: 'Original wording with source attribution.' };
   assert.throws(() => content.review(project, draft.revision, review, true), /block production approval/);
   const reopened = new StudioDatabase(path);
@@ -202,13 +221,19 @@ test('Claim research targets imported Somali wording, filters irrelevant coverag
     const saved = new ContentService(reopened, { structured: async () => { throw new Error('Unexpected Gemini request'); } });
     assert.deepEqual(saved.state(project).claims.map(({ status }) => status), ['partially verified', 'disputed']);
   } finally { reopened.close(); }
-  content.markClaim(project, draft.revision, pricing.id, 'verified', false, '', [official]);
-  content.markClaim(project, draft.revision, privacy.id, 'verified', false, 'Checked wording against the setting.', [evidence]);
+  content.markClaim(project, draft.revision, pricing.id, 'verified', false, '', [official], token(pricing.id));
+  content.markClaim(project, draft.revision, privacy.id, 'verified', false, 'Checked wording against the setting.', [evidence], token(privacy.id));
   content.review(project, draft.revision, review, true);
+  const verifiedToken = token(privacy.id);
   content.addClaimSource(project, draft.revision, privacy.id, evidence, 'Official privacy page', 'Materially changed passage.');
+  assert.notEqual(token(privacy.id), verifiedToken);
+  assert.throws(() => content.markClaim(project, draft.revision, privacy.id,
+    'verified', false, 'Stale review', [evidence], verifiedToken),
+    /Claim evidence or review changed/);
+  assert.equal(content.state(project).claims.find(({ id }) => id === privacy.id)?.status, 'unverified');
   assert.equal(content.state(project).review, null);
   assert.throws(() => scripts.review(project, draft.revision, 'approved'), /review/);
-  content.markClaim(project, draft.revision, privacy.id, 'verified', false, 'Reviewed replacement.', [evidence]);
+  content.markClaim(project, draft.revision, privacy.id, 'verified', false, 'Reviewed replacement.', [evidence], token(privacy.id));
   content.review(project, draft.revision, review, true);
   const approved = scripts.review(project, draft.revision, 'approved');
   const before = content.state(project);
@@ -308,4 +333,297 @@ test('approved narration produces feature-specific searches while retaining the 
   assert.ok(claims.every(({ text }) => text === narration));
   assert.equal(productResearchMismatch('Google Gemini AI', "How Gemini is changing the game for Golden State's organization and fans."), true);
   assert.equal(productResearchMismatch('Google Gemini upload files', 'Upload and analyze files in Gemini Apps'), false);
+});
+
+
+test('Claim evidence tokens reject malformed IPC requests and cross-project or revision reuse', (t) => {
+  const { content, project, second, original, invoke, calls } = fixture(t);
+
+  const narration = 'Ma ogtahay? Google Gemini waxaa lagu heli karaa bilaash. La wadaag asxaabta.';
+
+  const firstSource = invoke(contentChannels.saveSource, {
+    ...original, project, text: narration,
+  }) as ImportSource;
+
+  const secondSource = invoke(contentChannels.saveSource, {
+    ...original, project: second, text: narration,
+  }) as ImportSource;
+
+  const first = content.draft(project, firstSource.id, 0, narration, 'Somali', false);
+  const other = content.draft(second, secondSource.id, 0, narration, 'Somali', false);
+
+  const url = 'https://support.google.com/gemini/answer/16275805';
+
+  const firstClaim = content.state(project).claims[0];
+  const otherClaim = content.state(second).claims[0];
+
+  assert.ok(firstClaim);
+  assert.ok(otherClaim);
+  assert.equal(firstClaim.id, otherClaim.id);
+
+  const evidence = content.addClaimSource(
+    project, first.revision, firstClaim.id,
+    url, 'Gemini Apps limits', 'Free access is subject to feature limits.',
+  );
+
+  const otherEvidence = content.addClaimSource(
+    second, other.revision, otherClaim.id,
+    url, 'Gemini Apps limits', 'Free access is subject to feature limits.',
+  );
+
+  assert.ok(evidence.evidenceToken);
+  assert.ok(otherEvidence.evidenceToken);
+  assert.notEqual(evidence.evidenceToken, otherEvidence.evidenceToken);
+
+  const request = {
+    project,
+    revision: first.revision,
+    claim: firstClaim.id,
+    status: 'verified',
+    excluded: false,
+    note: 'Reviewed source passage.',
+    supporting: [url],
+    evidenceToken: evidence.evidenceToken,
+  };
+
+  for (const invalid of [undefined, null, '', 'invalid', 'a'.repeat(63), 'z'.repeat(64), 123]) {
+    assert.throws(() => invoke(contentChannels.markClaim, {
+      ...request, evidenceToken: invalid,
+    }), /current claim evidence token/);
+  }
+
+  assert.throws(() => invoke(contentChannels.markClaim, {
+    ...request,
+    project: second,
+    revision: other.revision,
+  }), /Claim evidence or review changed/);
+
+  assert.equal(content.state(second).claims[0].status, 'unverified');
+
+  invoke(contentChannels.markClaim, request);
+  assert.equal(content.state(project).claims[0].status, 'verified');
+
+  assert.throws(() => invoke(contentChannels.markClaim, request),
+    /Claim evidence or review changed/);
+
+  const revised = content.draft(
+    project, firstSource.id, first.revision,
+    narration + ' Mahadsanid.', 'Somali', false,
+  );
+
+  assert.notEqual(revised.revision, first.revision);
+
+  assert.throws(() => invoke(contentChannels.markClaim, request),
+    /current saved script revision/);
+
+  const revisedClaim = content.state(project).claims.find(
+    ({ id }) => id === firstClaim.id,
+  );
+
+  assert.ok(revisedClaim);
+  assert.equal(revisedClaim.status, 'unverified');
+
+  const revisedEvidence = content.addClaimSource(
+    project, revised.revision, revisedClaim.id,
+    url, 'Gemini Apps limits', 'Free access is subject to feature limits.',
+  );
+
+  assert.notEqual(revisedEvidence.evidenceToken, evidence.evidenceToken);
+
+  assert.throws(() => invoke(contentChannels.markClaim, {
+    ...request,
+    revision: revised.revision,
+  }), /Claim evidence or review changed/);
+
+  invoke(contentChannels.markClaim, {
+    ...request,
+    revision: revised.revision,
+    evidenceToken: revisedEvidence.evidenceToken,
+  });
+
+  assert.equal(content.state(project).claims.find(
+    ({ id }) => id === revisedClaim.id,
+  )?.status, 'verified');
+
+  assert.equal(content.state(second).claims[0].status, 'unverified');
+  assert.equal(calls.length, 0);
+});
+
+
+function standaloneClaimFixture(t: TestContext) {
+  const base = fixture(t);
+  const { scripts, project, content } = base;
+
+  const draft = scripts.save(project, 0, {
+    narration: {
+      hook: 'Ma ogtahay?',
+      body: 'Google Gemini waxaa lagu heli karaa bilaash.',
+      close: 'La wadaag asxaabta.',
+    },
+    onScreen: 'Follow Me',
+    citations: { hook: [], body: [], close: [] },
+  });
+
+  const claim = content.state(project).claims.find(
+    ({ text }) => text.includes('bilaash'),
+  );
+  assert.ok(claim);
+
+  const url = 'https://support.google.com/gemini/answer/16275805';
+  content.addClaimSource(
+    project, draft.revision, claim.id, url,
+    'Fixture pricing evidence',
+    'Google Gemini offers free access with feature limits.',
+  );
+
+  const current = content.state(project).claims.find(
+    ({ id }) => id === claim.id,
+  );
+  assert.ok(current?.evidenceToken);
+
+  content.markClaim(
+    project, draft.revision, claim.id,
+    'verified', false, 'Reviewed fixture evidence.',
+    [url], current.evidenceToken,
+  );
+
+  const reviewed = content.state(project).claims.find(
+    ({ id }) => id === claim.id,
+  );
+  assert.ok(reviewed?.evidenceToken);
+  assert.equal(reviewed.status, 'verified');
+
+  return { ...base, draft, reviewed, url };
+}
+
+test('Standalone script approval transfers unchanged claim reviews', (t) => {
+  const { scripts, project, content, draft, reviewed, calls } =
+    standaloneClaimFixture(t);
+
+  const approved = scripts.review(
+    project, draft.revision, 'approved',
+  );
+
+  assert.equal(approved.revision, draft.revision + 1);
+  assert.equal(approved.state, 'approved');
+
+  const transferred = content.state(project).claims.find(
+    ({ id }) => id === reviewed.id,
+  );
+
+  assert.ok(transferred);
+  assert.equal(transferred.status, 'verified');
+  assert.deepEqual(transferred.sources, reviewed.sources);
+  assert.deepEqual(transferred.supporting, reviewed.supporting);
+  assert.deepEqual(transferred.reviewed, reviewed.reviewed);
+  assert.notEqual(transferred.evidenceToken, reviewed.evidenceToken);
+
+  assert.equal(calls.length, 0);
+});
+
+test('Changed scripts and non-draft predecessors cannot inherit claim reviews', (t) => {
+  const { data, db, project, draft, reviewed, calls } =
+    standaloneClaimFixture(t);
+
+  const changed = data.addVersion(
+    project, draft.revision,
+    { ...draft, onScreen: 'Changed title. Follow Me' },
+    'approved', 'review',
+  );
+
+  const count = (revision: number) => Number(
+    db.db.prepare(
+      'SELECT count(*) AS count FROM content_claim_checks WHERE project=? AND revision=?',
+    ).get(project, revision)?.count,
+  );
+
+  assert.equal(count(draft.revision), 1);
+  assert.equal(count(changed.revision), 0);
+
+  const payload = { ...reviewed };
+  delete payload.evidenceToken;
+
+  db.db.prepare(
+    'INSERT INTO content_claim_checks VALUES (?,?,?,?)',
+  ).run(
+    project, changed.revision, reviewed.id,
+    JSON.stringify(payload),
+  );
+
+  const next = data.addVersion(
+    project, changed.revision, changed,
+    'approved', 'review',
+  );
+
+  assert.equal(count(changed.revision), 1);
+  assert.equal(count(next.revision), 0);
+
+  const second = db.create({
+    title: 'Independent project',
+    category: 'Technology',
+    notes: '',
+  }).id;
+
+  const initial = data.addVersion(
+    second, 0, draft, 'approved', 'review',
+  );
+
+  assert.equal(initial.revision, 1);
+  assert.equal(Number(db.db.prepare(
+    'SELECT count(*) AS count FROM content_claim_checks WHERE project=?',
+  ).get(second)?.count), 0);
+
+  assert.equal(calls.length, 0);
+});
+
+test('Claim transfer failure rolls back script approval atomically', (t) => {
+  const { db, data, scripts, content, project, draft, reviewed, calls } =
+    standaloneClaimFixture(t);
+
+  db.db.exec(`
+    CREATE TRIGGER simulated_claim_transfer_failure
+    BEFORE INSERT ON content_claim_checks
+    WHEN NEW.revision = ${draft.revision + 1}
+    BEGIN
+      SELECT RAISE(ABORT, 'simulated claim transfer failure');
+    END;
+  `);
+
+  assert.throws(
+    () => scripts.review(project, draft.revision, 'approved'),
+    /simulated claim transfer failure/,
+  );
+
+  assert.equal(
+    data.version(project, draft.revision + 1),
+    undefined,
+  );
+
+  assert.equal(data.versions(project).length, 1);
+  assert.equal(data.versions(project)[0].state, 'draft');
+
+  assert.deepEqual(
+    content.state(project).claims.find(
+      ({ id }) => id === reviewed.id,
+    ),
+    reviewed,
+  );
+
+  db.db.exec('DROP TRIGGER simulated_claim_transfer_failure');
+
+  const approved = scripts.review(
+    project, draft.revision, 'approved',
+  );
+
+  assert.equal(approved.state, 'approved');
+  assert.equal(approved.revision, draft.revision + 1);
+
+  assert.equal(
+    content.state(project).claims.find(
+      ({ id }) => id === reviewed.id,
+    )?.status,
+    'verified',
+  );
+
+  assert.equal(calls.length, 0);
 });

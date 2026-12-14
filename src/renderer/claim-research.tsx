@@ -12,23 +12,30 @@ export function ClaimResearch({ project, revision, back }: { project: string; re
     let current = true;
     void api.state(project).then((state) => {
       if (!current) return;
-      if (state.script?.revision === revision && state.script.state === 'draft') setClaims(state.claims);
-      else setError('The saved draft changed. Return to Content Import and open Fact Check again.');
+      if (state.script?.revision === revision &&
+          (state.script.state === 'draft' ||
+            (state.script.state === 'approved' && !state.script.imported))) {
+        setClaims(state.claims);
+        setError('');
+      } else {
+        setClaims(undefined);
+        setError('The saved script changed or is read-only. Reopen Fact Check for the current revision.');
+      }
     }).catch((failure: unknown) => { if (current) setError(errorText(failure)); });
     return () => { current = false; };
   }, [project, revision]);
 
   return <div className="ai-stack">
     <section className="card panel">
-      <h2>Claims from the imported script</h2>
-      <button className="secondary" onClick={back}>Return to Content Import</button>
+      <h2>Script Fact Check</h2>
+      <button className="secondary" onClick={back}>Return to previous workspace</button>
       <p>Script revision {revision}. Review each suggested factual sentence. Look up a claim, or add a source you checked yourself. Search results are leads until you record a verdict.</p>
       <p className="muted">Public search sends the editable keywords to public indexes. It uses no Gemini requests. Exclude a non-factual sentence only after checking the wording.</p>
       {error && <p role="alert">{error}</p>}
       {!error && !claims && <p role="status">Loading the saved script’s claims…</p>}
-      {claims?.length === 0 && <p>No candidate claims were found. Reread the exact narration and confirm the factual review in Content Import.</p>}
+      {claims?.length === 0 && <p>No candidate claims were found automatically. Reread the exact narration before confirming factual review.</p>}
     </section>
-    {claims?.map((claim) => <ClaimCard key={claim.id} project={project} revision={revision} initial={claim} />)}
+    {claims?.map((claim) => <ClaimCard key={`${project}:${revision}:${claim.id}`} project={project} revision={revision} initial={claim} />)}
   </div>;
 }
 
@@ -54,10 +61,11 @@ function ClaimCard({ initial, project, revision }: { initial: ScriptClaim; proje
     try {
       const updated = await work();
       setClaim(updated);
-      if (claim.status !== updated.status || claim.supporting.length !== updated.supporting.length) {
-        setVerdict(updated.status);
-        setSupporting(updated.supporting);
-      }
+      setVerdict(updated.status);
+      setSupporting(updated.supporting);
+      setExcluded(updated.excluded);
+      setNote(updated.note);
+      setQuery(updated.query);
       setMessage(status);
     } catch (problem) { setError(errorText(problem)); }
     finally { setBusy(false); }
@@ -66,6 +74,11 @@ function ClaimCard({ initial, project, revision }: { initial: ScriptClaim; proje
   return <section className="card panel">
     <div className="panel-heading"><h3>Script claim</h3><strong>{claim.excluded ? 'Excluded as non-factual' : claim.status}</strong></div>
     <p className="user-text">{claim.text}</p>
+    {claim.reviewed ? <p className="muted">
+      Reviewed by local editor · {new Date(claim.reviewed.at).toLocaleString()}
+    </p> : <p className="muted">
+      No current recorded review. Check the evidence and save a verdict.
+    </p>}
     <fieldset disabled={busy}>
       <label>Claim search keywords<input maxLength={120} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <button className="secondary" disabled={!query.trim()}
@@ -94,7 +107,7 @@ function ClaimCard({ initial, project, revision }: { initial: ScriptClaim; proje
             const item = await api.addClaimSource({ ...scope, url, title, excerpt });
             setUrl(''); setTitle(''); setExcerpt('');
             return item;
-          }, 'Source saved. Record your verdict separately.');
+          }, 'Source saved. New or changed evidence requires a fresh verdict.');
         }}>
           <label>Public HTTPS source<input required maxLength={2048} value={url} onChange={(event) => setUrl(event.target.value)} /></label>
           <label>Source title<input required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
@@ -109,9 +122,25 @@ function ClaimCard({ initial, project, revision }: { initial: ScriptClaim; proje
       </select></label>}
       <label>{excluded ? 'Reason for excluding this sentence' : 'Verification notes'}<textarea rows={2} maxLength={700} value={note}
         onChange={(event) => setNote(event.target.value)} /></label>
-      <button disabled={excluded ? !note.trim() : verdict !== 'unverified' && !supporting.length}
-        onClick={() => void run(() => api.markClaim({ ...scope, status: excluded ? 'unverified' : verdict,
-          note, excluded, supporting: excluded ? [] : supporting }), 'Claim review saved.')}>Save claim review</button>
+      <button disabled={!claim.evidenceToken ||
+          (excluded ? !note.trim() : verdict !== 'unverified' && !supporting.length)}
+        onClick={() => void run(async () => {
+          const evidenceToken = claim.evidenceToken;
+          if (!evidenceToken) {
+            throw new Error('Reopen Fact Check to load the current evidence.');
+          }
+          return api.markClaim({
+            ...scope,
+            status: excluded ? 'unverified' : verdict,
+            note,
+            excluded,
+            supporting: excluded ? [] : supporting,
+            evidenceToken,
+          });
+        }, 'Claim review saved.')}>Save claim review</button>
+      {!claim.evidenceToken && <p role="alert">
+        Reopen Fact Check to load the current evidence before saving.
+      </p>}
       {excluded && !note.trim() && <p>Enter a reason to save the exclusion.</p>}
       {!excluded && verdict !== 'unverified' && !supporting.length && <p>Select at least one source you checked for this verdict.</p>}
     </fieldset>

@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Batches 02A, 02B, 02C and 03 are recorded at `35568f9`, `e1c7f3b`, `de01d6b` and `1e3a8b4`. Batch 04A implementation and executed verification are complete. See [BATCH_04A.md](BATCH_04A.md). The next planned scope is Batch 04B: Deep Research and Fact Checking. [HANDOVER.md](HANDOVER.md) records the evidence, recovery instructions and resume boundary. The phase sections below preserve the requirements and acceptance criteria. Resume only with explicit authorization for a named phase and scope.
+Batches 02A, 02B, 02C and 03 are recorded at `35568f9`, `e1c7f3b`, `de01d6b` and `1e3a8b4`. Batch 04A implementation and executed verification are complete. See [BATCH_04A.md](BATCH_04A.md). Batch 04B implementation and executed verification are complete. See [BATCH_04B.md](BATCH_04B.md). The next planned scope is Batch 04C: Video Analyzer and Quality Control. [HANDOVER.md](HANDOVER.md) records the evidence, recovery instructions and resume boundary. The phase sections below preserve the requirements and acceptance criteria. Resume only with explicit authorization for a named phase and scope.
 
 | Phase | Implemented | Open |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ All three Phase 7B subphases verified and approved, with the canonical timeline,
 ### Batch 04 implementation sequence
 
 - **04A — AI Director and Automation:** implemented and verified within the recorded local scope. See [BATCH_04A.md](BATCH_04A.md).
-- **04B — Deep Research and Fact Checking:** next planned scope.
+- **04B — Deep Research and Fact Checking:** complete. See [BATCH_04B.md](BATCH_04B.md).
 - **04C — Video Analyzer and Quality Control:** pending.
 - **04D — Advanced Flow and Integration:** pending.
 

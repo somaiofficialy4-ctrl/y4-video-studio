@@ -65,7 +65,7 @@ See [BATCH_04A.md](BATCH_04A.md) for verification details and remaining boundari
 
 ## Review boundaries
 
-- Human review covers actual speech-to-shot meaning, visual relevance, glyph rendering and overlays, branding and outro wording, and factual disputes. Metadata overlap and related numeric differences are signals. Legacy title layouts still require visual inspection. Deep Research ingestion and complete revision-bound claim mapping for non-imported scripts remain open in the original Phase 8 roadmap.
+- Human review covers actual speech-to-shot meaning, visual relevance, glyph rendering and overlays, branding and outro wording, and factual disputes. Metadata overlap and related numeric differences are signals. Legacy title layouts still require visual inspection. Batch 04B delivers assisted Deep Research ingestion and revision-bound review of extracted claims for standalone scripts. Human review remains necessary because automatic claim extraction is heuristic.
 - Publication remains manual. Native full-duration typography and target-device performance are Phase 12 checks.
 
 ## Manual verification
@@ -73,3 +73,19 @@ See [BATCH_04A.md](BATCH_04A.md) for verification details and remaining boundari
 1. Run `npm start` and open **AI Director** for an existing project. Choose a starting point, open the project conversation if needed, propose a plan and approve it. Check the next recommended action before applying it.
 2. For a complete supplied script, import it through **Content Import** and finish factual and reuse review. Use an approved take and licensed moving footage. Check scene look proposals and confirm that manual overrides still appear after applying and undoing the timeline revision.
 3. Approve the current design, open **Video Preview**, and generate a production review in each orientation. Inspect the technical findings, scene cuts, text, original logo and ending before marking each orientation reviewed. Approve production, then change a timeline or design setting and confirm that approval becomes outdated.
+
+
+## Checkpoint · Batch 04B — Deep Research and Fact Checking
+
+Completed 2026-12-14. See [BATCH_04B.md](BATCH_04B.md).
+
+- Manual Gemini Deep Research browser handoff and local report import.
+- Explicit consent bound to report contents and research scope.
+- Imported findings remain unverified until independently reviewed.
+- Standalone and imported script claim review.
+- Revision-bound evidence tokens and stale review rejection.
+- Atomic transfer of unchanged draft claim reviews on script approval.
+- Director factual approval includes current claim and source evidence.
+- Strict regression: 221 tests, 217 passed, zero failed, four skipped.
+- Electron Research smoke and existing regression workflows passed.
+- Next scope: Batch 04C — Video Analyzer and Quality Control.

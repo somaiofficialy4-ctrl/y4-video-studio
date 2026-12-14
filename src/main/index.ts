@@ -540,6 +540,256 @@ async function launch(): Promise<void> {
       })()
     `);
     console.log(flowSmoke);
+
+    if (process.env.Y4_VERIFY_RESEARCH === '1') {
+      const researchSmoke = await window.webContents.executeJavaScript(`
+        (async () => {
+          ${smokeNavigation}
+
+          const wait = async (read, label) => {
+            for (let attempt = 0; attempt < 240; attempt++) {
+              const result = read();
+              if (result) return result;
+              await new Promise(resolve => setTimeout(resolve, 30));
+            }
+            throw new Error(label + ' did not appear');
+          };
+
+          const check = (condition, message) => {
+            if (!condition) throw new Error(message);
+          };
+
+          const button = (name, root = document) =>
+            [...root.querySelectorAll('button')]
+              .find(node => node.textContent.trim() === name);
+
+          const edit = (element, value) => {
+            Object.getOwnPropertyDescriptor(
+              Object.getPrototypeOf(element), 'value'
+            ).set.call(element, value);
+            element.dispatchEvent(new Event(
+              element.tagName === 'SELECT' ? 'change' : 'input',
+              { bubbles: true }
+            ));
+          };
+
+          const project = (await window.studio.list())
+            .find(item => item.title === 'AI desktop feed fixture')?.id;
+
+          check(project, 'Research smoke project missing');
+
+          await tool('Research Center');
+
+          const panel = await wait(
+            () => document.querySelector(
+              '[aria-label="Gemini Deep Research"]'
+            ),
+            'Deep Research panel'
+          );
+
+          const topic = 'Batch 04B local research fixture';
+          const reportText = 'Synthetic research fixture. Independent verification required.';
+          const sourceUrl = 'https://example.com/research-fixture';
+
+          const topicInput = await wait(
+            () => document.querySelector('input[placeholder="Example: AI news or a software comparison"]'),
+            'Research topic'
+          );
+
+          edit(topicInput, topic);
+
+          await wait(
+            () => panel.querySelector('textarea[readonly]')?.value.includes(topic),
+            'Research brief'
+          );
+
+          const report = panel.querySelector(
+            'textarea[placeholder="Paste the complete Gemini Deep Research report here."]'
+          );
+
+          const links = panel.querySelector(
+            'textarea[placeholder="Up to twelve public HTTPS source URLs, one per line."]'
+          );
+
+          const consent = panel.querySelector('input[type=checkbox]');
+          const submit = () => button('Import Deep Research report', panel);
+
+          check(report && links && consent && submit(),
+            'Import controls missing');
+
+          edit(report, reportText);
+          edit(links, sourceUrl);
+
+          check(submit().disabled, 'Import enabled without consent');
+
+          consent.click();
+
+          await wait(() => !submit().disabled, 'Authorized import');
+
+          edit(report, reportText + ' Changed.');
+
+          await wait(
+            () => !consent.checked && submit().disabled,
+            'Consent reset after report change'
+          );
+
+          edit(report, reportText);
+
+          await new Promise(resolve => setTimeout(resolve, 100));
+
+          check(!consent.checked && submit().disabled,
+            'Previous consent was restored after reverting report');
+
+          consent.click();
+
+          await wait(() => !submit().disabled, 'Fresh consent');
+
+          submit().click();
+
+          await wait(
+            () => [...document.querySelectorAll('.research-row')]
+              .find(node => node.textContent.includes(topic) &&
+                node.textContent.includes('Manual browser import') &&
+                node.textContent.includes('Unverified')),
+            'Saved unverified report'
+          );
+
+          const scopes = await Promise.all([
+            window.studioResearch.reports(null),
+            ...(await window.studio.list()).map(
+              item => window.studioResearch.reports(item.id)
+            )
+          ]);
+
+          const saved = scopes.flat().find(
+            item => item.query === topic && item.deepResearch
+          );
+
+          check(saved?.deepResearch.text === reportText,
+            'Original imported report was not preserved');
+
+          check(saved.deepResearch.method === 'manual-browser-import',
+            'Incorrect import provenance');
+
+          check(saved.claims.length === 0 &&
+            saved.sources.length === 1 &&
+            saved.sources[0].excerpt === '' &&
+            saved.sources[0].kind === 'user-link',
+            'Imported research was incorrectly treated as verified evidence');
+
+          await tool('Script Editor');
+
+          const picker = await wait(
+            () => [...document.querySelectorAll('select')]
+              .find(node => [...node.options].some(
+                option => option.value === project
+              )),
+            'Script project picker'
+          );
+
+          edit(picker, project);
+
+          await wait(
+            () => button('Fact Check') &&
+              !button('Fact Check').disabled,
+            'Standalone Fact Check button'
+          );
+
+          button('Fact Check').click();
+
+          await wait(
+            () => [...document.querySelectorAll('h2')]
+              .some(node => node.textContent === 'Script Fact Check'),
+            'Fact Check workspace'
+          );
+
+          const state = await window.studioContent.state(project);
+
+          check(state.script?.state === 'approved' &&
+            !state.script.imported,
+            'Standalone approved script missing');
+
+          const claim = state.claims[0];
+
+          check(claim?.evidenceToken,
+            'Revision-bound claim evidence token missing');
+
+          const card = await wait(
+            () => [...document.querySelectorAll('section.card')]
+              .find(node => node.querySelector('.user-text')?.textContent === claim.text),
+            'Claim review card'
+          );
+
+          const details = card.querySelector('details');
+          details.open = true;
+
+          const form = details.querySelector('form');
+          const fields = form.querySelectorAll('input');
+
+          edit(fields[0], sourceUrl);
+          edit(fields[1], 'Synthetic local evidence fixture');
+          edit(form.querySelector('textarea'),
+            'Synthetic passage for local integration testing only.');
+
+          button('Add source', form).click();
+
+          await wait(
+            () => card.textContent.includes('Source saved.'),
+            'Manual claim evidence'
+          );
+
+          const supporting = await wait(
+            () => card.querySelector('.source-list input[type=checkbox]'),
+            'Supporting source checkbox'
+          );
+
+          supporting.click();
+
+          edit(card.querySelector('select'), 'verified');
+
+          await wait(
+            () => !button('Save claim review', card).disabled,
+            'Enabled claim review'
+          );
+
+          button('Save claim review', card).click();
+
+          await wait(
+            () => card.textContent.includes('Claim review saved.'),
+            'Saved claim review'
+          );
+
+          const reviewed = (await window.studioContent.state(project))
+            .claims.find(item => item.id === claim.id);
+
+          check(reviewed?.status === 'verified' &&
+            reviewed.reviewed?.reviewer === 'local-editor' &&
+            reviewed.evidenceToken !== claim.evidenceToken,
+            'Claim review persistence or evidence token rotation failed');
+
+          const rejected = await window.studioContent.markClaim({
+            project,
+            revision: state.script.revision,
+            claim: claim.id,
+            status: 'verified',
+            excluded: false,
+            note: 'Stale token replay fixture',
+            supporting: [sourceUrl],
+            evidenceToken: claim.evidenceToken
+          }).then(() => false, () => true);
+
+          check(rejected, 'Stale evidence token was accepted');
+
+          button('Return to previous workspace').click();
+
+          await wait(() => button('Fact Check'), 'Script Editor return');
+
+          return 'Batch 04B Electron smoke verified Deep Research consent reset, local import, unverified provenance, standalone Fact Check, saved verdict and stale evidence rejection.';
+        })()
+      `);
+      console.log(researchSmoke);
+    }
+
     if (!voice || !design || !proofEngine) throw new Error('Design services unavailable.');
     await smokeDesign({ window, page, directory: smokeDirectory, database, media, voice, design, proofEngine });
     if (operationsSmoke) {

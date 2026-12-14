@@ -100,6 +100,19 @@ export class ResearchEngine {
   retry(id: string): Promise<ResearchReport> {
     const report = this.data.report(id);
     const { project, conversation } = this.data.scope(id);
+
+    // Imported reports remain immutable, unverified research leads.
+    // Retrieve original public sources in a separate research report.
+    if (report.deepResearch) {
+      const urls = report.sources.map(({ url }) => url).slice(0, 12);
+      return this.research({
+        projectId: project,
+        query: report.query,
+        category: null,
+        urls,
+      }, conversation, true);
+    }
+
     const [category, ...originalUrls] = this.data.cached<string[]>('report-input:' + id)?.value ?? [];
     const query = report.query === 'Public links' ? '' : report.query;
     const urls = originalUrls.length || query ? originalUrls : report.sources.slice(0, 3).map(({ url }) => url);

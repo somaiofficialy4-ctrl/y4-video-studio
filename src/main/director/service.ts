@@ -1,5 +1,6 @@
 import { reportEvidence, sourceRelevance } from '../../research-relevance.ts';
 import { readImportReview } from '../content/review.ts';
+import { readClaims } from '../content/claims.ts';
 import { matchingGeminiSettings } from '../../voice-contracts.ts';
 import type { VoiceService } from '../voice/service.ts';
 import { catalog, type TemplateId } from '../../design/catalog.ts';
@@ -86,9 +87,21 @@ export class DirectorService {
       const relevant = claims.filter((claim) => claim[2] === url);
       return relevant.length > 0 && relevant.every((claim) => claim[3] === 'user-verified');
     });
+    const claimChecks = script ? readClaims(this.studio, project, script) : [];
+    const claimsReviewed = claimChecks.every((claim) =>
+      claim.excluded
+        ? Boolean(claim.note.trim())
+        : claim.status === 'verified' &&
+          claim.supporting.length > 0 &&
+          claim.supporting.every((url) => claim.sources.some((source) =>
+            source.url === url && Boolean(source.excerpt.trim()))));
+    const sourceEvidence = research.flatMap((report) => report.sources
+      .filter(({ url }) => citations.includes(url))
+      .map((source) => ({ report: report.id, source })));
     const factKey = script && digest([script.revision, citations, claims,
+      claimChecks, sourceEvidence,
       script.imported ? readImportReview(this.studio, project, script) : null]);
-    const factsReady = !!script && (!!script.imported || (sourcesReviewed && saved.factual === factKey));
+    const factsReady = !!script && (!!script.imported || (sourcesReviewed && claimsReviewed && saved.factual === factKey));
     const design = this.design.state(project);
     const media = this.media.state(project);
     const timeline = this.timeline.state(project);
@@ -163,7 +176,7 @@ export class DirectorService {
         { stage: 'design', ready, detail: ready ? 'Current design and production inputs are approved.' : 'Review the current design, original logo and production blockers.' },
         { stage: 'preview', ready: reviewed.length === 2, detail: `${reviewed.length}/2 orientations reviewed for the current revision.` },
       ],
-      ...(script && !script.imported && sourcesReviewed && !factsReady ? { factToken: digest([revision, factKey]), factMode: citations.length ? 'cited' as const : 'no-claims' as const } : {}),
+      ...(script && !script.imported && sourcesReviewed && claimsReviewed && !factsReady ? { factToken: digest([project, revision, factKey]), factMode: citations.length || claimChecks.some((claim) => !claim.excluded) ? 'cited' as const : 'no-claims' as const } : {}),
       ...(ready && fingerprint ? { reviewToken: digest([revision, fingerprint]) } : {}),
       ...(action ? { next: { action, token: digest([revision, action, script?.revision, media.voice, media.scenes, timeline.epoch, design.revision, looks]),
         ...(action === 'look' ? { looks } : {}) } } : {}),

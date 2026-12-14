@@ -110,11 +110,39 @@ export class ResearchData {
   addVersion(project: string, revision: number, content: ScriptContent & Pick<ScriptVersion, 'imported'>, state: ScriptVersion['state'],
     origin: ScriptVersion['origin']): ScriptVersion {
     const version: ScriptVersion = { ...content, revision: revision + 1, state, origin, created: Date.now() };
-    const result = this.db.prepare(`INSERT INTO script_versions(project, revision, payload)
-      SELECT ?, ?, ? WHERE (SELECT COALESCE(MAX(revision),0) FROM script_versions WHERE project=?)=?`)
-      .run(project, version.revision, JSON.stringify(version), project, revision);
-    if (!result.changes) throw new Error('This script changed. Reload it before saving.');
-    return version;
+    this.db.exec('SAVEPOINT script_version_claims');
+    try {
+      const result = this.db.prepare(`INSERT INTO script_versions(project, revision, payload)
+        SELECT ?, ?, ? WHERE (SELECT COALESCE(MAX(revision),0) FROM script_versions WHERE project=?)=?`)
+        .run(project, version.revision, JSON.stringify(version), project, revision);
+      if (!result.changes) throw new Error('This script changed. Reload it before saving.');
+
+      if (state === 'approved' && origin === 'review' && !version.imported) {
+        const previous = this.version(project, revision);
+        const unchangedDraft = previous?.state === 'draft' &&
+          !previous.imported &&
+          JSON.stringify(previous.narration) === JSON.stringify(version.narration) &&
+          JSON.stringify(previous.citations) === JSON.stringify(version.citations) &&
+          previous.onScreen === version.onScreen &&
+          previous.publicationHeadline === version.publicationHeadline;
+
+        // Transfer claim reviews only for an unchanged draft.
+        // Other versions start without inherited claim verification.
+        if (unchangedDraft) {
+          this.db.prepare(`INSERT INTO content_claim_checks(project, revision, claim, payload)
+            SELECT project, ?, claim, payload FROM content_claim_checks
+            WHERE project=? AND revision=?`)
+            .run(version.revision, project, revision);
+        }
+      }
+
+      this.db.exec('RELEASE SAVEPOINT script_version_claims');
+      return version;
+    } catch (error) {
+      this.db.exec('ROLLBACK TO SAVEPOINT script_version_claims');
+      this.db.exec('RELEASE SAVEPOINT script_version_claims');
+      throw error;
+    }
   }
 
   action(message: number, conversation: string): ActionInfo | undefined {
