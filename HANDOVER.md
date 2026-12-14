@@ -125,3 +125,17 @@ See BATCH_06.md for limitations and pending acceptance tests.
 Manual live testing deferred until the next testing session.
 Next: Batch 07 — Installer & Final Release.
 Strict Free Mode remains active.
+
+## Batch 07 — Local release candidate
+
+Date: 2026-12-14
+
+- Linux AMD64 Debian packaging implemented.
+- Installer: release/y4-video-studio_0.1.0_amd64.deb
+- Tests: 229 passed, 0 failed, 4 skipped.
+- Build and SHA256 verification passed.
+- Preliminary Git history secret scan found zero matches.
+- No installation or public distribution performed.
+- See BATCH_07.md for all remaining acceptance requirements.
+- Next session: back up existing workspace, install the
+  Debian package, and perform manual live testing.

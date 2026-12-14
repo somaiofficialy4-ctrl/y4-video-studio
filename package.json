@@ -16,7 +16,8 @@
     "test": "node scripts/test.mjs",
     "catalog:batch": "node scripts/catalog-batch.mjs",
     "smoke": "npm run build && electron . --y4-smoke",
-    "tiktok:broker": "node scripts/run-tiktok-broker.mjs"
+    "tiktok:broker": "node scripts/run-tiktok-broker.mjs",
+    "package:linux": "bash scripts/package-linux.sh"
   },
   "dependencies": {
     "@google/genai": "3.6.1",

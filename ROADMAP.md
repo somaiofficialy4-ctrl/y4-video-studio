@@ -187,3 +187,17 @@ Integration and resource-safety implementation completed.
 Baseline tests, build, Director and Growth smoke passed.
 See BATCH_06.md for remaining acceptance requirements.
 Next implementation batch: Batch 07 — Installer & Final Release.
+
+### Batch 07 checkpoint — 2026-12-14
+
+Linux installer implementation and baseline regression
+verification completed. Local Debian release candidate built.
+
+See BATCH_07.md for installation instructions, security,
+licensing and outstanding acceptance requirements.
+
+Batch 07E adds private GitHub repository preparation.
+Public distribution remains subject to owner approval,
+license compliance and successful release acceptance.
+
+Next: installed application testing and recovery verification.

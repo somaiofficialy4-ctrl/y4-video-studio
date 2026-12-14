@@ -11,3 +11,7 @@ coverage/
 
 # Private local checkpoint artifacts
 /.y4-checkpoint-*/
+
+release/
+
+/.y4-package-*/
