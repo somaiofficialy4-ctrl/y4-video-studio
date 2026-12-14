@@ -451,6 +451,17 @@ export async function smokeDesign({ window, page, directory, database, media, vo
         plan = await update('pause');
         const halted = plan.status;
         plan = await update('resume');
+        await wait(() => {
+          const progress = document.querySelector('[aria-label="Director production progress"]');
+          const bar = progress?.querySelector('progress');
+          return bar && bar.max === plan.progress.total &&
+            bar.value === plan.progress.completed &&
+            progress.textContent.includes('milestones complete');
+        });
+        await wait(() => {
+          const progress = document.querySelector('[aria-label="Director production progress"]');
+          return progress?.parentElement?.textContent.includes('active · Revision ' + plan.revision);
+        });
         const timeline = await window.studioTimeline.state(project);
         const design = await window.studioDesign.state(project);
         return { halted, status: plan.status, language: plan.language, typography: !!timeline.content.scenes[0].typography, approval: design.approval };

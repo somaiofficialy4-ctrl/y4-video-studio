@@ -215,3 +215,295 @@ test('explicit Director narration authorization is scoped and replay-safe throug
   await assert.rejects(f.reopen(voice).generateVoice(f.project, before.revision, before.voice!.token));
   assert.equal(calls, 1);
 });
+
+test('failed Director narration requires fresh explicit authorization before retry', async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  script(f);
+  f.media.voice = null;
+  f.media.voiceDuration = null;
+
+  let calls = 0;
+
+  const voice = {
+    state: () => ({
+      approved: { revision: 1 },
+      busy: false,
+      versions: [],
+      provider: 'gemini',
+      preferredGemini: {
+        voice: 'Charon', style: '', pronunciation: '',
+      },
+      geminiSettings: {
+        voice: 'Charon', style: '', pronunciation: '',
+      },
+      rate: 0,
+    }),
+    generateSelected: async (input: {
+      provider: string;
+      confirmed: boolean;
+    }) => {
+      assert.equal(input.provider, 'gemini');
+      assert.equal(input.confirmed, true);
+      calls++;
+      if (calls === 1) {
+        throw new Error('Mock provider failure');
+      }
+    },
+  } as unknown as VoiceService;
+
+  const director = f.reopen(voice);
+
+  let plan = director.propose(
+    f.project, 0, 'custom',
+    'Generate narration', 'portrait',
+  );
+
+  plan = director.change(
+    f.project, plan.revision, 'approve',
+  );
+
+  plan = director.change(
+    f.project, plan.revision,
+    'confirm-facts', plan.factToken,
+  );
+
+  assert.ok(plan.voice);
+  const first = plan;
+
+  await assert.rejects(
+    director.generateVoice(
+      f.project, first.revision, first.voice!.token,
+    ),
+    /Mock provider failure/,
+  );
+
+  assert.equal(calls, 1);
+
+  plan = director.state(f.project)!;
+  assert.equal(plan.status, 'interrupted');
+  assert.match(plan.localError ?? '', /Narration generation failed/);
+
+  await assert.rejects(
+    director.generateVoice(
+      f.project, first.revision, first.voice!.token,
+    ),
+  );
+
+  director.advanceAutomatic();
+  assert.equal(calls, 1);
+
+  plan = director.change(
+    f.project, plan.revision, 'resume',
+  );
+
+  assert.equal(plan.status, 'active');
+  assert.equal(plan.localError, undefined);
+  assert.ok(plan.voice);
+
+  await assert.rejects(
+    director.generateVoice(
+      f.project, plan.revision, 'invalid-token',
+    ),
+  );
+
+  assert.equal(calls, 1);
+
+  plan = await director.generateVoice(
+    f.project, plan.revision, plan.voice!.token,
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(plan.voice, undefined);
+});
+
+test('cancelled Director narration can be explicitly authorized again without replaying the old request', async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  script(f);
+  f.media.voice = null;
+  f.media.voiceDuration = null;
+
+  let calls = 0;
+  let cancellations = 0;
+  let rejectPending: ((error: Error) => void) | undefined;
+
+  const voice = {
+    state: () => ({
+      approved: { revision: 1 },
+      busy: false,
+      versions: [],
+      provider: 'gemini',
+      preferredGemini: {
+        voice: 'Charon', style: '', pronunciation: '',
+      },
+      geminiSettings: {
+        voice: 'Charon', style: '', pronunciation: '',
+      },
+      rate: 0,
+    }),
+    generateSelected: async () => {
+      calls++;
+      if (calls === 1) {
+        await new Promise<void>((_resolve, reject) => {
+          rejectPending = reject;
+        });
+      }
+    },
+    cancel: () => {
+      cancellations++;
+      rejectPending?.(new Error('Mock cancellation'));
+    },
+  } as unknown as VoiceService;
+
+  const director = f.reopen(voice);
+  let plan = director.propose(
+    f.project, 0, 'custom', '', 'portrait',
+  );
+
+  plan = director.change(
+    f.project, plan.revision, 'approve',
+  );
+
+  plan = director.change(
+    f.project, plan.revision,
+    'confirm-facts', plan.factToken,
+  );
+
+  const first = plan;
+  assert.ok(first.voice);
+
+  const pending = director.generateVoice(
+    f.project, first.revision, first.voice!.token,
+  );
+
+  const rejected = assert.rejects(
+    pending, /Mock cancellation/,
+  );
+
+  plan = director.state(f.project)!;
+  assert.equal(plan.running, true);
+
+  plan = director.change(
+    f.project, plan.revision, 'cancel',
+  );
+
+  await rejected;
+
+  assert.equal(plan.status, 'cancelled');
+  assert.equal(cancellations, 1);
+  assert.equal(calls, 1);
+  assert.equal(director.state(f.project)?.status, 'cancelled');
+
+  plan = director.propose(
+    f.project, plan.revision,
+    'custom', '', 'portrait',
+  );
+
+  plan = director.change(
+    f.project, plan.revision, 'approve',
+  );
+
+  assert.ok(plan.voice);
+
+  await assert.rejects(
+    director.generateVoice(
+      f.project, first.revision, first.voice!.token,
+    ),
+  );
+
+  assert.equal(calls, 1);
+
+  plan = await director.generateVoice(
+    f.project, plan.revision, plan.voice!.token,
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(plan.voice, undefined);
+});
+
+test('interrupted narration after restart requires a new explicit authorization', async (t) => {
+  const f = fixture();
+  t.after(() => f.db.close());
+  script(f);
+  f.media.voice = null;
+  f.media.voiceDuration = null;
+
+  let calls = 0;
+
+  const voice = {
+    state: () => ({
+      approved: { revision: 1 },
+      busy: false,
+      versions: [],
+      provider: 'gemini',
+      preferredGemini: {
+        voice: 'Charon', style: '', pronunciation: '',
+      },
+      geminiSettings: {
+        voice: 'Charon', style: '', pronunciation: '',
+      },
+      rate: 0,
+    }),
+    generateSelected: async () => {
+      calls++;
+    },
+  } as unknown as VoiceService;
+
+  const director = f.reopen(voice);
+
+  let plan = director.propose(
+    f.project, 0, 'custom', '', 'portrait',
+  );
+
+  plan = director.change(
+    f.project, plan.revision, 'approve',
+  );
+
+  plan = director.change(
+    f.project, plan.revision,
+    'confirm-facts', plan.factToken,
+  );
+
+  const first = plan;
+  assert.ok(first.voice);
+
+  f.db.db.prepare(`
+    UPDATE director_plans
+    SET payload=json_set(
+      payload,'$.pending','voice','$.voiceAttempt',1
+    )
+    WHERE project=?
+  `).run(f.project);
+
+  const restarted = f.reopen(voice);
+
+  plan = restarted.state(f.project)!;
+
+  assert.equal(plan.status, 'interrupted');
+  assert.equal(plan.running, false);
+  assert.match(plan.localError ?? '', /Narration was interrupted/);
+
+  restarted.advanceAutomatic();
+  assert.equal(calls, 0);
+
+  await assert.rejects(
+    restarted.generateVoice(
+      f.project, first.revision, first.voice!.token,
+    ),
+  );
+
+  plan = restarted.change(
+    f.project, plan.revision, 'resume',
+  );
+
+  assert.ok(plan.voice);
+  assert.equal(calls, 0);
+
+  plan = await restarted.generateVoice(
+    f.project, plan.revision, plan.voice!.token,
+  );
+
+  assert.equal(calls, 1);
+  assert.equal(plan.voice, undefined);
+});

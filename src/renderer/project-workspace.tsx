@@ -98,10 +98,10 @@ export function ProjectControls({ project, state, tool, update, open, save }: {
           {plan?.status === 'interrupted' ? 'Retry local production' : state.automaticStarted ? 'Resume automatic production' : 'Start automatic production'}
         </button>
         {state.automaticStarted && <button className="secondary" disabled={busy}
-          onClick={() => update({ ...state, automaticStarted: false })}>Cancel automatic production</button>}
+          onClick={() => update({ ...state, automaticStarted: false })}>Stop automatic production</button>}
       </>}
     </div>
-    {state.mode === 'Automatic' && <p className="muted">Automatic production prepares eligible storyboards, timelines and scene looks in the background. Review the current dependency or approval below.</p>}
+    {state.mode === 'Automatic' && <p className="muted">Automatic production prepares eligible storyboards, timelines and scene looks in the background. Stopping automatic production prevents new background steps; cancel active narration separately in AI Director.</p>}
     {(error || plan?.localError) && <p role="alert" className="error">{error || plan?.localError}</p>}
     <div className="actions"><button className="secondary" disabled={state.stage === 0} onClick={() => move(state.stage - 1)}>Back</button>
       <button className="primary" disabled={state.stage === stages.length - 1} onClick={() => move(state.stage + 1)}>Next</button></div>

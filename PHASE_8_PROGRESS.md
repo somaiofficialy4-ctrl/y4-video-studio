@@ -5,7 +5,7 @@ Phase 7C was manually approved at `c41a855`. Phase 8 is in progress. Phase 9 req
 ## Checkpoint · Approval-gated AI Director
 
 - The Director opens a project-scoped production plan for a custom topic, a trending topic, imported content, or a complete supplied script. The plan shows the current stage, blockers, proposed local work, and links to the existing production modules. Short Somali and English correction requests resolve to a stage locally. The raw request is not stored as memory.
-- SQLite schema 15 stores plan revisions, current status, in-flight operations, voice-attempt guards and review fingerprints. The Director requires plan approval, then a current step token for each action. A restart marks interrupted work for review. The current project state determines which steps remain. Narration retries after a Director attempt are handled explicitly in Voice Studio.
+- SQLite schema 15 stores plan revisions, current status, in-flight operations, voice-attempt guards and review fingerprints. The Director requires plan approval, then a current step token for each action. A restart marks interrupted work for review. The current project state determines which steps remain. Narration retries remain explicitly authorized. Batch 04A also supports fresh Director authorization after failure, cancellation or interrupted execution.
 - Script and footage review use the existing content, research and licensing safeguards. The Director preserves the existing import and wording review. For other approved scripts, it requires a human factual and reuse-rights confirmation and checks cited claims against project research. Narration generation uses the existing approved provider settings and free-tier guards. An explicit button identifies Gemini or Edge before the request, and the resulting take still requires Voice Studio review.
 - Local actions build the Storyboard, import it into Timeline Editor and propose scene looks. The recommender draws from the existing dual-engine template and typography catalogs, respects project and scene overrides, and records explicitly accepted or rejected template suggestions in editable AI Memory. The scene-look action saves one Undo/Redo revision.
 - Video Preview adds scene navigation, correction handoff and a separate low-resolution production review at exactly 60 seconds and 30 FPS. Draft preview keeps its dynamic duration. The production review checks encoded frame count, dimensions and audio stream metadata. Final approval requires separately rendered and manually reviewed landscape and portrait copies bound to current script review and production inputs.
@@ -47,6 +47,21 @@ Manual testing at `111b1bd` confirmed plan creation, approval, pause and resume,
 - Read-only project-status requests in Somali, English and mixed language now use the linked SQLite production snapshot before research and action routing. Replies report the saved script, accepted narration, storyboard and footage, timeline, design and production blockers in the detected language. Known timing blockers are localized. Other diagnostics retain their recorded text. Unlinked conversations ask for a project.
 - Replayed the reported wording against the isolated **Content Import Test** snapshot. The Somali response included the accepted 38.60-second narration, four scenes, revision 8 and the production duration blocker. The reply saved chat history and created no research report, proposed action or Gemini request. The original project was untouched.
 - Typecheck, lint, build and the strict regression suite passed. The suite recorded 128 tests passed and three skipped. Focused tests cover alternate Somali and mixed phrasings, English status, real research references and production-change routing. Verification used zero real Gemini requests and zero Flow credits.
+
+## Checkpoint · Batch 04A — AI Director and Automation
+
+- Failed, cancelled and interrupted Director narration requests can be explicitly authorized again.
+- Recovery clears the obsolete attempt guard while preserving revision checks, provider approval and existing take protections.
+- Background automation does not automatically retry narration.
+- Director displays production milestone progress, current operation, recovery errors and approval blockers.
+- Project state refreshes every five seconds while visible and idle.
+- Stopping automatic production prevents new background steps; active narration cancellation remains separate.
+- Added three regression tests covering failure, cancellation and simulated restart recovery.
+- Typecheck, lint, build and strict catalog tests passed: 214 total, 210 passed, zero failed and four skipped.
+- Electron smoke passed with Y4_VERIFY_DIRECTOR=1, including progress display and live revision refresh.
+- No paid services, real Gemini generation or Flow credits were used.
+
+See [BATCH_04A.md](BATCH_04A.md) for verification details and remaining boundaries.
 
 ## Review boundaries
 

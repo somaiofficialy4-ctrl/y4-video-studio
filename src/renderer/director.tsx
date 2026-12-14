@@ -82,6 +82,37 @@ function DirectorWorkspace({ project, projects, openModule, correction }: { proj
     return () => { active = false; };
   }, [project]);
 
+  useEffect(() => {
+    if (busy || generating) return;
+    let active = true;
+    let refreshing = false;
+
+    const timer = window.setInterval(async () => {
+      if (!active || refreshing || document.hidden) return;
+      refreshing = true;
+      try {
+        const current = await window.studioDirector.state(project);
+        if (active) {
+          setPlan((previous) => {
+            if (previous && (!current || current.revision < previous.revision)) {
+              return previous;
+            }
+            return current;
+          });
+        }
+      } catch {
+        // Retain the last known plan during a temporary refresh failure.
+      } finally {
+        refreshing = false;
+      }
+    }, 5000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [project, busy, generating]);
+
   async function run(work: () => Promise<DirectorPlan | null>) {
     setBusy(true); setError('');
     try { setPlan(await work()); }
@@ -143,6 +174,22 @@ function DirectorWorkspace({ project, projects, openModule, correction }: { proj
     {error && <p role="alert">{error}</p>}
     {plan && <section className="card panel">
       <div className="panel-heading"><h2>Production plan</h2><span role="status">{plan.status} · Revision {plan.revision}</span></div>
+      <div aria-label="Director production progress">
+        <p><strong>{Math.round(plan.progress.completed / Math.max(1, plan.progress.total) * 100)}%</strong>
+          {' '}of production milestones complete</p>
+        <progress aria-label="Production milestones complete"
+          max={Math.max(1, plan.progress.total)} value={plan.progress.completed} />
+        <p className="muted">{plan.progress.completed}/{plan.progress.total} milestones complete</p>
+        {(generating || plan.progress.active) && <p role="status">
+          Current operation · {generating ? 'Narration' : plan.progress.active}
+        </p>}
+        {plan.localError && <p role="alert" className="error">{plan.localError}</p>}
+        {!!plan.progress.blockers.length && <details>
+          <summary>Approval blockers ({plan.progress.blockers.length})</summary>
+          <ul>{plan.progress.blockers.map((detail, index) =>
+            <li key={index}>{detail}</li>)}</ul>
+        </details>}
+      </div>
       {plan.focus && <p>{plan.language === 'Somali' ? 'Qorshaha dib u eeg' : 'Review this part of the plan'} · {names[plan.focus]}{plan.focusScene === undefined ? '' : ` · Scene ${plan.focusScene + 1}`}</p>}
       {plan.status === 'interrupted' && <p>The previous operation was interrupted. Review the current project state before resuming.</p>}
       <ol>{plan.steps.map(({ stage, detail, ready }) => <li key={stage}>
@@ -175,7 +222,7 @@ function DirectorWorkspace({ project, projects, openModule, correction }: { proj
           <button className="secondary" disabled={busy} onClick={() => change('cancel')}>Cancel plan</button>}
         {plan.status === 'active' && plan.voice && <button disabled={busy} onClick={() => void generateVoice()}>
           Approve {plan.voice.provider === 'gemini' ? 'Gemini' : 'Edge'} narration request</button>}
-        {(generating || plan.running) && <button className="secondary" onClick={() => void cancelVoice()}>Cancel narration request</button>}
+        {(generating || (plan.running && plan.progress.active === 'voice')) && <button className="secondary" onClick={() => void cancelVoice()}>Cancel narration request</button>}
         {plan.status === 'active' && plan.factToken && <button className="secondary" disabled={busy}
           onClick={() => change('confirm-facts', plan.factToken)}>{plan.factMode === 'no-claims'
             ? 'Confirm no factual claims and cleared reuse rights' : 'Confirm reviewed facts and reuse rights'}</button>}

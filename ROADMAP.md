@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Development is paused at source commit `a2aba713b1eff162819fd3ce76d7c3dd754abb96`. [HANDOVER.md](HANDOVER.md) records the evidence, recovery instructions and resume boundary. The phase sections below preserve the requirements and acceptance criteria. Resume only with explicit authorization for a named phase and scope.
+Batches 02A, 02B, 02C and 03 are recorded at `35568f9`, `e1c7f3b`, `de01d6b` and `1e3a8b4`. Batch 04A implementation and executed verification are complete. See [BATCH_04A.md](BATCH_04A.md). The next planned scope is Batch 04B: Deep Research and Fact Checking. [HANDOVER.md](HANDOVER.md) records the evidence, recovery instructions and resume boundary. The phase sections below preserve the requirements and acceptance criteria. Resume only with explicit authorization for a named phase and scope.
 
 | Phase | Implemented | Open |
 | --- | --- | --- |
@@ -96,6 +96,15 @@ All three Phase 7B subphases verified and approved, with the canonical timeline,
 - Persist AI Director jobs with scoped proposals, state transitions, pause, resume, cancel, retry and distinct generation approvals. Extend Trend Finder, Viral Hook Generator, Somali Script Writer, Prompt Optimizer, storyboard and footage proposals using local rules and optional Gemini within the approved budget. Reuse memory only with approved context. Preview documents what changed and which steps need reapproval.
 - Add assisted Deep Research import and verified citation workflow. Plan optional timestamped video analysis and licensed Flow image-to-video, editing, extension and upscaling as described above. Google outputs remain drafts until reviewed. Add AI Quality Control as optional advice layered on local checks.
 - **Acceptance.** A project can complete fact review, local QC, full preview and approval without Plus or OAuth. Claims and media warnings are actionable. A revised asset invalidates the affected approval. Job restart/cancel avoids duplicate work. Mock denied, paid-only, quota and unsupported model paths. Manual handoff supports input review and compliant import with provenance. Risks include false AI judgments, data retention, changing entitlements and Flow upload restrictions.
+
+### Batch 04 implementation sequence
+
+- **04A — AI Director and Automation:** implemented and verified within the recorded local scope. See [BATCH_04A.md](BATCH_04A.md).
+- **04B — Deep Research and Fact Checking:** next planned scope.
+- **04C — Video Analyzer and Quality Control:** pending.
+- **04D — Advanced Flow and Integration:** pending.
+
+All original Phase 8 requirements remain applicable.
 
 ## Phase 9 — Export Center, Thumbnail Studio, and Social Media Production
 

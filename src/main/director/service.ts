@@ -47,7 +47,14 @@ export class DirectorService {
     private readonly media: MediaService, private readonly timeline: TimelineService, private readonly voice?: VoiceService) {
     this.memory = new AiData(studio.db, false);
     studio.db.prepare(`UPDATE director_plans SET revision=revision+1,
-      payload=json_remove(json_set(payload,'$.status','interrupted'),'$.pending')
+      payload=CASE
+        WHEN json_extract(payload,'$.pending') = 'voice'
+        THEN json_remove(
+          json_set(payload,'$.status','interrupted',
+            '$.localError','Narration was interrupted. Resume and explicitly approve a new request.'),
+          '$.pending','$.voiceAttempt')
+        ELSE json_remove(json_set(payload,'$.status','interrupted'),'$.pending')
+      END
       WHERE json_type(payload,'$.pending') IS NOT NULL`).run();
   }
 
@@ -248,6 +255,7 @@ export class DirectorService {
     if (saved.pending) {
       if (change !== 'cancel' || saved.pending !== 'voice') throw new Error('Wait for the current Director operation.');
       delete saved.pending;
+      delete saved.voiceAttempt;
       saved.status = 'cancelled';
       this.write(project, revision, saved);
       this.voice?.cancel(project);
@@ -313,7 +321,10 @@ export class DirectorService {
     } catch (error) {
       if (this.row(project)?.revision === revision + 1) {
         delete row.saved.pending;
+        delete row.saved.voiceAttempt;
         row.saved.status = 'interrupted';
+        row.saved.localError =
+          'Narration generation failed. Resume and explicitly approve a new request.';
         this.write(project, revision + 1, row.saved);
       }
       throw error;
