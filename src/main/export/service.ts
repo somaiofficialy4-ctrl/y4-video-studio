@@ -7,7 +7,7 @@ import { makeCancelSignal } from '@remotion/renderer';
 import type { Format } from '../../design/contracts.ts';
 import type { ExportJob, ExportState } from '../../export-contracts.ts';
 import type { StudioDatabase } from '../database.ts';
-import { motionRenderBusy, renderMotion } from '../design/render.ts';
+import { motionRenderBusy, renderMotion, reserveMotionRender } from '../design/render.ts';
 import type { DesignService } from '../design/service.ts';
 import type { DirectorService } from '../director/service.ts';
 import { verifyMaster } from './verify.ts';
@@ -31,6 +31,10 @@ export class ExportService {
 
   constructor(private readonly studio: StudioDatabase, private readonly design: DesignService,
     private readonly director: DirectorService, private readonly bundlePath: string) {}
+
+  isBusy(): boolean {
+    return Boolean(this.worker || this.active());
+  }
 
   private active() {
     return this.studio.db.prepare("SELECT * FROM export_jobs WHERE status IN ('queued', 'running')").get() as SavedJob | undefined;
@@ -85,8 +89,15 @@ export class ExportService {
   private complete(job: SavedJob, output: string) {
     const [landscape, portrait] = formats.map((format) => fileStamp(join(output, `${format}.mp4`)));
     if (!landscape || !portrait) throw new Error('The verified master pair is unavailable.');
-    this.studio.db.prepare('INSERT OR REPLACE INTO export_receipts VALUES (?,?,?)').run(job.id, landscape, portrait);
-    this.setStatus(job.id, 'complete', 'Both MP4 masters verified');
+    this.studio.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.studio.db.prepare('INSERT OR REPLACE INTO export_receipts VALUES (?,?,?)').run(job.id, landscape, portrait);
+      this.setStatus(job.id, 'complete', 'Both MP4 masters verified');
+      this.studio.db.exec('COMMIT');
+    } catch (error) {
+      this.studio.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   approval(project: string) {
@@ -143,7 +154,14 @@ export class ExportService {
       // If the app stopped after the atomic directory rename, reconcile the published pair.
       if (ownsStage && !lstatSync(staged, { throwIfNoEntry: false }) && lstatSync(output, { throwIfNoEntry: false })?.isDirectory()) {
         phase = 'recover the published export';
-        for (const format of formats) await verifyMaster(join(output, `${format}.mp4`), format, signal);
+        while (motionRenderBusy()) {
+          await delay(500, undefined, { signal });
+        }
+        signal.throwIfAborted();
+        const release = reserveMotionRender();
+        try {
+          for (const format of formats) await verifyMaster(join(output, `${format}.mp4`), format, signal);
+        } finally { release(); }
         this.complete(job, output);
         return;
       }
@@ -178,7 +196,14 @@ export class ExportService {
           if (!signal.aborted) this.detail = `${index + 1}/2 · ${format} · ${detail}`;
         });
         this.detail = `${index + 1}/2 · Verifying ${format} with FFprobe`;
-        await verifyMaster(join(staged, `${format}.mp4`), format, signal, inputs.state.narrationSeconds!);
+        while (motionRenderBusy()) {
+          await delay(500, undefined, { signal });
+        }
+        signal.throwIfAborted();
+        const release = reserveMotionRender();
+        try {
+          await verifyMaster(join(staged, `${format}.mp4`), format, signal, inputs.state.narrationSeconds!);
+        } finally { release(); }
         this.progress = (index + 1) / formats.length;
       }
       phase = 'publish the verified masters';

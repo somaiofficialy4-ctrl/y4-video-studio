@@ -1,3 +1,4 @@
+import { motionRenderBusy } from '../design/render-lock.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
@@ -96,11 +97,16 @@ export class Operations {
     finally { this.progress = undefined; this.busy = undefined; finish(); }
   }
 
+  isBusy(): boolean {
+    return Boolean(this.busy);
+  }
+
   cancel() { this.busy?.controller.abort(); }
 
   async close() {
     this.closed = true;
     clearInterval(this.scheduler);
+    this.scheduler = undefined;
     const pending = this.busy;
     pending?.controller.abort();
     await pending?.done;
@@ -226,7 +232,7 @@ export class Operations {
   }
 
   startScheduler() {
-    if (this.secondary) return;
+    if (this.secondary || this.closed || this.scheduler) return;
     this.scheduler = setInterval(() => { void this.tick().catch(() => {}); }, 60_000);
     this.scheduler.unref();
     void this.tick().catch(() => {});
@@ -235,6 +241,7 @@ export class Operations {
   async tick(now = Date.now()) {
     const schedule = this.get<BackupSchedule>('schedule');
     if (this.busy || this.closed || !schedule?.next || schedule.next > now || schedule.hours <= 0) return;
+    if (motionRenderBusy() || this.assets.exports?.isBusy?.()) return;
     // Advance before work so a persistent disk or connection failure cannot cause a retry loop.
     this.set('schedule', { ...schedule, next: now + schedule.hours * 3600_000, error: undefined });
     try {

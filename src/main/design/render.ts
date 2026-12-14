@@ -1,3 +1,5 @@
+import { motionRenderBusy, reserveMotionRender } from './render-lock.ts';
+export { motionRenderBusy, reserveMotionRender } from './render-lock.ts';
 import { contextualQuality, inspectQualityLog } from './quality.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -115,15 +117,8 @@ type RenderRequest = {
 };
 
 // Both engines share the render slot, approval gates and narration mux.
-let activeRender = false;
-export const motionRenderBusy = () => activeRender;
-export function reserveMotionRender() {
-  if (activeRender) throw new Error('Wait for the current local render to complete.');
-  activeRender = true;
-  return () => { activeRender = false; };
-}
 export async function renderMotion({ bundlePath, state, files, format, outputLocation, cancelSignal, profile, proofStart = 0, proofFrames = 3 * fps, onProgress }: RenderRequest) {
-  if (activeRender) throw new Error('Wait for the current local render to complete.');
+  if (motionRenderBusy()) throw new Error('Wait for the current local render to complete.');
   if (profile === 'preview' && !needsEncodedPreview(state)) throw new Error('The current design uses the live Remotion preview.');
   const designProof = profile === 'proof' || profile === 'outro-proof';
   if (!designProof && profile !== 'preview' && state.issues.length) throw new Error(state.issues[0]);
@@ -147,7 +142,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
   cancelSignal(() => controller.abort());
   const frameCount = to - from + 1;
   const runs = visualSegments(state, from, to + 1, profile === 'preview' ? state.preview.outroFrom : outroStart);
-  activeRender = true;
+  const releaseRender = reserveMotionRender();
   let staging: string | undefined;
   let server: Awaited<ReturnType<typeof serveAssets>> | undefined;
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
@@ -259,7 +254,7 @@ export async function renderMotion({ bundlePath, state, files, format, outputLoc
     finally {
       server?.close();
       if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {});
-      activeRender = false;
+      releaseRender();
     }
   }
 }
@@ -302,6 +297,7 @@ export class ProofEngine {
     this.running = job;
     const timeout = setTimeout(job.cancel, profile === 'review' ? 45 * 60_000 : (profile === 'proof' || profile === 'outro-proof') ? 120_000 : 600_000);
     let folder: string | undefined;
+    let releaseVerification: (() => void) | undefined;
     try {
       folder = await mkdtemp(join(tmpdir(), 'y4-motion-'));
       const path = join(folder, 'proof.mp4');
@@ -309,6 +305,7 @@ export class ProofEngine {
         cancelSignal: job.cancelSignal, profile });
       let findings: QualityFinding[] | undefined;
       if (profile === 'review') {
+        releaseVerification = reserveMotionRender();
         const analysis = new AbortController();
         job.cancelSignal(() => analysis.abort());
         await verifyMaster(path, format, analysis.signal, state.narrationSeconds ?? undefined);
@@ -375,8 +372,12 @@ export class ProofEngine {
       return { url: `y4-media://design/proof/${id}`, findings };
     } finally {
       clearTimeout(timeout);
-      if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
-      this.running = undefined;
+      try {
+        if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {});
+      } finally {
+        releaseVerification?.();
+        this.running = undefined;
+      }
     }
   }
 }

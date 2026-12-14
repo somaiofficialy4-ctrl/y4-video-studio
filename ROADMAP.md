@@ -180,3 +180,10 @@ Stable Phase 7–11 contracts, migration and backup recovery. External capabilit
 **Recommended next step**
 
 Verify the recovery checkpoint, then obtain explicit authorization for a specific outstanding phase and scope. Preserve every open requirement above.
+
+### Batch 06 checkpoint — 2026-12-14
+
+Integration and resource-safety implementation completed.
+Baseline tests, build, Director and Growth smoke passed.
+See BATCH_06.md for remaining acceptance requirements.
+Next implementation batch: Batch 07 — Installer & Final Release.

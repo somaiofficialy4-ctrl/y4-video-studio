@@ -111,3 +111,17 @@ permissions are documented in BATCH_05.md.
 Next planned scope: Batch 06 — Integration and Optimization.
 Preserve Strict Free Mode and explicit approval boundaries.
 Resume only with explicit authorization for the named scope.
+
+## Batch 06 checkpoint — 2026-12-14
+
+Shared render lock, verification protection, automatic production
+coordination, transactional export receipts and backup scheduler
+safety implemented.
+
+Validation: 233 tests, 229 passed, 0 failed, 4 skipped.
+Production build and Director/Growth Electron smoke passed.
+
+See BATCH_06.md for limitations and pending acceptance tests.
+Manual live testing deferred until the next testing session.
+Next: Batch 07 — Installer & Final Release.
+Strict Free Mode remains active.

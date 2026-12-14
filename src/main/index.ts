@@ -1,3 +1,4 @@
+import { motionRenderBusy } from './design/render.ts';
 import { verifyWorkspaceLayout } from './workspace-smoke.ts';
 import { PublishingQueue } from './publishing/queue.ts';
 import { registerPublishingQueue } from './publishing/queue-ipc.ts';
@@ -81,6 +82,7 @@ const secondary = !!requestedProfile && app.getPath('userData') === requestedPro
 app.disableHardwareAcceleration();
 protocol.registerSchemesAsPrivileged([{ scheme: 'y4-media', privileges: { standard: true, secure: true, stream: true, corsEnabled: true } }]);
 
+let productionTimer: ReturnType<typeof setInterval> | undefined;
 let window: BrowserWindow | null = null;
 let database: StudioDatabase | undefined;
 let ai: AiService | undefined;
@@ -149,10 +151,18 @@ function registerHandlers(db: StudioDatabase, dataPath: string): void {
   design = new DesignService(db, media, voice, join(dataPath, 'brand'), proofEngine, timeline, typographyFonts);
   const director = new DirectorService(db, design, media, timeline, voice);
   registerDirector(director, handle);
-  const productionTimer = setInterval(() => {
-    try { director.advanceAutomatic(); } catch { /* A workspace can be closed or restored between ticks. */ }
+  productionTimer = setInterval(() => {
+    try {
+      if (exportShutdown || motionRenderBusy() ||
+          exportsService?.isBusy() || operations?.isBusy()) return;
+      director.advanceAutomatic();
+    } catch { /* A workspace can be closed or restored between ticks. */ }
   }, 3_000).unref();
-  app.once('will-quit', () => clearInterval(productionTimer));
+
+  app.once('will-quit', () => {
+    clearInterval(productionTimer);
+    productionTimer = undefined;
+  });
   exportsService = new ExportService(db, design, director, join(__dirname, 'motion'));
   registerExport(exportsService, handle, smokeDirectory ? async () => ({ canceled: false, filePaths: [smokeDirectory] }) : undefined);
   exportsService.resume();
@@ -958,6 +968,8 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   if (exportShutdown) return;
   exportShutdown = true;
+  clearInterval(productionTimer);
+  productionTimer = undefined;
   void Promise.allSettled([exportsService.close(), thumbnails?.close(), publishing?.close(), publishingQueue?.close(), operations?.close()]).finally(() => {
     exportsService = undefined;
     app.quit();
