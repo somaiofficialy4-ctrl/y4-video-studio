@@ -253,6 +253,31 @@ export class DesignService {
     return review?.fingerprint === fingerprint ? review.findings : [];
   }
 
+  async saveAnalysisProxy(project: string, revision: number,
+    format: Format, reviewUrl: string, destination: string) {
+    const inputs = this.productionReviewInputs(project, revision);
+    const source = this.reviewedMaster(project, format, inputs.fingerprint);
+    if (!source || !this.hasReviewRender(project, format, inputs.fingerprint)) {
+      throw new Error('Render the current production review first.');
+    }
+    const mediaId = reviewUrl.match(/^y4-media:\/\/design\/proof\/([a-f0-9-]+)$/i)?.[1];
+    if (!mediaId || this.engine?.file(mediaId).path !== source) {
+      throw new Error('The displayed review is no longer current.');
+    }
+    if (extname(destination).toLowerCase() !== '.mp4') {
+      throw new Error('Choose an MP4 destination.');
+    }
+    inputs.revalidate();
+    await copyFile(source, destination, constants.COPYFILE_EXCL);
+    try {
+      inputs.revalidate();
+    } catch (error) {
+      await rm(destination, { force: true });
+      throw error;
+    }
+    return true;
+  }
+
   async renderProductionReview(project: string, revision: number, format: Format) {
     if (!this.engine) throw new Error('The review encoder is unavailable.');
     const { state, files, revalidate, fingerprint } = this.productionReviewInputs(project, revision);

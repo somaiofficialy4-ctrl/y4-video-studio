@@ -1,6 +1,6 @@
 import type { QualityFinding } from '../../design/contracts.ts';
 
-export function inspectQualityLog(log: string, narrationSeconds: number): QualityFinding[] {
+export function inspectQualityLog(log: string, narrationSeconds: number, visualEnd = 58): QualityFinding[] {
   const findings: QualityFinding[] = [];
   const add = (check: QualityFinding['check'], from: number, to: number, detail: string) => {
     if (Number.isFinite(from) && Number.isFinite(to) && to > from && findings.length < 50) {
@@ -16,7 +16,7 @@ export function inspectQualityLog(log: string, narrationSeconds: number): Qualit
     if (freezeStart) frozen = +freezeStart[1];
     const freezeEnd = /freeze_end:\s*([\d.]+)/.exec(line);
     if (freezeEnd && frozen !== undefined) {
-      add('frozen', frozen, Math.min(+freezeEnd[1], 58), 'Check for a stationary source or an intentional hold.');
+      add('frozen', frozen, Math.min(+freezeEnd[1], visualEnd), 'Check for a stationary source or an intentional hold.');
       frozen = undefined;
     }
     const silenceStart = /silence_start:\s*([\d.]+)/.exec(line);
@@ -27,7 +27,7 @@ export function inspectQualityLog(log: string, narrationSeconds: number): Qualit
       silent = undefined;
     }
   }
-  if (frozen !== undefined) add('frozen', frozen, 58, 'Check for a stationary source or an intentional hold.');
+  if (frozen !== undefined) add('frozen', frozen, visualEnd, 'Check for a stationary source or an intentional hold.');
   if (silent !== undefined) add('silent', silent, narrationSeconds, 'Listen for a missing narration segment or an intentional pause.');
   return findings.sort((a, b) => a.from - b.from);
 }

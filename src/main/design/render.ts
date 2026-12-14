@@ -340,7 +340,9 @@ export class ProofEngine {
           const source = await exec('ffmpeg', ['-nostdin', '-hide_banner', '-nostats', '-threads', '1', '-i', file.path,
             '-an', '-filter_threads', '1', '-vf', 'scale=480:-2,freezedetect=n=-55dB:d=1', '-f', 'null', '-'],
           { signal: analysis.signal, timeout: 20_000 }).catch(() => null);
-          const intervals = source ? inspectQualityLog(source.stderr, 0) : [];
+          const sourceEnd = Math.max(...clips.filter(({ id }) => id === clip.id)
+            .map(({ trim, frames }) => (trim + frames) / fps));
+          const intervals = source ? inspectQualityLog(source.stderr, 0, sourceEnd) : [];
           sources.set(clip.id, intervals);
           for (const item of clips.filter(({ id }) => id === clip.id)) {
             const shift = (item.from - item.trim) / fps;

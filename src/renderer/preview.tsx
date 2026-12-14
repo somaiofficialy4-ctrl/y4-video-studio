@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { VideoAnalysisPanel } from './video-analysis.tsx';
 import type { DirectorPlan } from '../director-contracts.ts';
 import { draftPreviewWarning } from '../content-contracts.ts';
 import { DraftWarning } from './draft-preview.tsx';
@@ -126,6 +127,13 @@ function Playback({ project, openCorrection }: { project: string; openCorrection
       </li>)}</ul> : <p>No black, frozen or silent intervals crossed the detection thresholds.</p>}
       <p>Review narration sync, footage relevance, text readability, framing, original branding, the Follow Me ending and factual support before signing off.</p>
     </section>}
+    {rendered?.format === format && <VideoAnalysisPanel
+      key={`${project}:${state.revision}:${format}:${rendered.url}`}
+      project={project} revision={state.revision}
+      format={format} reviewUrl={rendered.url}
+      seek={(seconds) => {
+        if (player.current) player.current.currentTime = seconds;
+      }} />}
     {reviewError && <p role="alert">{reviewError}</p>}
     </> : <>
       <p>Approve the current composition in Design Studio to play it here.</p>

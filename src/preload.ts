@@ -141,6 +141,7 @@ const design: DesignApi = {
   save: (input) => ipcRenderer.invoke(designChannels.save, input),
   approve: (input) => ipcRenderer.invoke(designChannels.approve, input),
   importLogo: (input) => ipcRenderer.invoke(designChannels.importLogo, input),
+  saveAnalysisProxy: (input) => ipcRenderer.invoke(designChannels.saveAnalysisProxy, input),
   renderProductionReview: (input) => ipcRenderer.invoke(designChannels.renderProductionReview, input),
   renderHyperFramesPreview: (input) => ipcRenderer.invoke(designChannels.renderHyperFramesPreview, input),
   cancelRender: () => ipcRenderer.invoke(designChannels.cancelRender),

@@ -1,3 +1,4 @@
+import { parseVideoAdvice, videoAnalysisBrief } from '../src/design/video-analysis.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { evidenceSignals } from '../src/director-evidence.ts';
@@ -39,4 +40,51 @@ test('headline layout advisories distinguish fitted size, overflow and footage o
   const fitted = { safe: box, textSize: 45, fit: { width: 300, availableWidth: 500, height: 80, availableHeight: 120 } };
   assert.deepEqual(titleWarnings(fitted, { ...box, x: 55 }), []);
   assert.equal(titleWarnings({ ...fitted, textSize: 30, fit: { ...fitted.fit, width: 510 } }, { ...box, x: 50 }).length, 3);
+});
+
+test('Source footage QC supports intervals beyond the production outro', () => {
+  const rows = inspectQualityLog(
+    'freeze_start: 65\nfreeze_end: 72', 0, 90);
+  assert.deepEqual(rows.map(({ check, from, to }) => [check, from, to]),
+    [['frozen', 65, 72]]);
+});
+
+test('Source footage QC bounds unfinished intervals to the selected source range', () => {
+  const rows = inspectQualityLog('freeze_start: 75', 0, 90);
+  assert.deepEqual(rows.map(({ check, from, to }) => [check, from, to]),
+    [['frozen', 75, 90]]);
+});
+
+test('Video analysis imports bounded timestamped advisory findings', () => {
+  const rows = parseVideoAdvice(JSON.stringify([
+    { from: 20, to: 22, category: 'text', detail: 'Inspect headline.' },
+    { from: 2, to: 5, category: 'sync', detail: 'Check narration.' },
+  ]));
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].from, 2);
+  assert.match(videoAnalysisBrief('portrait'), /portrait/);
+  assert.deepEqual(parseVideoAdvice('[]'), []);
+});
+
+test('Video analysis rejects invalid timestamps and categories', () => {
+  const valid = {
+    from: 2, to: 5, category: 'sync', detail: 'Check narration.',
+  };
+  for (const change of [
+    { from: -1 }, { to: 61 }, { to: 1 },
+    { category: 'approved' }, { detail: '' },
+    { from: '2' }, { detail: 'x'.repeat(1001) },
+  ]) {
+    assert.throws(() => parseVideoAdvice(
+      JSON.stringify([{ ...valid, ...change }])));
+  }
+  assert.throws(() => parseVideoAdvice('invalid JSON'));
+  assert.throws(() => parseVideoAdvice('{}'));
+  assert.throws(() => parseVideoAdvice(
+    JSON.stringify(Array(31).fill(valid))));
+});
+
+test('Video analysis accepts Gemini fenced JSON output', () => {
+  const text = ['```json', '[]', '```'].join('\n');
+  assert.deepEqual(parseVideoAdvice(text), []);
 });

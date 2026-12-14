@@ -91,6 +91,32 @@ export function registerDesign(design: DesignService, handle: (channel: string, 
       return file.canceled || !file.filePaths[0] ? null : await design.importLogo(project, revision, file.filePaths[0]);
     } finally { picking = false; }
   });
+  let savingProxy = false;
+  handle(designChannels.saveAnalysisProxy, async (input) => {
+    const request = record(input);
+    const project = projectId(request.project);
+    const revision = revisionNumber(request.revision);
+    const format = request.format;
+    if (format !== 'landscape' && format !== 'portrait') {
+      throw new Error('Choose a supported video orientation.');
+    }
+    if (request.confirmed !== true ||
+        typeof request.reviewUrl !== 'string' ||
+        request.reviewUrl.length > 200) {
+      throw new Error('Confirm the current review proxy first.');
+    }
+    if (savingProxy) throw new Error('Close the current save dialog.');
+    savingProxy = true;
+    try {
+      const result = await dialog.showSaveDialog({
+        defaultPath: `y4-analysis-${format}.mp4`,
+        filters: [{ name: 'MP4 video', extensions: ['mp4'] }],
+      });
+      if (result.canceled || !result.filePath) return false;
+      return await design.saveAnalysisProxy(
+        project, revision, format, request.reviewUrl, result.filePath);
+    } finally { savingProxy = false; }
+  });
   handle(designChannels.cancelRender, () => design.cancelRender());
   handle(designChannels.renderProductionReview, (input) => {
     const { project, revision, format } = record(input);

@@ -97,12 +97,17 @@ export interface DesignApi {
   importLogo(input: { project: string; revision: number }): Promise<DesignState | null>;
   renderProductionReview(input: { project: string; revision: number; format: Format }): Promise<{ url: string; findings?: QualityFinding[] }>;
   renderHyperFramesPreview(input: { project: string; revision: number; format: Format }): Promise<{ url: string }>;
+  saveAnalysisProxy(input: {
+    project: string; revision: number; format: Format;
+    confirmed: boolean; reviewUrl: string;
+  }): Promise<boolean>;
   cancelRender(): Promise<void>;
   renderProof(input: { project: string; revision: number; format: Format; segment?: 'opening' | 'outro' }): Promise<{ url: string }>;
 }
 export const designChannels = {
   importedFonts: 'design:imported-fonts', importFont: 'design:import-font',
   gallery: 'design:gallery', setFavorite: 'design:favorite',
+  saveAnalysisProxy: 'design:save-analysis-proxy',
   state: 'design:state', save: 'design:save', approve: 'design:approve',
   importLogo: 'design:logo', renderProof: 'design:proof',
   renderProductionReview: 'design:production-review', renderHyperFramesPreview: 'design:hf-preview', cancelRender: 'design:cancel-render',
