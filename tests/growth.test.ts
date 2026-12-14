@@ -36,9 +36,20 @@ test('growth owner data is isolated and remains available offline after reopen a
   service.target({ account, metric: 'views', day: window.from, target: 10 });
   service.postingTest({ account, native: 'post', cohort: 'Somali tech', published: '2026-11-01T09:30', views: 0, evidence: 'Owner report' });
   const request = { account, csv, confirmed: true };
-  assert.equal(service.preview(request).corrections, 1);
-  assert.equal(service.import(request), 2);
-  assert.equal(service.import(request), 0);
+  const preview = service.preview(request);
+  assert.equal(preview.corrections, 1);
+  assert.throws(() => service.import(request), /approval is missing or outdated/);
+  assert.throws(() => service.import({ ...request, account: other, token: preview.token }), /outdated/);
+  assert.throws(() => service.import({ ...request, csv: csv.replace('views,5', 'views,6'), token: preview.token }), /outdated/);
+
+  service.manual({ account, fact: { ...entry, value: 1 } });
+  assert.throws(() => service.import({ ...request, token: preview.token }), /outdated/);
+  service.manual({ account, fact: entry });
+
+  const approved = { ...request, token: service.preview(request).token };
+  assert.equal(service.import(approved), 2);
+  assert.throws(() => service.import(approved), /outdated/);
+  assert.equal(service.import({ ...request, token: service.preview(request).token }), 0);
   studio.close();
   studio = new StudioDatabase(join(path, 'studio.sqlite'));
   try {

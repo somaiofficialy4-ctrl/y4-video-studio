@@ -41,8 +41,22 @@ export function metadataInput(input: unknown): Metadata {
   };
   const account = value.account === undefined ? '' : text(value.account, 100);
   const plannedAt = value.plannedAt === undefined ? '' : text(value.plannedAt, 16);
-  if (plannedAt && (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(plannedAt) || !Number.isFinite(Date.parse(plannedAt)))) {
-    throw new Error('Choose a valid local publication date and time.');
+  if (plannedAt) {
+    const validShape = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(plannedAt);
+    const date = new Date(plannedAt);
+    const local = Number.isFinite(date.getTime())
+      ? [
+          String(date.getFullYear()).padStart(4, '0'),
+          String(date.getMonth() + 1).padStart(2, '0'),
+          String(date.getDate()).padStart(2, '0'),
+        ].join('-') + 'T' + [
+          String(date.getHours()).padStart(2, '0'),
+          String(date.getMinutes()).padStart(2, '0'),
+        ].join(':')
+      : '';
+    if (!validShape || local !== plannedAt) {
+      throw new Error('Choose a valid local publication date and time.');
+    }
   }
   return { ...(account ? { account } : {}), ...(plannedAt ? { plannedAt } : {}), title: text(value.title, 500), description: text(value.description, 8000), hashtags: list(value.hashtags),
     keywords: list(value.keywords), thumbnail: value.thumbnail === null ? null : projectId(value.thumbnail),

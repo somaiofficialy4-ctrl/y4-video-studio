@@ -127,6 +127,16 @@ test('queue holds missed schedules for approval and preserves another project re
     assert.equal(queue.get(second.id).result, 'https://www.youtube.com/watch?v=' + video);
     assert.equal(queue.get(job.id).result, null);
     assert.throws(() => queue.change(second.id, 'retry', true), /cannot be resumed/);
+    const history = studio.db.prepare(`SELECT project,platform,action,at,detail
+      FROM publication_history ORDER BY rowid`).all();
+    assert.equal(history.length, 1);
+    assert.equal(history[0].project, other.id);
+    assert.equal(history[0].platform, 'youtube');
+    assert.equal(history[0].action, 'youtube upload accepted');
+    assert.equal(history[0].detail, queue.get(second.id).result);
+    assert.equal(history[0].at, now);
+    assert.equal(studio.db.prepare(`SELECT COUNT(*) AS count FROM publication_history
+      WHERE action='manually recorded'`).get()?.count, 0);
   } finally { await queue.close(); studio.close(); }
 });
 

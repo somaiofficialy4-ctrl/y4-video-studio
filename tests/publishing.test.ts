@@ -110,3 +110,37 @@ test('optional metadata suggestions require explicit approval and use only the f
     assert.equal(db.db.prepare('SELECT COUNT(*) AS count FROM publication_drafts').get()?.count, 0);
   } finally { db.close(); }
 });
+
+
+test('publication planning rejects impossible dates', () => {
+  const base = {
+    title: 'Tijaabo',
+    description: 'Tijaabada publication.',
+    hashtags: [],
+    keywords: [],
+    thumbnail: null,
+    master: null,
+    checklist: true,
+  };
+  for (const plannedAt of [
+    '2027-02-30T10:00',
+    '2027-02-29T10:00',
+    '2027-04-31T10:00',
+    '2027-13-01T10:00',
+    '2027-01-01T24:00',
+  ]) {
+    assert.throws(
+      () => metadataInput({ ...base, plannedAt }),
+      /valid local publication date/
+    );
+  }
+  for (const plannedAt of [
+    '2028-02-29T10:00',
+    '2027-01-01T12:30',
+  ]) {
+    assert.equal(
+      metadataInput({ ...base, plannedAt }).plannedAt,
+      plannedAt
+    );
+  }
+});

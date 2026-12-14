@@ -873,8 +873,9 @@ async function launch(): Promise<void> {
           const { id } = await api.run('account', { platform: 'TikTok', label: 'Offline smoke account' });
           const query = { account: id, from: '2026-11-01', to: '2026-11-30' };
           const csv = 'day,post,metric,value,unit,status,basis\\n2026-11-01,,views,7,,observed,daily';
-          if ((await api.run('preview', { account: id, csv })).count !== 1) throw new Error('Growth import preview failed.');
-          await api.run('import', { account: id, csv, confirmed: true });
+          const csvPreview = await api.run('preview', { account: id, csv });
+          if (csvPreview.count !== 1) throw new Error('Growth import preview failed.');
+          await api.run('import', { account: id, csv, confirmed: true, token: csvPreview.token });
           if ((await api.run('view', query)).facts[0]?.value !== 7) throw new Error('Growth observation missing.');
           if (await api.run('youtubeSync', { confirmed: true }).then(() => true, () => false)) throw new Error('Live growth calls enabled in smoke.');
           await api.run('export', { ...query, format: 'csv' });

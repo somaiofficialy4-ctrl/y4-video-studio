@@ -86,3 +86,28 @@ Audit the existing analytics and publishing implementation first.
 Do not rebuild working features unnecessarily.
 Preserve Strict Free Mode and manual publishing approval.
 Resume only with explicit authorization for the named scope.
+
+
+## Batch 05 checkpoint — 2026-12-14
+
+Analytics and Publishing implementation and automated
+integration verification are complete.
+
+See [BATCH_05.md](BATCH_05.md).
+
+- 232 tests: 228 passed, zero failed, four skipped.
+- TypeScript, ESLint, production build and Git diff check passed.
+- Growth Electron smoke passed.
+- CSV approval and stale analytics protections implemented.
+- YouTube upload acceptance history is transactional.
+- Accepted uploads are not treated as confirmed public posts.
+- No database migration required.
+- No paid API calls, Codex or Goose usage.
+
+Dedicated manual testing, live provider verification,
+canonical post reconciliation and remaining provider
+permissions are documented in BATCH_05.md.
+
+Next planned scope: Batch 06 — Integration and Optimization.
+Preserve Strict Free Mode and explicit approval boundaries.
+Resume only with explicit authorization for the named scope.

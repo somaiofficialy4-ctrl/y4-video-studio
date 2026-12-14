@@ -38,9 +38,15 @@ export class GrowthService {
     const input = record(raw);
     const account = this.accountId(input.account);
     const entries = parseGrowthCsv(input.csv);
-    const existing = this.db.prepare('SELECT 1 FROM growth_facts WHERE account=? AND day=? AND post=? AND metric=? AND unit=? AND basis=? LIMIT 1');
-    return { count: entries.length, examples: entries.slice(0, 8), corrections: entries.filter((entry) =>
-      existing.get(account, entry.day, entry.post, entry.metric, entry.unit, entry.basis)).length };
+    const existing = this.db.prepare(`SELECT seq,value,status,source,recorded
+      FROM growth_facts WHERE account=? AND day=? AND post=? AND metric=? AND unit=? AND basis=?
+      ORDER BY seq DESC LIMIT 1`);
+    const observations = entries.map((entry) =>
+      existing.get(account, entry.day, entry.post, entry.metric, entry.unit, entry.basis) ?? null);
+    const token = createHash('sha256')
+      .update(JSON.stringify([account, input.csv, entries, observations])).digest('hex');
+    return { count: entries.length, examples: entries.slice(0, 8),
+      corrections: observations.filter((item) => item !== null).length, token };
   }
 
   import(raw: unknown) {
@@ -53,6 +59,9 @@ export class GrowthService {
     const recorded = new Date().toISOString();
     this.db.exec('BEGIN IMMEDIATE');
     try {
+      if (typeof input.token !== 'string' || input.token !== this.preview(input).token) {
+        throw new Error('CSV approval is missing or outdated. Preview the CSV again.');
+      }
       const result = this.db.prepare('INSERT INTO growth_batches VALUES (?,?,?,?) ON CONFLICT(account,hash) DO NOTHING').run(id, account, hash, recorded);
       if (result.changes) for (const entry of entries) this.write(account, entry, id, recorded);
       this.db.exec('COMMIT');

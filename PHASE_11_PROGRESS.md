@@ -123,3 +123,28 @@ The pre-change SQLite snapshots for the studio and owner analytics databases pas
 The full production chain, shot-specific footage matching and placement, interactive capture overlays, and additional official publishing connectors remain open. Native provider calls and actual publishing still require explicit authorization.
 
 The regression suite reported 190 passed, three capture skips and zero failures. Two separately enabled mocked Chromium tests passed Full HD capture and restricted-page rejection. The extended Electron workflow passed all three requested viewport sizes, both exact 60-second, 1,800-frame masters with audio ending at 58.000 seconds, thumbnail and package generation, offline analytics, and staged backup and restore. No live provider operation was performed.
+
+
+## Batch 05 checkpoint — 2026-12-14
+
+Analytics and Publishing implementation and automated
+integration verification are complete.
+
+See [BATCH_05.md](BATCH_05.md).
+
+- 232 tests: 228 passed, zero failed, four skipped.
+- TypeScript, ESLint, production build and Git diff check passed.
+- Growth Electron smoke passed.
+- CSV approval and stale analytics protections implemented.
+- YouTube upload acceptance history is transactional.
+- Accepted uploads are not treated as confirmed public posts.
+- No database migration required.
+- No paid API calls, Codex or Goose usage.
+
+Dedicated manual testing, live provider verification,
+canonical post reconciliation and remaining provider
+permissions are documented in BATCH_05.md.
+
+Next planned scope: Batch 06 — Integration and Optimization.
+Preserve Strict Free Mode and explicit approval boundaries.
+Resume only with explicit authorization for the named scope.

@@ -123,8 +123,24 @@ export class PublishingQueue {
       const accepted = result.visibility === job.visibility
         ? 'Video accepted with ' + job.visibility + ' visibility. Check processing in YouTube Studio.'
         : 'Video accepted. YouTube did not confirm the requested visibility. Check YouTube Studio.';
-      this.studio.db.prepare(`UPDATE publishing_queue SET status='uploaded',result=?,detail=?,updated=? WHERE id=?`)
-        .run(link, accepted, this.now(), job.id);
+      const acceptedAt = this.now();
+      this.studio.db.exec('BEGIN IMMEDIATE');
+      try {
+        const saved = this.studio.db.prepare(`UPDATE publishing_queue
+          SET status='uploaded',result=?,detail=?,updated=?
+          WHERE id=? AND result IS NULL`)
+          .run(link, accepted, acceptedAt, job.id);
+        if (saved.changes !== 1) {
+          throw new Error('The upload result was already recorded.');
+        }
+        this.studio.db.prepare(`INSERT INTO publication_history
+          (project,platform,action,at,detail) VALUES (?,?,?,?,?)`)
+          .run(job.project, 'youtube', 'youtube upload accepted', acceptedAt, link);
+        this.studio.db.exec('COMMIT');
+      } catch (error) {
+        this.studio.db.exec('ROLLBACK');
+        throw error;
+      }
       const thumbnail = await result.thumbnail();
       if (!thumbnail) this.set(job.id, 'uploaded', accepted + ' The thumbnail may need manual upload.');
       try { this.youtube.clearSession(job.id); } catch { /* The durable result already prevents another upload. */ }
